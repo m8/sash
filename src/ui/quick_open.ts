@@ -9,6 +9,8 @@ import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
 import { showToast } from "./dialogs";
 import { logger } from "../log";
+import { recordScrolling } from "./scroll_probe";
+import { keyLabel } from "./keymap";
 
 export interface QuickOpenActions {
   homeDir: string;
@@ -414,11 +416,17 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
   });
 
   const list: PaletteItem[] = [
-    cmd("settings.open", "Settings: Open Settings", "settings", () => actions.onOpenSettings("behavior"), "Ctrl+,"),
+    cmd("settings.open", "Settings: Open Settings", "settings", () => actions.onOpenSettings("behavior"), keyLabel("app.settings")),
     cmd("settings.appearance", "Settings: Appearance", "settings", () => actions.onOpenSettings("appearance")),
     cmd("settings.herdr", "Settings: Machines", "server", () => actions.onOpenSettings("herdr")),
     cmd("settings.extensions", "Settings: Extensions", "puzzle", () => actions.onOpenSettings("extensions")),
     cmd("settings.diagnostics", "Diagnostics: Performance and logs", "timer", () => actions.onOpenSettings("diagnostics")),
+    cmd("diagnostics.scroll", "Diagnostics: Record scrolling for 6 seconds", "timer", () => {
+      showToast("Scroll an editor now, as you usually do");
+      void recordScrolling().then((r) =>
+        showToast(`Scroll test: ${r.events} events, frames ${r.medianFrame} ms (95%: ${r.p95Frame} ms). Saved to the log.`),
+      );
+    }),
     cmd("log.show", "Log: Show errors and warnings", "timer", () =>
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("sash:command", { detail: { id: "quickopen", arg: "?" } })), 0),
     ),
@@ -426,7 +434,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
       window.dispatchEvent(new Event("sash:redraw-terminals")),
     ),
 
-    cmd("space.new", "Space: New Space…", "newFolder", actions.onNewSpace, "Ctrl+Shift+N"),
+    cmd("space.new", "Space: New Space…", "newFolder", actions.onNewSpace, keyLabel("space.new")),
     cmd("space.edit", `Space: Edit "${sp.name}"…`, "settings", () => actions.onEditSpace(sp)),
     ...(actions.onOpenWorktrees
       ? [
@@ -435,12 +443,12 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
           ),
         ]
       : []),
-    cmd("view.new", "View: New View", "plus", actions.onNewView, "Ctrl+Shift+T"),
-    cmd("view.close", "View: Close Active View", "close", actions.onCloseView, "Ctrl+Shift+W"),
-    cmd("view.last", "View: Switch to Last View (MRU)", "sidebarExplorer", () => store.toggleLastView(), "Ctrl+Tab"),
+    cmd("view.new", "View: New View", "plus", actions.onNewView, keyLabel("view.new")),
+    cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
+    cmd("view.last", "View: Switch to Last View (MRU)", "sidebarExplorer", () => store.toggleLastView(), keyLabel("view.last")),
 
-    cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), "Ctrl+Shift+O"),
-    cmd("term.split_down", "Terminal: New Split Down", "splitDown", () => actions.onSplitPane("col"), "Ctrl+Shift+E"),
+    cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), keyLabel("pane.split:right")),
+    cmd("term.split_down", "Terminal: New Split Down", "splitDown", () => actions.onSplitPane("col"), keyLabel("pane.split:down")),
     cmd("agent.agy", "Agent: Launch Antigravity", "agent", () => actions.onLaunchAgent("agy", "Antigravity")),
     cmd("agent.claude", "Agent: Launch Claude", "agent", () => actions.onLaunchAgent("claude", "Claude")),
     cmd("agent.codex", "Agent: Launch Codex", "agent", () => actions.onLaunchAgent("codex", "Codex")),
@@ -448,11 +456,11 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("layout.grid", "Layout: Auto Grid", "layoutGrid", () => {
       const v = store.activeView();
       if (v) store.applyGridLayout(v.id, "grid");
-    }, "Alt+G"),
+    }, keyLabel("pane.layout:grid")),
     cmd("layout.main_stack", "Layout: Main + Stack", "layoutMainStack", () => {
       const v = store.activeView();
       if (v) store.applyGridLayout(v.id, "main-stack");
-    }, "Alt+M"),
+    }, keyLabel("pane.layout:main-stack")),
     cmd("layout.scroll", "Layout: Scrolling Columns (on/off)", "layoutScroll", () => {
       const v = store.activeView();
       if (v) store.applyGridLayout(v.id, "scroll");
@@ -460,15 +468,15 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("layout.equalize", "Layout: Equalize Panes", "layoutEqualize", () => {
       const v = store.activeView();
       if (v) store.applyGridLayout(v.id, "equalize");
-    }, "Alt+="),
-    cmd("pane.zoom", "Pane: Toggle Maximize / Zoom", "winMax", () => store.toggleZoomPane(), "Ctrl+Shift+Z"),
-    cmd("pane.close", "Pane: Close Active Pane", "close", actions.onClosePane, "Ctrl+Shift+X"),
+    }, keyLabel("pane.layout:equalize")),
+    cmd("pane.zoom", "Pane: Toggle Maximize / Zoom", "winMax", () => store.toggleZoomPane(), keyLabel("pane.zoom")),
+    cmd("pane.close", "Pane: Close Active Pane", "close", actions.onClosePane, keyLabel("pane.close")),
 
-    cmd("exp.files", "Explorer: Toggle Files", "files", () => store.toggleExplorer("files"), "Alt+E"),
-    cmd("exp.search", "Explorer: Search in Files", "search", () => store.toggleExplorer("search"), "Ctrl+Shift+F"),
-    cmd("exp.vcs", "Explorer: Source Control (Git / jj)", "sourceControl", () => store.toggleExplorer("vcs"), "Ctrl+Shift+G"),
-    cmd("sidebar.toggle", "Sidebar: Toggle Spaces Sidebar", "sidebarLeft", () => store.toggleSidebar(), "Ctrl+Shift+B"),
-    cmd("help.shortcuts", "Help: Keyboard Shortcuts", "search", actions.onOpenShortcutsHelp, "Ctrl+?"),
+    cmd("exp.files", "Explorer: Toggle Files", "files", () => store.toggleExplorer("files"), keyLabel("explorer.files")),
+    cmd("exp.search", "Explorer: Search in Files", "search", () => store.toggleExplorer("search"), keyLabel("explorer.search")),
+    cmd("exp.vcs", "Explorer: Source Control (Git / jj)", "sourceControl", () => store.toggleExplorer("vcs"), keyLabel("explorer.vcs")),
+    cmd("sidebar.toggle", "Sidebar: Toggle Spaces Sidebar", "sidebarLeft", () => store.toggleSidebar(), keyLabel("layout.sidebar")),
+    cmd("help.shortcuts", "Help: Keyboard Shortcuts", "search", actions.onOpenShortcutsHelp, keyLabel("app.help")),
 
     cmd("herdr.sync", "Herdr: Sync Spaces Now", "refresh", actions.onSyncHerdr),
     cmd("herdr.refresh", "Herdr: Refresh Terminals & Machines", "refresh", actions.onRefreshHc),
