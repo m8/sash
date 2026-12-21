@@ -44,6 +44,7 @@ vi.mock("../panes/monaco_slim", () => ({
             if (u.readOnly !== undefined) mon.readOnly = u.readOnly;
           },
           addCommand() {},
+          getDomNode: () => null,
           layout() {},
           focus() {},
           dispose() {},

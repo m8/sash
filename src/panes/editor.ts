@@ -1,4 +1,5 @@
 import { monaco } from "./monaco_slim";
+import { coalesceWheel } from "./wheel_coalesce";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import { api } from "../api";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
@@ -150,6 +151,7 @@ export function registerEditorPane() {
         padding: { top: 8, bottom: 12 },
       });
 
+      const stopWheel = coalesceWheel(editor);
       const unsubSettings = settings.subscribe((s) => {
         editor.updateOptions({
           fontFamily: s.monoFont,
@@ -373,6 +375,7 @@ export function registerEditorPane() {
           removeSaveKey();
           detachAddons();
           unsubSettings();
+          stopWheel();
           unsubLangs();
           if (layoutTimer) window.clearTimeout(layoutTimer);
           ro.disconnect();

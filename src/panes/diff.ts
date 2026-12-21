@@ -1,4 +1,5 @@
 import { monaco } from "./monaco_slim";
+import { coalesceWheel } from "./wheel_coalesce";
 import { api } from "../api";
 import { ensureMonaco, langForPath } from "./editor";
 import { subscribeLanguages } from "./languages";
@@ -86,6 +87,7 @@ export function registerDiffPane() {
       });
       diffEditor.setModel({ original: origModel, modified: modModel });
 
+      const stopWheel = [coalesceWheel(diffEditor.getOriginalEditor()), coalesceWheel(diffEditor.getModifiedEditor())];
       const unsubSettings = settings.subscribe((s) => {
         diffEditor.updateOptions({
           fontFamily: s.monoFont,
@@ -291,6 +293,7 @@ export function registerDiffPane() {
           untrack();
           removeSaveKey();
           unsubSettings();
+          for (const stop of stopWheel) stop();
           unsubLangs();
           if (layoutTimer) window.clearTimeout(layoutTimer);
           ro.disconnect();
