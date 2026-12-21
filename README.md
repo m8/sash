@@ -96,7 +96,7 @@ npm run tauri dev       # hot reload
 npm run tauri build     # release binary
 ```
 
-Press `Ctrl+?` in the app for the shortcuts. Notes for contributors are in [AGENTS.md](AGENTS.md).
+Press `Alt+,` in the app for the shortcuts. Change any of them in Settings, Keys; they are saved in `~/.config/sash/keys.json`. Notes for contributors are in [AGENTS.md](AGENTS.md).
 
 The screenshots show a demo project, and the agent output in them is staged. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
 
