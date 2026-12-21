@@ -79,6 +79,7 @@ export function registerDiffPane() {
         renderSideBySide: true,
         automaticLayout: false,
         minimap: { enabled: false },
+        smoothScrolling: true,
         scrollBeyondLastLine: false,
         readOnly: true, // the working copy becomes editable once it is loaded
         originalEditable: false,

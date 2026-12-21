@@ -139,6 +139,7 @@ export function registerEditorPane() {
         fontLigatures: s0.fontLigatures,
         lineHeight: 20,
         minimap: { enabled: false },
+        smoothScrolling: true, // each wheel step glides instead of jumping three lines
         scrollBeyondLastLine: false,
         automaticLayout: false,
         readOnly: true, // until the file is loaded: text typed over a failed load would replace the file
