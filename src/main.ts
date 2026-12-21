@@ -1,0 +1,2404 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  agentShortName,
+  api,
+  basename,
+  isAgentTerminal,
+  machineOf,
+  type HcTerminal,
+} from "./api";
+import {
+  collectLeafIds,
+  columnWidths,
+  layoutColumns,
+  store,
+  type GridLayoutPreset,
+  type LayoutNode,
+  type PaneModel,
+  type SnapZone,
+  type SpaceModel,
+  type ViewModel,
+} from "./store";
+import { getPanePlugin, registerLazyPane, subscribePanes, type PaneInstance } from "./panes/registry";
+import { registerTerminalPane } from "./panes/terminal";
+import { registerImagePane } from "./panes/image";
+import { createDocGroupPane, type DocGroupHandle } from "./panes/doc_group";
+import { MachineRetry } from "./ui/machine_retry";
+import { pressGuard } from "./ui/press_guard";
+import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
+import { createSidebar } from "./ui/sidebar";
+import { createExplorer, rootLoadMessage } from "./ui/explorer";
+import { openSpaceModal } from "./ui/space_modal";
+import { guardUnsaved } from "./ui/unsaved_guard";
+import { unsavedDocs } from "./panes/unsaved";
+import { openPeekModal } from "./ui/peek_modal";
+import { openWorktreeModal } from "./ui/worktree_modal";
+import { installShortcuts, isTextField, toggleShortcutsModal } from "./ui/shortcuts";
+import { toggleSettingsModal } from "./ui/settings_modal";
+import {
+  buildCommands,
+  recordRecentFile,
+  toggleQuickOpen,
+  type QuickOpenActions,
+  type QuickOpenPrefix,
+} from "./ui/quick_open";
+import { choiceDialog, confirmDialog, promptDialog, showToast } from "./ui/dialogs";
+import { escapeHtml } from "./ui/html";
+import { uiIcon } from "./ui/icons";
+import { extensions } from "./extensions/sdk";
+import { logger } from "./log";
+import { settings } from "./settings";
+import { memoryExtension } from "./extensions/builtins/memory";
+import { todayLogName } from "./extensions/builtins/memory_model";
+import { registerExtraLanguages } from "./panes/language_grammars";
+import { vimExtension } from "./extensions/builtins/vim";
+import { pdfExtension } from "./extensions/builtins/pdf";
+import { quotaExtension } from "./extensions/builtins/quota";
+import { tailscaleExtension, tailscaleLoginOn } from "./extensions/builtins/tailscale";
+import { h } from "./ui/dom";
+import { createMenu } from "./ui/menu";
+
+registerTerminalPane();
+registerImagePane();
+const preloadEditor = registerLazyPane("editor", "Editor", async () => {
+  const m = await import("./panes/editor");
+  m.registerEditorPane();
+});
+registerLazyPane("diff", "Diff", async () => {
+  const m = await import("./panes/diff");
+  m.registerDiffPane();
+});
+
+interface MountedCustom {
+  /** False while the pane's extension is off or not loaded yet; the pane then shows a note. */
+  hasPlugin?: boolean;
+  frame: HTMLDivElement;
+  titleEl: HTMLSpanElement;
+  zoomPill: HTMLButtonElement;
+  zoomBtn: HTMLButtonElement;
+  instance: PaneInstance;
+}
+
+interface MountedTerm extends MountedCustom {
+  subEl: HTMLSpanElement;
+  promoteBtn: HTMLButtonElement;
+}
+
+const mountedTerms = new Map<string, MountedTerm>();
+const mountedDocs = new Map<string, DocGroupHandle>();
+const mountedCustoms = new Map<string, MountedCustom>();
+const liveCwdByAddr = new Map<string, string>();
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"]);
+
+async function main() {
+  logger.installGlobalHandlers();
+  // The log also goes to ~/.config/sash/sash.log, so that a problem can be looked up after it passed.
+  let logTimer = 0;
+  logger.subscribe(() => {
+    if (logTimer || !("__TAURI_INTERNALS__" in window)) return;
+    logTimer = window.setTimeout(() => {
+      logTimer = 0;
+      api.workbenchSaveFile("sash.log", logger.formatText("info") + "\n").catch(() => {});
+    }, 3000);
+  });
+  logger.info("app", "Sash starting");
+  const app = document.getElementById("app")!;
+  // Prevent WebKitGTK from ever shifting the outer viewport when child widgets focus/scroll
+  const lockViewportScroll = () => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+    if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
+    if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+    if (app.scrollTop !== 0) app.scrollTop = 0;
+  };
+  window.addEventListener("scroll", lockViewportScroll, { passive: true });
+  document.addEventListener("focusin", lockViewportScroll, { passive: true });
+  const [homeDir] = await Promise.all([
+    api.getHome().catch(() => "/"),
+    settings.hydrateFromDisk(),
+    store.hydrateFromDisk(),
+  ]);
+  store.ensureHomeDir(homeDir);
+
+  const shell = h("div", "shell");
+
+  // --- Core actions ---
+
+  /** False, with a hint, while the PDF viewer extension is switched off. */
+  const pdfViewerOn = (): boolean => {
+    if (getPanePlugin("pdf")) return true;
+    showToast("The PDF viewer is off. Switch it on in Settings, Extensions.");
+    return false;
+  };
+
+  const openPdf = (path: string, machine: string | null, split = false) => {
+    if (!pdfViewerOn()) return;
+    const sp = store.activeSpace();
+    store.openDoc(
+      { kind: "pdf", title: basename(path), path, machine },
+      { spaceId: sp.id, splitNewPane: split },
+    );
+  };
+
+  const openFile = (
+    path: string,
+    machine: string | null,
+    opts: { line?: number; split?: boolean; preview?: boolean } = {},
+  ) => {
+    recordRecentFile(path, machine);
+    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    const sp = store.activeSpace();
+    if (ext === "pdf") {
+      if (!pdfViewerOn()) return;
+      store.openDoc(
+        { kind: "pdf", title: basename(path), path, machine },
+        { spaceId: sp.id, splitNewPane: Boolean(opts.split), preview: Boolean(opts.preview) },
+      );
+      return;
+    }
+    if (IMAGE_EXTS.has(ext)) {
+      store.openDoc(
+        { kind: "image", title: basename(path), path, machine },
+        { spaceId: sp.id, splitNewPane: Boolean(opts.split), preview: Boolean(opts.preview) },
+      );
+      return;
+    }
+    store.openDoc(
+      { kind: "editor", title: basename(path), path, machine, line: opts.line ?? 0 },
+      { spaceId: sp.id, splitNewPane: Boolean(opts.split), preview: Boolean(opts.preview) },
+    );
+  };
+
+  // Shared agent memory folder (rules + daily logs), shown as the sidebar's Memory section.
+  const memoryRoot = () => ({
+    machine: settings.value.memoryMachine.trim() || null,
+    dir: (settings.value.memoryDir.trim() || `${homeDir}/.config/agents`).replace(/\/+$/, ""),
+  });
+  {
+    const { machine, dir } = memoryRoot();
+    store.removeStaleMemorySpaces(machine, dir); // memory never shows as a normal Space
+    store.closeCustomPanesByPlugin("memory"); // the Memory pane was removed; drop saved ones
+  }
+
+  const openDiff = (
+    cwd: string,
+    relPath: string,
+    machine: string | null,
+    opts?: { rev?: string; isJj?: boolean; preview?: boolean },
+  ) => {
+    const sp = store.activeSpace();
+    const fullPath = `${cwd.replace(/\/+$/, "")}/${relPath}`;
+    const revTag = opts?.rev ? ` (${opts.rev.slice(0, 7)})` : " · diff";
+    store.openDoc(
+      {
+        kind: "diff",
+        title: `${basename(relPath)}${revTag}`,
+        path: fullPath,
+        machine,
+        cwd,
+        relPath,
+        rev: opts?.rev,
+        isJj: opts?.isJj,
+      },
+      { spaceId: sp.id, preview: Boolean(opts?.preview) },
+    );
+  };
+
+  const openNewTerminal = async (
+    space?: SpaceModel,
+    opts: { dir?: "row" | "col"; targetPaneId?: string | null; newView?: boolean } = {},
+  ) => {
+    const sp = space ?? store.activeSpace();
+    // The new View appears together with its terminal. Created earlier, it shows the empty screen
+    // for a moment, and the old View is seen through the change.
+    const intoNewView = () => {
+      if (opts.newView) store.createView(sp.id);
+    };
+    const cwd = sp.cwd === "~" ? (sp.machine ? null : homeDir) : sp.cwd;
+    try {
+      const res = await api.hcNewTerminal({ machine: sp.machine, cwd });
+      if (res.address) {
+        intoNewView();
+        store.openTerminalPane({
+          spaceId: sp.id,
+          title: sp.name,
+          address: res.address,
+          machine: sp.machine,
+          cwd,
+          isAgent: false,
+          dir: opts.dir,
+          targetPaneId: opts.targetPaneId,
+        });
+        refreshHc();
+        return;
+      }
+    } catch (err) {
+      if (sp.machine) {
+        showToast(`Failed to open shell on ${sp.machine}: ${String(err)}`, "error");
+        return;
+      }
+    }
+    if (sp.machine) {
+      showToast(`Could not start remote terminal on ${sp.machine}`, "error");
+      return;
+    }
+    intoNewView();
+    store.openTerminalPane({
+      spaceId: sp.id,
+      title: sp.name,
+      address: null,
+      machine: null,
+      cwd: sp.cwd || homeDir,
+      isAgent: false,
+      dir: opts.dir,
+      targetPaneId: opts.targetPaneId,
+    });
+  };
+
+  const openNewAgent = async (
+    space: SpaceModel,
+    cmd: string,
+    label: string,
+    dir?: "row" | "col",
+  ) => {
+    const sp = space ?? store.activeSpace();
+    const cwd = sp.cwd === "~" ? (sp.machine ? null : homeDir) : sp.cwd;
+    try {
+      const res = await api.hcNewTerminal({ machine: sp.machine, cwd, argv: [cmd] });
+      if (res.address) {
+        store.openTerminalPane({
+          spaceId: sp.id,
+          title: label,
+          address: res.address,
+          machine: sp.machine,
+          cwd,
+          isAgent: true,
+          agent: agentShortName(cmd),
+          dir,
+        });
+        refreshHc();
+      }
+    } catch (err) {
+      showToast(`Failed to launch ${label}: ${String(err)}`, "error");
+    }
+  };
+
+  // A terminal ended (the computer restarted): start its program again in the same place.
+  let restarting = false;
+  const restartPane = async (viewId: string, paneId: string) => {
+    const view = store.state.views.find((v) => v.id === viewId);
+    const old = view?.panes[paneId];
+    if (!view || old?.type !== "terminal" || restarting) return;
+    restarting = true;
+    const sp = store.state.spaces.find((s) => s.id === view.spaceId);
+    const { cwd, machine } = resolveLivePaneCwd(old, sp);
+    const cmd = old.agent || "claude";
+    // Claude keeps its conversations on disk, so the last one of this folder comes back.
+    const argv = old.isAgent ? (cmd === "claude" ? ["claude", "--continue"] : [cmd]) : undefined;
+    try {
+      const res = await api.hcNewTerminal({ machine, cwd, argv });
+      if (!res.address) return;
+      store.selectView(viewId);
+      store.openTerminalPane({
+        spaceId: view.spaceId,
+        title: old.title,
+        address: res.address,
+        machine,
+        cwd,
+        isAgent: old.isAgent,
+        agent: old.agent,
+        dir: "row",
+        targetPaneId: paneId,
+      });
+      store.closePane(viewId, paneId);
+      refreshHc();
+    } catch (err) {
+      showToast(`Failed to start ${old.title} again: ${String(err)}`, "error");
+    } finally {
+      restarting = false;
+    }
+  };
+
+  const openExistingAgent = (term: HcTerminal, dir?: "row" | "col") => {
+    const host = machineOf(term.address);
+    const sp = store.matchSpaceForTerminal(term) ?? store.activeSpace();
+    const isAgent = isAgentTerminal(term);
+    const shortAgent = isAgent ? agentShortName(term.agent) : undefined;
+    const title = isAgent
+      ? (shortAgent === "agy" ? "Antigravity" : shortAgent === "claude" ? "Claude" : shortAgent || "Agent")
+      : (term.name || (term.cwd ? basename(term.cwd) : term.address));
+    store.openTerminalPane({
+      spaceId: sp.id,
+      title,
+      address: term.address,
+      machine: host,
+      cwd: term.cwd ?? null,
+      isAgent,
+      agent: shortAgent ?? null,
+      dir,
+    });
+  };
+
+  const killSession = async (term: HcTerminal, skipConfirm = false) => {
+    if (!skipConfirm) {
+      const ok = await confirmDialog({
+        title: "Kill Session",
+        message: `Stop running session ${term.address}?`,
+        detail: term.cwd ? `Directory: ${term.cwd}` : undefined,
+        confirmLabel: "Kill",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.hcKill(term.address);
+      showToast(`Stopped ${term.address}`);
+      refreshHc();
+    } catch (err) {
+      showToast(`Failed to kill ${term.address}: ${String(err)}`, "error");
+    }
+  };
+
+  const removeSpaceWithCleanup = async (space: SpaceModel, killAddresses: string[]) => {
+    if (!(await guardUnsaved(store.docIds({ spaceId: space.id }), () => store.removeSpace(space.id)))) return;
+    if (killAddresses.length > 0) {
+      await Promise.all(killAddresses.map((addr) => api.hcKill(addr).catch(() => {})));
+      showToast(`Removed "${space.name}" and stopped ${killAddresses.length} session(s)`);
+      refreshHc();
+    }
+  };
+
+  const closePaneSmart = (viewId: string, paneId: string) => {
+    const v = store.state.views.find((x) => x.id === viewId);
+    const pane = v?.panes[paneId];
+    void guardUnsaved(store.docIds({ viewId, paneId }), () => store.closePane(viewId, paneId));
+    // Kill plain shells automatically so zombie zsh/bash sessions don't accumulate;
+    // AI agents detach cleanly so they stay tracked in the left Agents monitor.
+    if (pane?.type === "terminal" && !pane.isAgent && pane.address) {
+      api.hcKill(pane.address).catch(() => {});
+      window.setTimeout(refreshHc, 350);
+    }
+  };
+
+  const parkPane = (viewId: string, paneId: string) => {
+    const v = store.state.views.find((x) => x.id === viewId);
+    const pane = v?.panes[paneId];
+    if (!pane || pane.type !== "terminal") return;
+    if (pane.address) {
+      api.hcTerminalKeep(pane.address, false).catch(() => {});
+    }
+    store.closePane(viewId, paneId);
+    showToast(`Parked ${pane.title} in background`);
+    window.setTimeout(refreshHc, 300);
+  };
+
+  const keepAgentAsTab = (term: HcTerminal) => {
+    api.hcTerminalKeep(term.address, true).catch(() => {});
+    openExistingAgent(term);
+    window.setTimeout(refreshHc, 300);
+  };
+
+  const openWorktreesDialog = (space: SpaceModel) => {
+    openWorktreeModal(space, {
+      onOpenSpace: (name, machine, cwd) => {
+        store.addSpace(name, machine, cwd);
+        refreshAllSpaceRepos();
+      },
+      onRemoveSpaceByPath: (machine, cwd) => {
+        const norm = cwd.replace(/\/+$/, "") || "/";
+        const match = store.state.spaces.find(
+          (s) => s.machine === machine && (s.cwd.replace(/\/+$/, "") || "/") === norm,
+        );
+        if (match && store.state.spaces.length > 1) {
+          if (unsavedDocs(store.docIds({ spaceId: match.id })).length > 0) {
+            showToast(`"${match.name}" stays open: it has unsaved changes`);
+            return;
+          }
+          store.removeSpace(match.id);
+        }
+      },
+    });
+  };
+
+  const closeViewSmart = async (viewId: string) => {
+    const v = store.state.views.find((x) => x.id === viewId);
+    if (!v) return;
+    if (!(await guardUnsaved(store.docIds({ viewId }), () => {}))) return;
+    const termPanes = Object.values(v.panes).filter(
+      (p): p is Extract<PaneModel, { type: "terminal" }> =>
+        p.type === "terminal" && Boolean(p.address),
+    );
+    const liveAgents = termPanes.filter(
+      (p) =>
+        p.isAgent &&
+        store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
+    );
+    const liveShells = termPanes.filter(
+      (p) =>
+        !p.isAgent &&
+        store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
+    );
+
+    if (liveAgents.length > 0) {
+      const total = liveAgents.length + liveShells.length;
+      const choice = await choiceDialog<"keep" | "kill">({
+        title: `Close "${v.name}"`,
+        message: `This view contains ${liveAgents.length} live agent${liveAgents.length === 1 ? "" : "s"}${liveShells.length ? ` and ${liveShells.length} shell(s)` : ""}.`,
+        detail: "Keep agents running in the background or stop them cleanly.",
+        choices: [
+          { id: "keep", label: "Detach & Close" },
+          { id: "kill", label: `Kill ${total} & Close`, style: "danger" },
+        ],
+      });
+      if (!choice) return;
+      store.closeView(viewId);
+      if (choice === "kill") {
+        await Promise.all(termPanes.map((p) => api.hcKill(p.address!).catch(() => {})));
+        refreshHc();
+      } else if (liveShells.length > 0) {
+        await Promise.all(liveShells.map((p) => api.hcKill(p.address!).catch(() => {})));
+        refreshHc();
+      }
+      return;
+    }
+
+    store.closeView(viewId);
+    if (liveShells.length > 0) {
+      await Promise.all(liveShells.map((p) => api.hcKill(p.address!).catch(() => {})));
+      refreshHc();
+    }
+  };
+
+  const resolveLivePaneCwd = (
+    pane: Extract<PaneModel, { type: "terminal" }>,
+    sp?: SpaceModel,
+  ): { cwd: string; machine: string | null } => {
+    const live = pane.address
+      ? store.state.terminals.find((t) => t.address === pane.address)
+      : undefined;
+    const fgCwd = pane.address ? liveCwdByAddr.get(pane.address) : undefined;
+    const cwd = (fgCwd || live?.cwd || pane.cwd || sp?.cwd || homeDir).replace(/\/+$/, "") || "/";
+    const machine = pane.address ? machineOf(pane.address) : (pane.machine ?? sp?.machine ?? null);
+    return { cwd, machine };
+  };
+
+  // Walk layout tree left-first (node.a before node.b) to find the left-most terminal pane in a View.
+  const findLeftmostTerminalPane = (
+    v: ViewModel,
+  ): Extract<PaneModel, { type: "terminal" }> | undefined => {
+    const walk = (n: LayoutNode | null): Extract<PaneModel, { type: "terminal" }> | undefined => {
+      if (!n) return undefined;
+      if (n.kind === "leaf") {
+        const p = v.panes[n.paneId];
+        return p?.type === "terminal" ? p : undefined;
+      }
+      return walk(n.a) ?? walk(n.b);
+    };
+    return walk(v.root) ?? Object.values(v.panes).find(
+      (p): p is Extract<PaneModel, { type: "terminal" }> => p.type === "terminal",
+    );
+  };
+
+  const convertViewToSpace = async (viewId: string, preferredPaneId?: string | null) => {
+    const v = store.state.views.find((x) => x.id === viewId);
+    if (!v) return;
+    const sp = store.state.spaces.find((s) => s.id === v.spaceId);
+    const prefPane = preferredPaneId ? v.panes[preferredPaneId] : undefined;
+    const targetPane =
+      prefPane?.type === "terminal" ? prefPane : findLeftmostTerminalPane(v);
+
+    let cwd = sp?.cwd || homeDir;
+    let machine: string | null = sp?.machine ?? null;
+    if (targetPane) {
+      // Query fresh foreground.cwd directly from `hc get` so a recent `cd` is always picked up!
+      if (targetPane.address) {
+        const fresh = await api.hcLiveCwd(targetPane.address).catch(() => "");
+        if (fresh) liveCwdByAddr.set(targetPane.address, fresh);
+      }
+      const resolved = resolveLivePaneCwd(targetPane, sp);
+      cwd = resolved.cwd;
+      machine = resolved.machine;
+    }
+
+    const name = basename(cwd) || "space";
+    store.promoteViewToSpace(viewId, name, machine, cwd);
+    refreshAllSpaceRepos();
+    showToast(`Converted "${name}" into a Space`);
+  };
+
+  const interruptAgent = async (term: HcTerminal) => {
+    try {
+      await api.hcInterrupt(term.address);
+      refreshHc();
+    } catch (err) {
+      showToast(`Failed to interrupt ${term.address}: ${String(err)}`, "error");
+    }
+  };
+
+  const refreshSpaceRepo = async (sp: SpaceModel) => {
+    if (!sp.cwd || sp.cwd === "~") return;
+    try {
+      const st = await api.repoStatus(sp.cwd, sp.machine);
+      store.setSpaceStatus(sp.id, st);
+    } catch {}
+  };
+
+  const refreshAllSpaceRepos = async () => {
+    await Promise.all(store.state.spaces.map((sp) => refreshSpaceRepo(sp)));
+  };
+
+  const openNewSpaceDialog = (defaultMachine: string | null) => {
+    openSpaceModal({
+      homeDir,
+      defaultMachine,
+      onSubmit: (name, machine, cwd) => {
+        store.addSpace(name, machine, cwd);
+        refreshAllSpaceRepos();
+      },
+    });
+  };
+
+  const openEditSpaceDialog = (space: SpaceModel) => {
+    openSpaceModal({
+      homeDir,
+      editSpace: space,
+      onSubmit: (name, machine, cwd) => {
+        store.updateSpaceRoot(space.id, machine, cwd, name);
+        refreshAllSpaceRepos();
+      },
+    });
+  };
+
+  const pinSessionAsSpace = (term: HcTerminal) => {
+    if (!term.cwd) return;
+    const host = machineOf(term.address);
+    const norm = term.cwd.replace(/\/+$/, "") || "/";
+    // A finished session's folder may be gone; a Space must point at a folder that exists.
+    void api.listDir(norm, host).then(
+      () => {
+        store.addSpace(basename(norm), host, norm);
+        refreshAllSpaceRepos();
+      },
+      (err) => showToast(`Cannot pin ${norm}: ${rootLoadMessage(String(err), norm, host)}`, "error"),
+    );
+  };
+
+  const openSettings = (
+    tab: Parameters<typeof toggleSettingsModal>[0] = "behavior",
+    extra?: { focusAddMachine?: boolean },
+  ) =>
+    toggleSettingsModal(tab, {
+      onRefreshHc: refreshHc,
+      onSyncHerdrSpaces: () => syncHerdrSpaces(true),
+      onReconnectMachine: (machine) => reconnectMachine(machine, true),
+      onOpenFile: (path) => openFile(path, null),
+      focusAddMachine: extra?.focusAddMachine,
+    });
+
+  // --- Column 1: Herdr-style Spaces + Agents rail ---
+  const sidebar = createSidebar({
+    onNewSpace: openNewSpaceDialog,
+    onEditSpace: openEditSpaceDialog,
+    onRemoveSpace: removeSpaceWithCleanup,
+    onPinSessionSpace: pinSessionAsSpace,
+    onNewTerminal: (space, dir) => openNewTerminal(space, { dir }),
+    onNewAgent: (space, cmd, label, dir) => openNewAgent(space, cmd, label, dir),
+    onOpenAgent: openExistingAgent,
+    onKillSession: killSession,
+    onInterruptAgent: interruptAgent,
+    onPeekAgent: (term) =>
+      openPeekModal(term, {
+        onKeep: keepAgentAsTab,
+        onInterrupt: interruptAgent,
+        onKill: (t) => killSession(t, false),
+      }),
+    onParkPane: parkPane,
+    onOpenWorktrees: openWorktreesDialog,
+    onRefreshHc: () => {
+      void refreshHc();
+    },
+    onReconnectMachine: (machine) => {
+      void reconnectMachine(machine, true);
+    },
+    onOpenSettings: (tab, opts) => openSettings(tab ?? "behavior", opts),
+  });
+
+  // --- Explorer (toggled per View via top-right Files / Search / Changes) ---
+  const explorer = createExplorer({
+    onEditSpace: () => openEditSpaceDialog(store.activeSpace()),
+    onOpenFile: openFile,
+    onOpenDiff: openDiff,
+  });
+
+  // --- Main Column: Top View Bar + Content Row (Explorer + 2D Tiled Canvas) ---
+  const mainCol = h("main", "main");
+
+  const topbar = h("header", "tabbar");
+  topbar.setAttribute("data-tauri-drag-region", "");
+
+  const sidebarBtn = h("button", "icon-btn", {
+    innerHTML: uiIcon("sidebarLeft", 15),
+    title: "Toggle Spaces sidebar (Ctrl+Shift+B)",
+    onclick: () => store.toggleSidebar(),
+  });
+
+  const explorerBtn = h("button", "icon-btn", {
+    innerHTML: uiIcon("sidebarExplorer", 15),
+    title: "Toggle Files / Explorer pane (Alt+E)",
+  });
+  explorerBtn.onclick = () => {
+    const cur = store.activeView()?.explorerMode;
+    if (cur) store.closeExplorer();
+    else store.toggleExplorer("files");
+  };
+
+  const viewsScroll = h("div", "tabs-scroll");
+  viewsScroll.setAttribute("data-tauri-drag-region", "");
+
+  const addViewBtn = h("button", "icon-btn add-view-btn", {
+    innerHTML: uiIcon("plus", 14),
+    title: "New View with a shell (Ctrl+Shift+T) · Right-click for an agent or an empty View",
+    onclick: () => void openNewTerminal(store.activeSpace(), { newView: true }),
+  });
+
+  let viewPresetMenu: HTMLDivElement | null = null;
+  const closePresetMenu = () => {
+    viewPresetMenu?.remove();
+    viewPresetMenu = null;
+  };
+  window.addEventListener("click", closePresetMenu);
+
+  addViewBtn.oncontextmenu = (e) => {
+    e.preventDefault();
+    closePresetMenu();
+    const rect = addViewBtn.getBoundingClientRect();
+    const { el: menu, item } = createMenu(closePresetMenu, {
+      left: Math.min(rect.left, window.innerWidth - 190),
+      top: rect.bottom + 4,
+    });
+
+    const addPreset = (label: string, icon: "terminal" | "agent" | "files", fn: () => void) =>
+      item(
+        { innerHTML: `<span class="ctx-icon">${uiIcon(icon, 13)}</span><span>${label}</span>` },
+        fn,
+        "ctx-row",
+      );
+
+    const sp = store.activeSpace();
+    addPreset("New Shell View", "terminal", () => {
+      store.createView(sp.id, "Shell");
+      openNewTerminal(sp);
+    });
+    addPreset("New Claude View", "agent", () => {
+      store.createView(sp.id, "Claude");
+      openNewAgent(sp, "claude", "Claude");
+    });
+    addPreset("New Antigravity View", "agent", () => {
+      store.createView(sp.id, "Antigravity");
+      openNewAgent(sp, "agy", "Antigravity");
+    });
+    addPreset("New Empty View", "files", () => {
+      store.createView(sp.id);
+    });
+
+    document.body.appendChild(menu);
+    viewPresetMenu = menu;
+  };
+
+  const dragSpacer = h("div", "tabbar-drag-spacer");
+  dragSpacer.setAttribute("data-tauri-drag-region", "");
+
+  const rightActions = h("div", "tabbar-actions");
+
+  // Map of the scrolling columns of the active View
+  const mapHost = h("div", "scroll-map-host");
+
+  const extActionsHost = h("div", "ext-actions");
+
+  const renderExtTopButtons = () => {
+    extActionsHost.innerHTML = "";
+    const btns = extensions.listTopBarButtons();
+    extActionsHost.style.display = btns.length > 0 ? "inline-flex" : "none";
+    for (const spec of btns) {
+      const b = h("button", `top-pill${spec.active ? " active" : ""}${spec.mono ? " mono-pill" : ""}`, {
+        title: spec.title ?? spec.label,
+        innerHTML: `${spec.icon ? uiIcon(spec.icon, 14) : ""}<span>${escapeHtml(spec.label)}</span>`,
+        onclick: spec.onClick,
+      });
+      extActionsHost.appendChild(b);
+    }
+  };
+  extensions.subscribe(renderExtTopButtons);
+
+  const gridBtn = h("button", "icon-btn", {
+    innerHTML: uiIcon("layoutGrid", 14),
+    title: "Snap & Grid layouts (Alt+G / Alt+=)",
+  });
+  gridBtn.onclick = (e) => {
+    e.stopPropagation();
+    const already = viewPresetMenu?.dataset.kind === "grid";
+    closePresetMenu();
+    if (already) return;
+    const v = store.activeView();
+    const paneCount = v ? Object.keys(v.panes).length : 0;
+    const rect = gridBtn.getBoundingClientRect();
+    const { el: menu, item } = createMenu(closePresetMenu, {
+      left: Math.min(rect.right - 228, window.innerWidth - 236),
+      top: rect.bottom + 6,
+    }, "grid-popover");
+    menu.dataset.kind = "grid";
+
+    const hdr = h("div", "grid-pop-hdr", { textContent: paneCount > 1 ? `Snap ${paneCount} Panes` : "Grid Layouts" });
+    menu.appendChild(hdr);
+
+    const presets: Array<{
+      id: GridLayoutPreset;
+      label: string;
+      icon: "layoutGrid" | "layoutCols" | "layoutRows" | "layoutMainStack" | "layoutEqualize" | "layoutScroll";
+      hint?: string;
+    }> = [
+      { id: "grid", label: "Auto Grid", icon: "layoutGrid", hint: "Alt+G" },
+      { id: "cols", label: "Equal Columns", icon: "layoutCols" },
+      { id: "rows", label: "Equal Rows", icon: "layoutRows" },
+      { id: "main-stack", label: "Main + Stack", icon: "layoutMainStack", hint: "Alt+M" },
+      { id: "equalize", label: "Equalize Sizes", icon: "layoutEqualize", hint: "Alt+=" },
+      { id: "scroll", label: "Scrolling Columns", icon: "layoutScroll" },
+    ];
+
+    for (const p of presets) {
+      const enabled = Boolean(v) && (paneCount > 1 || p.id === "scroll" || Boolean(v?.scrolling));
+      const on = p.id === "scroll" && v?.scrolling;
+      const hint = on ? uiIcon("check", 12) : p.hint;
+      item(
+        {
+          innerHTML: `<span class="ctx-icon">${uiIcon(p.icon, 14)}</span><span class="grid-pop-lbl">${p.label}</span>${hint ? `<span class="grid-pop-hint">${hint}</span>` : ""}`,
+        },
+        () => {
+          if (v && enabled) store.applyGridLayout(v.id, p.id);
+        },
+        `ctx-row grid-pop-item${enabled ? "" : " disabled"}`,
+      );
+    }
+
+    const tip = h("div", "grid-pop-tip", {
+      textContent: "Drag pane headers to snap · Double-click dividers for 50/50",
+    });
+    menu.appendChild(tip);
+
+    document.body.appendChild(menu);
+    viewPresetMenu = menu;
+  };
+
+  const newShellBtn = h("button", "icon-btn", {
+    innerHTML: uiIcon("terminal", 14),
+    title: "Split right with Shell (Ctrl+Shift+O)",
+    onclick: () => openNewTerminal(store.activeSpace(), { dir: "row" }),
+  });
+
+  const sepWin = h("span", "top-sep");
+
+  const appWin = getCurrentWindow();
+  const minBtn = h("button", "icon-btn win-btn", {
+    innerHTML: uiIcon("winMin", 13),
+    title: "Minimize",
+    onclick: () => appWin.minimize().catch(() => {}),
+  });
+
+  const maxBtn = h("button", "icon-btn win-btn", {
+    innerHTML: uiIcon("winMax", 12),
+    title: "Maximize / Restore",
+    onclick: () => appWin.toggleMaximize().catch(() => {}),
+  });
+
+  const closeWinBtn = h("button", "icon-btn win-btn win-close", {
+    innerHTML: uiIcon("close", 13),
+    title: "Close Sash",
+    onclick: () => appWin.close().catch(() => {}),
+  });
+  if ("__TAURI_INTERNALS__" in window) {
+    // Covers the button above and the window manager (Alt+F4).
+    appWin
+      .onCloseRequested(async (ev) => {
+        if (unsavedDocs().length === 0) return;
+        ev.preventDefault();
+        if (await guardUnsaved(null, () => {})) await appWin.destroy();
+      })
+      .catch(() => {});
+  }
+
+  // Double-click to maximize comes from Tauri's data-tauri-drag-region script (second mousedown).
+  // Do not add a dblclick handler here: it toggles a second time and cancels the maximize.
+
+  rightActions.append(
+    mapHost,
+    extActionsHost,
+    gridBtn,
+    newShellBtn,
+    sepWin,
+    minBtn,
+    maxBtn,
+    closeWinBtn,
+  );
+  topbar.append(sidebarBtn, explorerBtn, viewsScroll, addViewBtn, dragSpacer, rightActions);
+
+  const contentRow = h("div", "content-row");
+
+  const workspace = h("section", "workspace");
+
+  // Empty View starter
+  const emptyState = h("div", "empty-state");
+  const emptyTitle = h("div", "empty-title");
+  const emptySub = h("div", "empty-sub");
+  const emptyCmd = h("code", "empty-cmd");
+  const emptyActions = h("div", "empty-actions");
+  const installActions = h("div", "empty-actions");
+  emptyState.append(emptyTitle, emptySub, emptyCmd);
+
+  // First start on a computer without hc: say so and offer to install it, instead of buttons that fail.
+  let hcMissing = false;
+  const drawEmptyState = () => {
+    emptyTitle.textContent = hcMissing ? "Welcome to Sash" : "Empty View";
+    emptySub.textContent = hcMissing
+      ? "Sash runs your terminals and agents through hc (herdr-core). It is not installed on this computer yet."
+      : "Start an agent or a shell, or open a file from the explorer.";
+    emptyCmd.style.display = hcMissing ? "" : "none";
+    installActions.style.display = hcMissing ? "" : "none";
+    emptyActions.style.display = hcMissing ? "none" : "";
+  };
+  const checkHcInstalled = async () => {
+    const missing = !(await api.hcInstalled().catch(() => true));
+    if (missing && !emptyCmd.textContent) emptyCmd.textContent = await api.hcInstallCommand().catch(() => "");
+    if (missing !== hcMissing) {
+      hcMissing = missing;
+      drawEmptyState();
+      if (!missing) void refreshHc();
+    }
+  };
+  const btnInstallHc = h("button", "btn primary", { textContent: "Install hc" });
+  btnInstallHc.onclick = async () => {
+    btnInstallHc.disabled = true;
+    btnInstallHc.textContent = "Installing…";
+    try {
+      await api.hcInstall();
+      await checkHcInstalled();
+      showToast(hcMissing ? "hc is installed, but Sash cannot run it yet" : "hc is installed");
+    } catch (err) {
+      showToast(`Could not install hc: ${String(err)}`, "error");
+    } finally {
+      btnInstallHc.disabled = false;
+      btnInstallHc.textContent = "Install hc";
+    }
+  };
+  installActions.append(
+    btnInstallHc,
+    h("button", "btn", { textContent: "Check again", onclick: () => void checkHcInstalled() }),
+  );
+
+  const btnStartAgent = h("button", "btn primary", {
+    innerHTML: `${uiIcon("agent", 13)}<span>Claude</span>`,
+    onclick: () => openNewAgent(store.activeSpace(), "claude", "Claude"),
+  });
+
+  const btnStartAgy = h("button", "btn", {
+    innerHTML: `${uiIcon("agent", 13)}<span>Antigravity</span>`,
+    onclick: () => openNewAgent(store.activeSpace(), "agy", "Antigravity"),
+  });
+
+  const btnStartShell = h("button", "btn", {
+    innerHTML: `${uiIcon("terminal", 13)}<span>Shell</span>`,
+    onclick: () => openNewTerminal(),
+  });
+
+  const btnStartQuick = h("button", "btn", { innerHTML: `${uiIcon("search", 13)}<span>Quick Open</span>` });
+  btnStartQuick.onclick = () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", ctrlKey: true, bubbles: true }));
+
+  emptyActions.append(btnStartAgent, btnStartAgy, btnStartShell, btnStartQuick);
+  emptyState.append(emptyActions, installActions);
+  drawEmptyState();
+  void checkHcInstalled();
+
+  const canvasHost = h("div", "canvas-host");
+
+  // GPU-composited ghost drag line + ratio pill (zero DOM reflow while dragging!)
+  const ghostLine = h("div", "resize-ghost");
+  document.body.appendChild(ghostLine);
+
+  const ratioPill = h("div", "split-ratio-pill");
+  document.body.appendChild(ratioPill);
+
+  const showGhost = (
+    vertical: boolean,
+    x: number,
+    y: number,
+    len: number,
+    opts?: { snapped?: boolean; ratio?: number; label?: string },
+  ) => {
+    ghostLine.style.display = "block";
+    ghostLine.classList.toggle("snapped", Boolean(opts?.snapped));
+    if (vertical) {
+      ghostLine.style.width = "2px";
+      ghostLine.style.height = `${len}px`;
+      ghostLine.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    } else {
+      ghostLine.style.width = `${len}px`;
+      ghostLine.style.height = "2px";
+      ghostLine.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    }
+    if (opts?.ratio !== undefined) {
+      const aPct = Math.round(opts.ratio * 100);
+      ratioPill.textContent = opts.label ?? `${aPct}% · ${100 - aPct}%`;
+      ratioPill.classList.toggle("snapped", Boolean(opts.snapped));
+      ratioPill.style.display = "block";
+      const px = vertical ? x + 10 : x + len / 2 - 36;
+      const py = vertical ? y + len / 2 - 12 : y + 10;
+      ratioPill.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0)`;
+    } else {
+      ratioPill.style.display = "none";
+    }
+  };
+  const hideGhost = () => {
+    ghostLine.style.display = "none";
+    ghostLine.classList.remove("snapped");
+    ratioPill.style.display = "none";
+  };
+
+  // GPU-composited drag-to-snap overlay + floating drag chip
+  const snapPreview = h("div", "pane-snap-preview");
+  const snapLabel = h("span", "pane-snap-label");
+  snapPreview.appendChild(snapLabel);
+  document.body.appendChild(snapPreview);
+
+  const dragChip = h("div", "pane-drag-chip");
+  document.body.appendChild(dragChip);
+
+  const ZONE_LABELS: Record<SnapZone, string> = {
+    left: "Snap Left",
+    right: "Snap Right",
+    top: "Snap Top",
+    bottom: "Snap Bottom",
+    swap: "Swap Panes",
+    "outer-left": "Full Left",
+    "outer-right": "Full Right",
+    "outer-top": "Full Top",
+    "outer-bottom": "Full Bottom",
+  };
+
+  const attachPaneDrag = (
+    handleEl: HTMLElement,
+    viewId: string,
+    paneId: string,
+    getLabel: () => string,
+  ) => {
+    handleEl.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      const tgt = ev.target as HTMLElement | null;
+      if (tgt?.closest("button, input, .doc-tab-close")) return;
+
+      const view = store.state.views.find((v) => v.id === viewId);
+      if (!view || Object.keys(view.panes).length <= 1 || view.zoomedPaneId) return;
+
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      let dragging = false;
+      let dropTarget: { targetId: string | null; zone: SnapZone } | null = null;
+      let canvasRect: DOMRect | null = null;
+      let paneRects: Array<{ id: string; rect: DOMRect }> = [];
+      let sourceFrame: HTMLElement | null = null;
+
+      const hideSnapUi = () => {
+        snapPreview.style.display = "none";
+        dragChip.style.display = "none";
+        sourceFrame?.classList.remove("dragging-source");
+        document.body.classList.remove("is-dragging-pane");
+      };
+
+      const paintPreview = (x: number, y: number, w: number, h: number, zone: SnapZone) => {
+        snapPreview.style.display = "flex";
+        snapPreview.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+        snapPreview.style.width = `${Math.max(24, Math.round(w))}px`;
+        snapPreview.style.height = `${Math.max(24, Math.round(h))}px`;
+        snapLabel.textContent = ZONE_LABELS[zone];
+      };
+
+      const onMove = (m: MouseEvent) => {
+        if (!dragging) {
+          if (Math.hypot(m.clientX - startX, m.clientY - startY) < 8) return;
+          dragging = true;
+          canvasRect = canvasHost.getBoundingClientRect();
+          const frames = [...document.querySelectorAll<HTMLElement>(".view-layer.active [data-pane-id]")];
+          paneRects = frames
+            .map((el) => ({ id: el.dataset.paneId || "", rect: el.getBoundingClientRect() }))
+            .filter((item) => item.id && item.rect.width > 0 && item.rect.height > 0);
+          sourceFrame = frames.find((el) => el.dataset.paneId === paneId) ?? null;
+          sourceFrame?.classList.add("dragging-source");
+          document.body.classList.add("is-dragging-pane");
+          dragChip.textContent = getLabel();
+          dragChip.style.display = "block";
+        }
+
+        dragChip.style.transform = `translate3d(${Math.round(m.clientX + 14)}px, ${Math.round(m.clientY + 14)}px, 0)`;
+
+        if (!canvasRect) return;
+        const cx = m.clientX;
+        const cy = m.clientY;
+        if (view.scrolling) {
+          // The strip may scroll during the drag.
+          paneRects = [...document.querySelectorAll<HTMLElement>(".view-layer.active [data-pane-id]")].map((el) => ({
+            id: el.dataset.paneId || "",
+            rect: el.getBoundingClientRect(),
+          }));
+        }
+
+        // Outside canvas -> no drop target
+        if (cx < canvasRect.left || cx > canvasRect.right || cy < canvasRect.top || cy > canvasRect.bottom) {
+          dropTarget = null;
+          snapPreview.style.display = "none";
+          return;
+        }
+
+        // 1. Outer View Edge zones (24px margin around the entire canvas)
+        const EDGE = 24;
+        const pad = 4;
+        if (cx - canvasRect.left <= EDGE) {
+          dropTarget = { targetId: null, zone: "outer-left" };
+          paintPreview(
+            canvasRect.left + pad,
+            canvasRect.top + pad,
+            Math.max(120, canvasRect.width * 0.32) - pad * 2,
+            canvasRect.height - pad * 2,
+            "outer-left",
+          );
+          return;
+        }
+        if (canvasRect.right - cx <= EDGE) {
+          const w = Math.max(120, canvasRect.width * 0.32);
+          dropTarget = { targetId: null, zone: "outer-right" };
+          paintPreview(
+            canvasRect.right - w + pad,
+            canvasRect.top + pad,
+            w - pad * 2,
+            canvasRect.height - pad * 2,
+            "outer-right",
+          );
+          return;
+        }
+        if (!view.scrolling && cy - canvasRect.top <= EDGE) {
+          dropTarget = { targetId: null, zone: "outer-top" };
+          paintPreview(
+            canvasRect.left + pad,
+            canvasRect.top + pad,
+            canvasRect.width - pad * 2,
+            Math.max(90, canvasRect.height * 0.32) - pad * 2,
+            "outer-top",
+          );
+          return;
+        }
+        if (!view.scrolling && canvasRect.bottom - cy <= EDGE) {
+          const h = Math.max(90, canvasRect.height * 0.32);
+          dropTarget = { targetId: null, zone: "outer-bottom" };
+          paintPreview(
+            canvasRect.left + pad,
+            canvasRect.bottom - h + pad,
+            canvasRect.width - pad * 2,
+            h - pad * 2,
+            "outer-bottom",
+          );
+          return;
+        }
+
+        // 2. Per-pane 5-zone snapping (left / right / top / bottom / center swap)
+        const hit = paneRects.find(
+          ({ rect }) => cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom,
+        );
+        if (!hit || hit.id === paneId) {
+          dropTarget = null;
+          snapPreview.style.display = "none";
+          return;
+        }
+
+        const r = hit.rect;
+        const nx = (cx - r.left) / Math.max(1, r.width);
+        const ny = (cy - r.top) / Math.max(1, r.height);
+        const BAND = 0.28;
+
+        let zone: SnapZone = "swap";
+        let px = r.left + pad;
+        let py = r.top + pad;
+        let pw = r.width - pad * 2;
+        let ph = r.height - pad * 2;
+
+        if (nx < BAND && nx <= ny && nx <= 1 - ny) {
+          zone = "left";
+          pw = r.width / 2 - pad * 1.5;
+        } else if (nx > 1 - BAND && 1 - nx <= ny && 1 - nx <= 1 - ny) {
+          zone = "right";
+          px = r.left + r.width / 2 + pad * 0.5;
+          pw = r.width / 2 - pad * 1.5;
+        } else if (ny < BAND) {
+          zone = "top";
+          ph = r.height / 2 - pad * 1.5;
+        } else if (ny > 1 - BAND) {
+          zone = "bottom";
+          py = r.top + r.height / 2 + pad * 0.5;
+          ph = r.height / 2 - pad * 1.5;
+        }
+
+        dropTarget = { targetId: hit.id, zone };
+        paintPreview(px, py, pw, ph, zone);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onCancel);
+        window.removeEventListener("keydown", onKey, true);
+        hideSnapUi();
+      };
+
+      const onCancel = () => {
+        dropTarget = null;
+        cleanup();
+      };
+
+      const onKey = (ke: KeyboardEvent) => {
+        if (ke.key === "Escape" && dragging) {
+          ke.preventDefault();
+          ke.stopPropagation();
+          onCancel();
+        }
+      };
+
+      const onUp = () => {
+        const committed = dragging ? dropTarget : null;
+        cleanup();
+        if (committed) {
+          store.movePane(viewId, paneId, committed.targetId, committed.zone);
+          requestAnimationFrame(resizeActiveViewPanes);
+        }
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onCancel);
+      window.addEventListener("keydown", onKey, true);
+    });
+  };
+
+  // Draggable resize handles for Spaces rail & Explorer sidebar (persisted in localStorage)
+  const attachWidthResizer = (
+    target: HTMLElement,
+    storageKey: string,
+    minW: number,
+    maxW: number,
+    defaultW: number,
+  ): HTMLDivElement => {
+    const saved = Number(localStorage.getItem(storageKey));
+    const initW = Number.isFinite(saved) && saved >= minW && saved <= maxW ? saved : defaultW;
+    target.style.width = `${initW}px`;
+
+    const resizer = h("div", "panel-resizer");
+    resizer.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      const rect = target.getBoundingClientRect();
+      const startX = ev.clientX;
+      const startW = rect.width;
+      let latestW = startW;
+      resizer.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+      document.body.style.cursor = "col-resize";
+      showGhost(true, rect.left + startW, rect.top, rect.height);
+
+      const onMove = (m: MouseEvent) => {
+        latestW = Math.round(Math.min(maxW, Math.max(minW, startW + (m.clientX - startX))));
+        showGhost(true, rect.left + latestW, rect.top, rect.height);
+      };
+      const onUp = () => {
+        hideGhost();
+        target.style.width = `${latestW}px`;
+        if (resizer.dataset.overlay === "1") resizer.style.left = `${latestW}px`;
+        resizer.classList.remove("dragging");
+        document.body.classList.remove("is-resizing");
+        document.body.style.cursor = "";
+        localStorage.setItem(storageKey, String(latestW));
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onUp);
+        requestAnimationFrame(resizeActiveViewPanes);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onUp);
+    });
+    return resizer;
+  };
+
+  const sidebarResizer = attachWidthResizer(sidebar.el, "workbench.sidebarWidth", 160, 360, 204);
+  const explorerResizer = attachWidthResizer(explorer.el, "workbench.explorerWidth", 190, 540, 256);
+
+  workspace.append(canvasHost, emptyState);
+  contentRow.append(explorer.el, explorerResizer, workspace);
+  mainCol.append(topbar, contentRow);
+  shell.append(sidebar.el, sidebarResizer, mainCol);
+  app.appendChild(shell);
+
+  // --- Mount & sync panes ---
+
+  /** The frame of a terminal or extension pane: header with title, zoom, split and close buttons. */
+  const createPaneFrame = (
+    viewId: string,
+    pane: Exclude<PaneModel, { type: "docs" }>,
+    opts: { icon: "agent" | "terminal" | "puzzle"; closeTitle: string; onClose: () => void },
+  ) => {
+    const frame = h("div", "pane-frame");
+    frame.dataset.paneId = pane.id;
+    frame.addEventListener("mousedown", () => store.focusPane(viewId, pane.id));
+
+    const button = (cls: string, icon: string, title: string, fn: () => void) =>
+      h("button", cls, {
+        innerHTML: icon,
+        title,
+        onclick: (e) => {
+          e.stopPropagation();
+          fn();
+        },
+      });
+    const split = (dir: "row" | "col") => () =>
+      openNewTerminal(store.activeSpace(), { dir, targetPaneId: pane.id });
+    const zoom = () => {
+      store.focusPane(viewId, pane.id);
+      store.toggleZoomPane(viewId);
+    };
+
+    const header = h("div", "pane-header", { title: "Drag to snap pane · Double-click to zoom" });
+    const ic = h("span", opts.icon === "agent" ? "pane-ic agent" : "pane-ic", { innerHTML: uiIcon(opts.icon, 13) });
+    const titleEl = h("span", "pane-name", { textContent: pane.title });
+    const zoomPill = button("pane-zoom-pill", "", "Show all panes (Ctrl+Shift+Z)", () => store.toggleZoomPane(viewId));
+    zoomPill.type = "button";
+    zoomPill.style.display = "none";
+    const subEl = h("span", "pane-sub");
+    const zoomBtn = button("icon-btn pane-act", uiIcon("winMax", 12), "Zoom pane (Ctrl+Shift+Z)", zoom);
+    zoomBtn.style.display = "none";
+    const fold = () => {
+      store.togglePaneFold(viewId, pane.id);
+      requestAnimationFrame(resizeActiveViewPanes); // the neighbour gets the space, or gives it back
+    };
+    const actions = h("div", "pane-actions");
+    actions.append(
+      ...(pane.type === "terminal" ? [button("icon-btn pane-act pane-fold-btn", uiIcon("minus", 13), "Fold to the title bar, or open again", fold)] : []),
+      button("icon-btn pane-act", uiIcon("splitRight", 13), "Split right", split("row")),
+      button("icon-btn pane-act", uiIcon("splitDown", 13), "Split down", split("col")),
+      zoomBtn,
+      button("icon-btn pane-act", uiIcon("close", 13), opts.closeTitle, opts.onClose),
+    );
+    header.append(ic, titleEl, zoomPill, subEl, actions);
+
+    const body = h("div", "pane-body");
+    frame.append(header, body);
+    attachPaneDrag(header, viewId, pane.id, () => titleEl.textContent || pane.title);
+    header.addEventListener("dblclick", (ev) => {
+      if (!(ev.target as HTMLElement)?.closest("button")) zoom();
+    });
+    // A folded pane opens again with a click on its title bar.
+    header.addEventListener("click", (ev) => {
+      if (frame.classList.contains("folded") && !(ev.target as HTMLElement)?.closest("button")) fold();
+    });
+    return { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom };
+  };
+
+  const ensureTermPane = (viewId: string, pane: Extract<PaneModel, { type: "terminal" }>): MountedTerm => {
+    const existing = mountedTerms.get(pane.id);
+    if (existing) return existing;
+
+    const { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom } = createPaneFrame(viewId, pane, {
+      icon: pane.isAgent ? "agent" : "terminal",
+      closeTitle: pane.isAgent ? "Detach agent pane (keeps running)" : "Close & stop shell",
+      onClose: () => closePaneSmart(viewId, pane.id),
+    });
+    header.title = "Drag to snap pane · Double-click to zoom · Right-click for menu";
+    const promoteBtn = h("button", "promote-space-btn", { innerHTML: `${uiIcon("plus", 11)}<span>Space</span>` });
+    promoteBtn.style.display = "none";
+    promoteBtn.onclick = (e) => {
+      e.stopPropagation();
+      convertViewToSpace(viewId, pane.id);
+    };
+    actions.prepend(promoteBtn);
+    header.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      document.querySelectorAll(".ctx-menu").forEach((el) => el.remove());
+      const { el: menu, item: add } = createMenu(() => menu.remove(), {
+        left: Math.min(ev.clientX, window.innerWidth - 220),
+        top: Math.min(ev.clientY, window.innerHeight - 220),
+      });
+      add("Find in Terminal (Alt+F)", () => {
+        body.querySelector(".term-host")?.dispatchEvent(new CustomEvent("sash:term-find", { bubbles: true }));
+      });
+      if (pane.address) {
+        const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
+        add("Send to Background (Park)", () => parkPane(viewId, pane.id));
+        add(
+          hcTerm?.keep ? "✓ Keep Alive on Crash" : "Keep Alive on Crash",
+          async () => {
+            await api.hcTerminalKeep(pane.address!, !hcTerm?.keep).catch(() => {});
+            void refreshHc();
+          },
+        );
+        add("Copy Address", () => api.clipboardWrite(pane.address!));
+      }
+      add("Toggle Zoom (Ctrl+Shift+Z)", zoom);
+      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger");
+      document.body.appendChild(menu);
+      const dismiss = () => {
+        menu.remove();
+        window.removeEventListener("click", dismiss);
+      };
+      window.setTimeout(() => window.addEventListener("click", dismiss), 0);
+    };
+
+    const plugin = getPanePlugin("terminal");
+    const instance: PaneInstance = plugin
+      ? plugin.mount(
+          body,
+          {
+            id: pane.id,
+            type: "terminal",
+            title: pane.title,
+            props: {
+              address: pane.address,
+              machine: pane.machine,
+              cwd: pane.cwd,
+              isAgent: pane.isAgent,
+              agent: pane.agent,
+            },
+          },
+          {
+            viewId,
+            openPdf,
+            openFile,
+            getCwd: () => {
+              const v = store.state.views.find((x) => x.id === viewId);
+              const sp = v ? store.state.spaces.find((s) => s.id === v.spaceId) : store.activeSpace();
+              const livePane = v?.panes[pane.id];
+              if (livePane?.type === "terminal") {
+                return resolveLivePaneCwd(livePane, sp).cwd;
+              }
+              return resolveLivePaneCwd(pane, sp).cwd;
+            },
+            closeSelf: () => closePaneSmart(viewId, pane.id),
+            restartSelf: () => void restartPane(viewId, pane.id),
+          },
+        )
+      : { dispose: () => {} };
+
+    const rec: MountedTerm = { frame, titleEl, subEl, promoteBtn, zoomPill, zoomBtn, instance };
+    mountedTerms.set(pane.id, rec);
+    return rec;
+  };
+
+  const ensureDocPane = (viewId: string, paneId: string): DocGroupHandle => {
+    const existing = mountedDocs.get(paneId);
+    if (existing) return existing;
+    const handle = createDocGroupPane(viewId, paneId, {
+      openPdf,
+      onSplit: (dir) => openNewTerminal(store.activeSpace(), { dir, targetPaneId: paneId }),
+    });
+    attachPaneDrag(handle.header, viewId, paneId, () => {
+      const v = store.state.views.find((x) => x.id === viewId);
+      const p = v?.panes[paneId];
+      if (p?.type === "docs") {
+        const active = p.docs.find((d) => d.id === p.activeDocId) ?? p.docs[0];
+        return active?.title || "Documents";
+      }
+      return "Documents";
+    });
+    mountedDocs.set(paneId, handle);
+    return handle;
+  };
+
+  const ensureCustomPane = (
+    viewId: string,
+    pane: Extract<PaneModel, { type: "custom" }>,
+  ): MountedCustom => {
+    const existing = mountedCustoms.get(pane.id);
+    if (existing && existing.hasPlugin === Boolean(getPanePlugin(pane.pluginType))) return existing;
+    if (existing) {
+      // Its extension arrived (user extensions load after the first drawing) or left: mount again.
+      mountedCustoms.delete(pane.id);
+      existing.frame.remove();
+      try {
+        existing.instance.dispose();
+      } catch {}
+    }
+
+    const { frame, titleEl, zoomPill, zoomBtn, body } = createPaneFrame(viewId, pane, {
+      icon: "puzzle",
+      closeTitle: "Close pane",
+      onClose: () => store.closePane(viewId, pane.id),
+    });
+
+    const plugin = getPanePlugin(pane.pluginType);
+    const instance: PaneInstance = plugin
+      ? plugin.mount(
+          body,
+          { id: pane.id, type: pane.pluginType, title: pane.title, props: pane.props },
+          { viewId, openPdf, openFile, closeSelf: () => store.closePane(viewId, pane.id) },
+        )
+      : {
+          dispose: () => {},
+        };
+    if (!plugin) {
+      body.innerHTML = `<div class="pdf-status">Extension pane "${escapeHtml(pane.pluginType)}" is disabled.</div>`;
+    }
+
+    const rec: MountedCustom = { frame, titleEl, zoomPill, zoomBtn, instance, hasPlugin: Boolean(plugin) };
+    mountedCustoms.set(pane.id, rec);
+    return rec;
+  };
+
+  // --- Recursive 2D Layout Tree builder with draggable splitters ---
+
+  const resizeActiveViewPanes = () => {
+    const v = store.activeView();
+    if (!v) return;
+    for (const p of Object.values(v.panes)) {
+      if (p.type === "terminal") mountedTerms.get(p.id)?.instance.resize?.();
+      else if (p.type === "docs") mountedDocs.get(p.id)?.resize();
+      else mountedCustoms.get(p.id)?.instance.resize?.();
+    }
+  };
+
+  /** Title, focus, zoom and folder of a terminal or extension pane. */
+  const syncPaneFrame = (view: ViewModel, pane: Exclude<PaneModel, { type: "docs" }>, mounted: MountedCustom) => {
+    const totalPanes = Object.keys(view.panes).length;
+    const isZoomed = view.zoomedPaneId === pane.id && totalPanes > 1;
+    const { frame, titleEl, zoomPill, zoomBtn } = mounted;
+    frame.classList.toggle("focused", view.activePaneId === pane.id);
+    frame.classList.toggle("zoomed", isZoomed);
+    frame.classList.toggle("folded", pane.type === "terminal" && Boolean(pane.folded) && !isZoomed);
+    titleEl.textContent = pane.title;
+    zoomPill.style.display = isZoomed ? "inline-flex" : "none";
+    if (isZoomed) zoomPill.innerHTML = `${uiIcon("unzoom", 11)}<span>Zoomed · ${totalPanes} panes</span>`;
+    zoomBtn.style.display = totalPanes > 1 ? "inline-flex" : "none";
+    zoomBtn.innerHTML = uiIcon(isZoomed ? "unzoom" : "winMax", 12);
+    zoomBtn.title = isZoomed ? "Show all panes (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)";
+    if (pane.type !== "terminal") return;
+
+    const { subEl, promoteBtn } = mounted as MountedTerm;
+    const sp = store.state.spaces.find((s) => s.id === view.spaceId);
+    const branch = sp && store.state.spaceStatus[sp.id]?.branch;
+    const { cwd: liveCwd } = resolveLivePaneCwd(pane, sp);
+    const shortCwd = liveCwd.replace(/^\/home\/[^/]+/, "~");
+    const sameRoot = liveCwd === (sp?.cwd || "").replace(/\/+$/, "");
+    subEl.textContent = sameRoot && branch ? `${shortCwd} · ${branch}` : shortCwd;
+    promoteBtn.style.display = !sameRoot && liveCwd !== "/" ? "inline-flex" : "none";
+    promoteBtn.title = `Convert "${basename(liveCwd)}" (${shortCwd}) into a Space`;
+  };
+
+  const syncDocPane = (view: ViewModel, pane: Extract<PaneModel, { type: "docs" }>, handle: DocGroupHandle) => {
+    const totalPanes = Object.keys(view.panes).length;
+    const zoomed = view.zoomedPaneId === pane.id && totalPanes > 1;
+    handle.sync(pane, view.activePaneId === pane.id, { zoomed, totalPanes });
+  };
+
+  const buildNodeEl = (view: ViewModel, node: LayoutNode): HTMLElement => {
+    if (node.kind === "leaf") {
+      const pane = view.panes[node.paneId];
+      if (!pane) return h("div", "pane-frame");
+      if (pane.type === "docs") {
+        const handle = ensureDocPane(view.id, pane.id);
+        syncDocPane(view, pane, handle);
+        return handle.frame;
+      }
+      const mounted = pane.type === "custom" ? ensureCustomPane(view.id, pane) : ensureTermPane(view.id, pane);
+      syncPaneFrame(view, pane, mounted);
+      return mounted.frame;
+    }
+
+    const box = h("div", `split-box ${node.dir}`);
+    box.dataset.splitId = node.id;
+
+    const slotA = h("div", "split-slot");
+    slotA.style.flex = `${node.ratio} 1 0px`;
+    slotA.appendChild(buildNodeEl(view, node.a));
+
+    const SNAP_POINTS = [0.25, 1 / 3, 0.5, 2 / 3, 0.75];
+    const SNAP_THRESH = 0.022;
+
+    const handle = h("div", `split-handle ${node.dir}`, {
+      title: "Drag to resize (snaps to 25/33/50/67/75%, hold Shift for free) · Double-click for 50/50",
+    });
+    handle.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.shiftKey) {
+        store.applyGridLayout(view.id, "equalize");
+      } else {
+        store.setSplitRatio(view.id, node.id, 0.5, true);
+      }
+    });
+    handle.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const rect = box.getBoundingClientRect();
+      const isRow = node.dir === "row";
+      const total = isRow ? rect.width : rect.height;
+      const start = isRow ? rect.left : rect.top;
+      const curRatio = parseFloat(slotA.style.flex) || node.ratio;
+      let lastRatio = curRatio;
+      let snapped = false;
+      handle.classList.add("dragging");
+      document.body.classList.add("is-resizing");
+      document.body.style.cursor = isRow ? "col-resize" : "row-resize";
+
+      const paintGhost = (ratio: number, isSnapped: boolean) => {
+        if (isRow) showGhost(true, rect.left + total * ratio, rect.top, rect.height, { snapped: isSnapped, ratio });
+        else showGhost(false, rect.left, rect.top + total * ratio, rect.width, { snapped: isSnapped, ratio });
+      };
+      paintGhost(lastRatio, false);
+
+      const onMove = (m: MouseEvent) => {
+        const pos = (isRow ? m.clientX : m.clientY) - start;
+        let r = Math.min(0.85, Math.max(0.15, pos / Math.max(1, total)));
+        snapped = false;
+        if (!m.shiftKey) {
+          for (const sp of SNAP_POINTS) {
+            if (Math.abs(r - sp) <= SNAP_THRESH) {
+              r = sp;
+              snapped = true;
+              break;
+            }
+          }
+        }
+        lastRatio = r;
+        paintGhost(lastRatio, snapped);
+      };
+      const onUp = () => {
+        hideGhost();
+        slotA.style.flex = `${lastRatio} 1 0px`;
+        slotB.style.flex = `${1 - lastRatio} 1 0px`;
+        handle.classList.remove("dragging");
+        document.body.classList.remove("is-resizing");
+        document.body.style.cursor = "";
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onUp);
+        store.setSplitRatio(view.id, node.id, lastRatio, true);
+        requestAnimationFrame(resizeActiveViewPanes);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onUp);
+    });
+
+    const slotB = h("div", "split-slot");
+    slotB.style.flex = `${1 - node.ratio} 1 0px`;
+    slotB.appendChild(buildNodeEl(view, node.b));
+
+    box.append(slotA, handle, slotB);
+    return box;
+  };
+
+  // Persistent per-View DOM layers inside canvasHost so switching Views/Spaces NEVER unmounts,
+  // re-renders, or resets scroll/WebGL state of any pane!
+  interface MountedView {
+    el: HTMLDivElement;
+    layoutSig: string;
+    strip?: ScrollStrip;
+  }
+  const mountedViews = new Map<string, MountedView>();
+  const canvasPress = pressGuard(canvasHost);
+  const parking = document.createElement("div");
+  parking.style.display = "none";
+  app.appendChild(parking);
+
+  let lastFocusedKey = "";
+  let lastActiveViewId = "";
+  let lastRevealed = "";
+
+  const serializeLayout = (n: LayoutNode): string =>
+    n.kind === "leaf" ? n.paneId : `(${n.id}:${n.dir}:${serializeLayout(n.a)},${serializeLayout(n.b)})`;
+  const computeViewLayoutSig = (v: ViewModel): string =>
+    v.root ? `${v.zoomedPaneId ?? ""}|${serializeLayout(v.root)}` : "empty";
+
+  /** Height in px of a slot that holds only folded panes, else null. */
+  const foldedHeight = (slot: Element): number | null => {
+    const child = slot.firstElementChild;
+    if (!child || !slot.parentElement?.classList.contains("col")) return null;
+    if (child.classList.contains("pane-frame")) return child.classList.contains("folded") ? 32 : null;
+    if (!child.classList.contains("split-box") || !child.classList.contains("col") || child.children.length !== 3) return null;
+    const a = foldedHeight(child.children[0]);
+    const b = foldedHeight(child.children[2]);
+    return a !== null && b !== null ? a + b + 5 : null;
+  };
+  /** Gives folded panes the height of their title bar, and the rest to their neighbour. */
+  const syncFolds = (layer: HTMLElement) => {
+    for (const box of layer.querySelectorAll<HTMLElement>(".split-box.col")) {
+      if (box.children.length !== 3) continue;
+      const slots = [box.children[0] as HTMLElement, box.children[2] as HTMLElement];
+      const heights = slots.map(foldedHeight);
+      slots.forEach((slot, i) => {
+        const hgt = heights[i];
+        slot.classList.toggle("fold-fixed", hgt !== null);
+        slot.classList.toggle("fold-grow", hgt === null && heights[1 - i] !== null);
+        if (hgt !== null) slot.style.setProperty("--fold-h", `${hgt}px`);
+      });
+    }
+  };
+
+  const parkPanes = (paneIds: string[]) => {
+    for (const pid of paneIds) {
+      const frame = mountedTerms.get(pid)?.frame ?? mountedDocs.get(pid)?.frame ?? mountedCustoms.get(pid)?.frame;
+      if (frame?.parentElement) parking.appendChild(frame);
+    }
+  };
+
+  const mapTitle = (pane: PaneModel): string =>
+    (pane.type === "docs" ? (pane.docs.find((d) => d.id === pane.activeDocId) ?? pane.docs[0])?.title : pane.title) ||
+    "Pane";
+
+  /** Draws a View as scrolling columns. Columns that stay are not touched, so their panes keep their size. */
+  const renderStrip = (view: ViewModel, mv: MountedView) => {
+    if (!mv.strip) {
+      parkPanes(Object.keys(view.panes));
+      mv.el.innerHTML = "";
+      mv.strip = createScrollStrip({ showGhost, hideGhost });
+      mv.el.append(mv.strip.el);
+    }
+    mv.layoutSig = "";
+    const widths = columnWidths(view);
+    const cols = layoutColumns(view.root).map((node, i) => {
+      const paneIds = collectLeafIds(node);
+      return {
+        key: serializeLayout(node),
+        width: widths[i],
+        paneIds,
+        build: () => buildNodeEl(view, node),
+        onWidth: (w: number) => store.setColumnWidth(view.id, paneIds[0], w),
+        title: paneIds.map((id) => mapTitle(view.panes[id])).join("\n"),
+        active: paneIds.includes(view.activePaneId ?? ""),
+        onSelect: () => {
+          const cur = store.state.views.find((v) => v.id === view.id);
+          if (!paneIds.includes(cur?.activePaneId ?? "")) store.focusPane(view.id, paneIds[0]);
+        },
+      };
+    });
+    const changed = mv.strip.sync(cols, () => parkPanes(Object.keys(view.panes).filter((p) => !mv.strip!.holds(p))));
+    syncVisiblePaneMetadata(view);
+    return changed;
+  };
+
+  const syncVisiblePaneMetadata = (view: ViewModel) => {
+    for (const pane of Object.values(view.panes)) {
+      if (pane.type === "docs") {
+        const handle = mountedDocs.get(pane.id);
+        if (handle) syncDocPane(view, pane, handle);
+      } else {
+        const mounted = pane.type === "custom" ? mountedCustoms.get(pane.id) : mountedTerms.get(pane.id);
+        if (mounted) syncPaneFrame(view, pane, mounted);
+      }
+    }
+  };
+
+  let lastViewTabsSig = "";
+  const renderViewsAndCanvas = () => {
+    const st = store.state;
+    const spaceViews = store.viewsInSpace(st.activeSpaceId);
+    const activeView = store.activeView();
+
+    // Sync top bar buttons
+    sidebarBtn.classList.toggle("active", !st.sidebarCollapsed);
+    explorerBtn.classList.toggle("active", Boolean(activeView?.explorerMode));
+
+    // Render View tabs for active Space
+    /** "blocked" or "working" when a terminal of the View is: the same mark as in the agent list. */
+    const statusByAddr = new Map(st.terminals.map((t) => [t.address, t.status]));
+    const viewStage = (v: ViewModel): "blocked" | "working" | "" => {
+      let stage: "blocked" | "working" | "" = "";
+      for (const p of Object.values(v.panes)) {
+        const status = p.type === "terminal" && p.address ? statusByAddr.get(p.address) : undefined;
+        if (status === "blocked" || status === "error") return "blocked";
+        if (status === "working") stage = "working";
+      }
+      return stage;
+    };
+    // Only when they change: a rebuild between mouse press and release loses the click.
+    const viewTabsSig = JSON.stringify([
+      activeView?.id,
+      spaceViews.map((v) => {
+        const n = Object.keys(v.panes).length;
+        return [v.id, v.name, n, Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), viewStage(v)];
+      }),
+    ]);
+    const rebuildViewTabs = viewTabsSig !== lastViewTabsSig;
+    lastViewTabsSig = viewTabsSig;
+    if (rebuildViewTabs) viewsScroll.innerHTML = "";
+    for (const v of rebuildViewTabs ? spaceViews : []) {
+      const el = h("div", `tab${v.id === activeView?.id ? " active" : ""}`, {
+        title: "Click to switch · Double-click to rename",
+      });
+
+      const paneCount = Object.keys(v.panes).length;
+      const viewZoomed = Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && paneCount > 1);
+
+      const title = h("span", "tab-title", { textContent: paneCount > 1 ? `${v.name} · ${paneCount}` : v.name });
+      const stage = viewStage(v);
+      if (stage) {
+        el.append(h("span", `agent-dot ${stage} tab-dot`, { title: stage === "working" ? "An agent is working here" : "An agent waits for you here" }));
+      }
+
+      const close = h("button", "tab-close", { innerHTML: uiIcon("close", 11) });
+      close.onclick = (e) => {
+        e.stopPropagation();
+        closeViewSmart(v.id);
+      };
+
+      if (viewZoomed) {
+        const zBadge = h("span", "tab-zoom-badge", {
+          textContent: "Z",
+          title: "Pane zoomed · click to show all panes (Ctrl+Shift+Z)",
+        });
+        zBadge.onclick = (e) => {
+          e.stopPropagation();
+          store.selectView(v.id);
+          store.toggleZoomPane(v.id);
+        };
+        el.append(title, zBadge, close);
+      } else {
+        el.append(title, close);
+      }
+      el.onclick = () => store.selectView(v.id);
+      // Middle-click closes the View (browser/VS Code convention)
+      el.onmousedown = (e) => {
+        if (e.button === 1) e.preventDefault(); // block autoscroll / X11 primary paste
+      };
+      el.onauxclick = (e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeViewSmart(v.id);
+      };
+      el.ondblclick = async () => {
+        const next = await promptDialog({
+          title: "Rename View",
+          defaultValue: v.name,
+          confirmLabel: "Rename",
+        });
+        if (next?.trim()) store.renameView(v.id, next.trim());
+      };
+      el.oncontextmenu = (e) => {
+        e.preventDefault();
+        closePresetMenu();
+        const { el: menu, item: addItem } = createMenu(closePresetMenu, {
+          left: Math.min(e.clientX, window.innerWidth - 195),
+          top: e.clientY + 4,
+        });
+
+        addItem("Convert View to Space", () => convertViewToSpace(v.id));
+        addItem("Rename View…", async () => {
+          const next = await promptDialog({
+            title: "Rename View",
+            defaultValue: v.name,
+            confirmLabel: "Rename",
+          });
+          if (next?.trim()) store.renameView(v.id, next.trim());
+        });
+        addItem("Close View", () => closeViewSmart(v.id), "danger");
+
+        document.body.appendChild(menu);
+        viewPresetMenu = menu;
+      };
+      viewsScroll.appendChild(el);
+    }
+
+    // Dispose mounted panes & view layers that no longer exist
+    const liveViewIds = new Set(st.views.map((v) => v.id));
+    for (const [vid, mv] of mountedViews) {
+      if (!liveViewIds.has(vid)) {
+        mv.el.remove();
+        mountedViews.delete(vid);
+        mv.strip?.dispose();
+      }
+    }
+    const allLivePaneIds = new Set(st.views.flatMap((v) => Object.keys(v.panes)));
+    for (const [pid, mt] of mountedTerms) {
+      if (!allLivePaneIds.has(pid)) {
+        mountedTerms.delete(pid);
+        mt.frame.remove();
+        try {
+          mt.instance.dispose();
+        } catch {}
+      }
+    }
+    for (const [pid, md] of mountedDocs) {
+      if (!allLivePaneIds.has(pid)) {
+        mountedDocs.delete(pid);
+        md.frame.remove();
+        try {
+          md.dispose();
+        } catch {}
+      }
+    }
+    for (const [pid, mc] of mountedCustoms) {
+      if (!allLivePaneIds.has(pid)) {
+        mountedCustoms.delete(pid);
+        mc.frame.remove();
+        try {
+          mc.instance.dispose();
+        } catch {}
+      }
+    }
+
+    // Toggle visibility of all mounted View layers in O(1) without touching DOM hierarchy!
+    for (const [vid, mv] of mountedViews) {
+      mv.el.classList.toggle("active", Boolean(activeView && activeView.root && vid === activeView.id));
+    }
+
+    if (activeView && activeView.root) {
+      emptyState.style.display = "none";
+      canvasHost.style.display = "flex";
+
+      let mv = mountedViews.get(activeView.id);
+      if (!mv) {
+        const layer = h("div", "view-layer active");
+        canvasHost.appendChild(layer);
+        mv = { el: layer, layoutSig: "" };
+        mountedViews.set(activeView.id, mv);
+      }
+      mv.el.classList.add("active");
+
+      const onStrip = Boolean(activeView.scrolling) && !(activeView.zoomedPaneId && activeView.panes[activeView.zoomedPaneId]);
+      const syncRatiosIn = (root: LayoutNode, layer: HTMLElement): boolean => {
+        let changed = false;
+        const syncRatios = (n: LayoutNode) => {
+          if (n.kind === "leaf") return;
+          const box = layer.querySelector<HTMLElement>(`.split-box[data-split-id="${n.id}"]`);
+          if (box && box.children.length === 3) {
+            const aEl = box.children[0] as HTMLElement;
+            const bEl = box.children[2] as HTMLElement;
+            const wantA = `${n.ratio} 1 0px`;
+            const wantB = `${1 - n.ratio} 1 0px`;
+            if (aEl.style.flex !== wantA) {
+              aEl.style.flex = wantA;
+              changed = true;
+            }
+            if (bEl.style.flex !== wantB) {
+              bEl.style.flex = wantB;
+              changed = true;
+            }
+          }
+          syncRatios(n.a);
+          syncRatios(n.b);
+        };
+        syncRatios(root);
+        return changed;
+      };
+      const sig = computeViewLayoutSig(activeView);
+      if (onStrip) {
+        const fresh = !mv.strip;
+        const changed = renderStrip(activeView, mv);
+        const ratioChanged = syncRatiosIn(activeView.root, mv.el);
+        if (changed || ratioChanged || lastActiveViewId !== activeView.id) requestAnimationFrame(resizeActiveViewPanes);
+        const strip = mv.strip!;
+        const target = `${activeView.id}:${activeView.activePaneId}`;
+        if (changed || target !== lastRevealed) {
+          lastRevealed = target;
+          const paneId = activeView.activePaneId;
+          // Not while the mouse is pressed: a moving strip would turn the click into a selection.
+          canvasPress.run(() => requestAnimationFrame(() => paneId && strip.reveal(paneId, !fresh)));
+        }
+      } else if (sig !== mv.layoutSig) {
+        mv.layoutSig = sig;
+        mv.strip?.dispose();
+        mv.strip = undefined;
+        // Only park panes belonging to THIS view while rebuilding THIS view's split tree
+        parkPanes(Object.keys(activeView.panes));
+        mv.el.innerHTML = "";
+        const renderNode: LayoutNode =
+          activeView.zoomedPaneId && activeView.panes[activeView.zoomedPaneId]
+            ? { kind: "leaf", paneId: activeView.zoomedPaneId }
+            : activeView.root;
+        mv.el.appendChild(buildNodeEl(activeView, renderNode));
+        requestAnimationFrame(resizeActiveViewPanes);
+      } else {
+        // View already mounted with identical split tree: zero DOM rebuild, just sync metadata & ratios in place!
+        syncVisiblePaneMetadata(activeView);
+        const ratioChanged = !activeView.zoomedPaneId && syncRatiosIn(activeView.root, mv.el);
+        if (ratioChanged || lastActiveViewId !== activeView.id) {
+          requestAnimationFrame(resizeActiveViewPanes);
+        }
+      }
+      lastActiveViewId = activeView.id;
+    } else {
+      if (activeView) {
+        const mv = mountedViews.get(activeView.id);
+        if (mv) {
+          mv.strip?.dispose();
+          mv.strip = undefined;
+          mv.el.innerHTML = "";
+          mv.layoutSig = "";
+        }
+      }
+      lastActiveViewId = activeView?.id ?? "";
+      canvasHost.style.display = "none";
+      emptyState.style.display = "flex";
+    }
+
+    const map = activeView && mountedViews.get(activeView.id)?.strip?.map;
+    if (mapHost.firstChild !== (map ?? null)) mapHost.replaceChildren(...(map ? [map] : []));
+
+    // Hibernate hidden Views/panes (pauses xterm WebGL/cursorBlink/flush and PDF canvases/polling)
+    const visiblePaneIds = new Set<string>();
+    if (activeView && activeView.root) {
+      if (activeView.zoomedPaneId && activeView.panes[activeView.zoomedPaneId]) {
+        visiblePaneIds.add(activeView.zoomedPaneId);
+      } else {
+        for (const pid of Object.keys(activeView.panes)) visiblePaneIds.add(pid);
+      }
+    }
+    for (const [pid, mt] of mountedTerms) mt.instance.setVisible?.(visiblePaneIds.has(pid));
+    for (const [pid, md] of mountedDocs) md.setVisible(visiblePaneIds.has(pid));
+    for (const [pid, mc] of mountedCustoms) mc.instance.setVisible?.(visiblePaneIds.has(pid));
+
+    if (activeView) {
+      const layer = mountedViews.get(activeView.id)?.el;
+      if (layer) syncFolds(layer);
+    }
+
+    // Zooming moves the pane in the page, and a moved element loses the keyboard: focus it again.
+    const focusKey = `${activeView?.id ?? ""}:${activeView?.activePaneId ?? ""}:${activeView?.zoomedPaneId ?? ""}`;
+    if (focusKey !== lastFocusedKey) {
+      lastFocusedKey = focusKey;
+      if (activeView?.activePaneId) {
+        const ap = activeView.panes[activeView.activePaneId];
+        const doFocus = () => {
+          // Never steal focus away from an open modal or text input!
+          if (document.querySelector(".modal-backdrop")) return;
+          if (isTextField(document.activeElement as HTMLElement | null)) return;
+          if (ap?.type === "terminal") mountedTerms.get(ap.id)?.instance.focus?.();
+          else if (ap?.type === "docs") mountedDocs.get(ap.id)?.focus();
+          else if (ap?.type === "custom") mountedCustoms.get(ap.id)?.instance.focus?.();
+        };
+        requestAnimationFrame(doFocus);
+        window.setTimeout(doFocus, 30);
+      }
+    }
+  };
+
+  let lastExplorerOpen = Boolean(store.activeView()?.explorerMode);
+  let lastSidebarCollapsed = store.state.sidebarCollapsed;
+  const renderAll = () => {
+    sidebar.render();
+    explorer.render();
+    const explorerOpen = Boolean(store.activeView()?.explorerMode);
+    const sidebarCollapsed = store.state.sidebarCollapsed;
+    sidebarResizer.style.display = sidebarCollapsed ? "none" : "";
+    explorerResizer.style.display = explorerOpen ? "" : "none";
+    const overlay = settings.value.explorerOverlay;
+    contentRow.classList.toggle("explorer-overlay", overlay);
+    explorerResizer.dataset.overlay = overlay ? "1" : "0";
+    explorerResizer.style.left = overlay ? explorer.el.style.width : "";
+    renderViewsAndCanvas();
+    const panelChanged =
+      explorerOpen !== lastExplorerOpen || sidebarCollapsed !== lastSidebarCollapsed;
+    lastExplorerOpen = explorerOpen;
+    lastSidebarCollapsed = sidebarCollapsed;
+    if (!overlay && panelChanged) {
+      requestAnimationFrame(resizeActiveViewPanes);
+    }
+  };
+
+  // Before the first render: a PDF tab that was open at the last exit needs its viewer.
+  extensions.register(pdfExtension, "built-in");
+  store.subscribe(renderAll);
+  subscribePanes(renderAll);
+  let lastExplorerOverlay = settings.value.explorerOverlay;
+  settings.subscribe((s) => {
+    if (s.explorerOverlay === lastExplorerOverlay) return;
+    lastExplorerOverlay = s.explorerOverlay;
+    renderAll();
+    requestAnimationFrame(resizeActiveViewPanes);
+  });
+  renderAll();
+  // The editor bundle takes about a second to start. Do it once the window is drawn, not at the first click.
+  window.setTimeout(() => {
+    preloadEditor()
+      .then(() => import("./panes/editor"))
+      .then((m) => m.warmEditor())
+      .catch((err) => logger.warn("editor", `Preload failed: ${String(err)}`));
+  }, 1000);
+
+  window.addEventListener("resize", () => requestAnimationFrame(resizeActiveViewPanes));
+
+  // The same actions from the keyboard and from Quick Open.
+  const paneActions = {
+    onNewSpace: () => openNewSpaceDialog(store.activeSpace().machine),
+    onNewView: () => void openNewTerminal(store.activeSpace(), { newView: true }),
+    onCloseView: () => {
+      const v = store.activeView();
+      if (v) closeViewSmart(v.id);
+    },
+    onClosePane: () => {
+      const v = store.activeView();
+      if (v?.activePaneId) closePaneSmart(v.id, v.activePaneId);
+    },
+    onSplitPane: (dir: "row" | "col") => {
+      const v = store.activeView();
+      openNewTerminal(store.activeSpace(), { dir, targetPaneId: v?.activePaneId ?? null });
+    },
+  };
+
+  const quickOpenActions: QuickOpenActions = {
+    homeDir,
+    onOpenFile: openFile,
+    onOpenAgent: (term) => openExistingAgent(term),
+    onOpenSettings: (tab) => openSettings(tab ?? "appearance"),
+    onOpenShortcutsHelp: toggleShortcutsModal,
+    ...paneActions,
+    onEditSpace: openEditSpaceDialog,
+    onOpenWorktrees: openWorktreesDialog,
+    onLaunchAgent: (cmd, label) => openNewAgent(store.activeSpace(), cmd, label),
+    onRefreshHc: () => void refreshHc(),
+    onSyncHerdr: () => syncHerdrSpaces(true, true),
+  };
+
+  // Full Herdr-compatible keymap (capture phase so terminals/Monaco don't swallow navigation keys)
+  installShortcuts({
+    ...paneActions,
+    onOpenAgent: (term) => openExistingAgent(term),
+    onOpenSettings: () => openSettings("behavior"),
+    onQuickOpen: (prefix) => toggleQuickOpen(prefix, quickOpenActions),
+  });
+
+  // Commands by id, for extensions (the Vim leader keys): every palette command, and a few for a document.
+  window.addEventListener("sash:command", (e) => {
+    const { id, arg } = (e as CustomEvent<{ id: string; arg?: string }>).detail ?? { id: "" };
+    const view = store.activeView();
+    const pane = view?.activePaneId ? view.panes[view.activePaneId] : undefined;
+    const docs = pane?.type === "docs" ? pane : undefined;
+    const at = docs ? docs.docs.findIndex((d) => d.id === docs.activeDocId) : -1;
+    const doc = docs?.docs[at];
+    if (id === "quickopen") toggleQuickOpen((arg ?? "") as QuickOpenPrefix, quickOpenActions);
+    else if (id === "doc.prev" || id === "doc.next") {
+      const next = docs?.docs[at + (id === "doc.prev" ? -1 : 1)];
+      if (view && docs && next) store.selectDoc(view.id, docs.id, next.id);
+    } else if (id === "doc.close") {
+      if (view && docs && doc) void guardUnsaved([doc.id], () => store.closeDoc(view.id, docs.id, doc.id));
+    } else if (id === "doc.diff") {
+      const root = store.activeSpace().cwd.replace(/\/+$/, "");
+      if (doc?.kind === "editor" && doc.path.startsWith(`${root}/`)) {
+        openDiff(root, doc.path.slice(root.length + 1), doc.machine);
+      } else showToast("This file is not inside the Space's folder");
+    } else buildCommands(quickOpenActions).find((c) => c.id === id)?.run({ split: false });
+  });
+
+  // Register built-in extensions (language packs + optional tools) & load user extensions from ~/.config/sash/extensions/
+  registerExtraLanguages();
+  extensions.register(vimExtension, "built-in");
+  extensions.register(
+    memoryExtension({
+      root: memoryRoot,
+      onOpen: () => {
+        const { machine, dir } = memoryRoot();
+        store.openMemorySpace(machine, dir);
+        const log = `${dir}/log/${todayLogName()}`;
+        // Make sure today's file exists (empty is fine: agent-mem writes the header on first entry).
+        void api.fileCreate(log, false, machine).then(() => openFile(log, machine)).catch(() => openFile(`${dir}/AGENTS.md`, machine));
+      },
+    }),
+    "built-in",
+  );
+  extensions.register(quotaExtension, "built-in");
+  extensions.register(tailscaleExtension, "built-in");
+  renderExtTopButtons();
+  extensions.reloadUserExtensions().catch(() => {});
+
+  const machineRetry = new MachineRetry();
+  const reconnectMachine = async (machine: string, manual: boolean): Promise<void> => {
+    try {
+      const res = await api.hcMachineReconnect(
+        machine,
+        tailscaleLoginOn() && (manual ? true : settings.value.autoOpenAuthUrl),
+        manual,
+      );
+      machineRetry.result(machine, res);
+      if (!manual) return;
+      if (res.status === "connected") {
+        machineRetry.clear(machine);
+        store.setMachineAuthUrl(machine, null);
+        showToast(`Reconnected ${machine}`);
+        void refreshHc();
+      } else if (res.status === "auth_required" && !tailscaleLoginOn()) {
+        showToast(`${machine} asks for a login`);
+      } else if (res.status === "auth_required") {
+        if (res.url) {
+          store.setMachineAuthUrl(machine, res.url);
+        }
+        if (res.opened) {
+          showToast(`Opened Tailscale auth link for ${machine}`);
+        } else if (res.url) {
+          showToast(`${machine} needs Tailscale auth`);
+        }
+      } else if (res.status === "dialed") {
+        showToast(`Reconnecting ${machine}…`);
+        void refreshHc();
+      } else if (res.status === "unreachable") {
+        showToast(`${machine} is unreachable${res.detail ? `: ${res.detail}` : ""}`, "error");
+      }
+    } catch (err) {
+      if (manual) {
+        showToast(`Failed to reconnect ${machine}: ${String(err)}`, "error");
+      }
+    }
+  };
+
+  let hcInFlight = false;
+  const refreshHc = async () => {
+    if (hcInFlight) return;
+    hcInFlight = true;
+    try {
+      const ls = await api.hcLs();
+      const machines = Array.isArray(ls.machines)
+        ? ls.machines
+        : (await api.hcMachines().catch(() => ({ machines: [] }))).machines;
+      // Harvest foreground.cwd directly from `terminal.list` when present; only query
+      // `terminal.get` for active visible panes that omit it.
+      let cwdChanged = false;
+      const fgCwdByAddr = new Map<string, string>();
+      for (const t of ls.terminals ?? []) {
+        const fgCwd = t.foreground?.cwd;
+        if (fgCwd) {
+          fgCwdByAddr.set(t.address, fgCwd);
+          if (liveCwdByAddr.get(t.address) !== fgCwd) {
+            liveCwdByAddr.set(t.address, fgCwd);
+            cwdChanged = true;
+          }
+        }
+      }
+      const activeView = store.activeView();
+      if (activeView) {
+        const missingAddrs = Object.values(activeView.panes)
+          .filter((p): p is Extract<PaneModel, { type: "terminal" }> =>
+            p.type === "terminal" && Boolean(p.address) && !fgCwdByAddr.has(p.address!),
+          )
+          .map((p) => p.address!);
+        if (missingAddrs.length > 0) {
+          await Promise.all(
+            missingAddrs.map(async (addr) => {
+              const c = await api.hcLiveCwd(addr).catch(() => "");
+              if (c && liveCwdByAddr.get(addr) !== c) {
+                liveCwdByAddr.set(addr, c);
+                cwdChanged = true;
+              }
+            }),
+          );
+        }
+      }
+      // Prune stale liveCwdByAddr entries for dead terminals
+      const liveSet = new Set((ls.terminals ?? []).filter((t) => t.state === "live").map((t) => t.address));
+      for (const addr of liveCwdByAddr.keys()) {
+        if (!liveSet.has(addr)) liveCwdByAddr.delete(addr);
+      }
+      store.setHcData(ls.terminals ?? [], machines ?? [], cwdChanged);
+      for (const name of machineRetry.due(machines ?? [], Date.now())) {
+        void reconnectMachine(name, false);
+      }
+    } catch {}
+    finally {
+      hcInFlight = false;
+    }
+  };
+
+  let lastHerdrVersionsSig = "";
+  let herdrSyncInFlight = false;
+  let herdrSyncSeq = 0;
+  const syncHerdrSpaces = async (notify = false, force = false) => {
+    if (herdrSyncInFlight && !force) return;
+    herdrSyncInFlight = true;
+    const mySeq = ++herdrSyncSeq;
+    try {
+      const [payload, ls] = await Promise.all([
+        api.hcHerdrSpaces(),
+        api.hcLs().catch(() => ({ terminals: store.state.terminals })),
+      ]);
+      if (mySeq !== herdrSyncSeq) return;
+      const verSig = JSON.stringify(payload.versions ?? {});
+      if (!force && verSig && verSig === lastHerdrVersionsSig) {
+        if (notify) showToast("All Herdr spaces are already synced");
+        return;
+      }
+      lastHerdrVersionsSig = verSig;
+      const added = store.importFromHerdr(payload, ls.terminals ?? store.state.terminals, homeDir);
+      if (added > 0) {
+        refreshAllSpaceRepos();
+        if (notify) showToast(`Synced ${added} space update${added === 1 ? "" : "s"} with Herdr`);
+      } else if (notify) {
+        showToast("All Herdr spaces are already synced");
+      }
+    } catch (err) {
+      if (notify) showToast(`Herdr sync failed: ${String(err)}`, "error");
+    } finally {
+      herdrSyncInFlight = false;
+    }
+  };
+
+  const runSpaceLifecycle = (notify = true) => {
+    const res = store.applySpaceLifecycle({
+      archiveAfterDays: settings.value.spaceArchiveDays,
+      purgeArchivedAfterDays: settings.value.spacePurgeDays,
+    });
+    if (!notify) return;
+    if (res.archived.length > 0 && res.removed.length > 0) {
+      showToast(
+        `Archived ${res.archived.length} idle & removed ${res.removed.length} expired space(s)`,
+      );
+    } else if (res.archived.length > 0) {
+      showToast(
+        `Archived ${res.archived.length} idle space${res.archived.length === 1 ? "" : "s"}`,
+      );
+    } else if (res.removed.length > 0) {
+      showToast(
+        `Removed ${res.removed.length} expired space${res.removed.length === 1 ? "" : "s"} from Archive`,
+      );
+    }
+  };
+
+  await refreshHc();
+  await syncHerdrSpaces(false, true);
+  runSpaceLifecycle(true);
+  refreshAllSpaceRepos();
+
+  // Live push updates from persistent `hc connect` (`events.subscribe`) for instant
+  // agent Working/Finished/Idle transitions and terminal/machine changes.
+  let hcEventTimer: number | null = null;
+  void api.onHcEvent(() => {
+    if (document.hidden || hcEventTimer !== null) return;
+    hcEventTimer = window.setTimeout(() => {
+      hcEventTimer = null;
+      refreshHc();
+    }, 120);
+  });
+
+  void api.onMachineAuthUrl(({ machine, url, opened }) => {
+    if (!tailscaleLoginOn()) return;
+    store.setMachineAuthUrl(machine, url);
+    showToast(
+      opened
+        ? `${machine} needs Tailscale auth — opened login link in browser`
+        : `${machine} needs Tailscale auth — click Auth next to ${machine}`,
+    );
+  });
+
+  void api.onMachineAuthDone(({ machine, ok }) => {
+    store.setMachineAuthUrl(machine, null);
+    if (ok) {
+      machineRetry.clear(machine);
+      showToast(`${machine} authenticated — reconnecting…`);
+      void refreshHc();
+      window.setTimeout(() => void refreshHc(), 1500);
+    }
+  });
+
+  let hcTick = 0;
+  window.setInterval(() => {
+    if (document.hidden) return;
+    hcTick++;
+    // 12s fallback poll when focused (36s unfocused, unless an offline machine waits for a retry)
+    // since `events.subscribe` pushes changes live
+    if (!document.hasFocus() && hcTick % 3 !== 0 && !machineRetry.waiting()) return;
+    refreshHc();
+  }, 12000);
+  window.setInterval(() => {
+    if (!document.hidden && document.hasFocus()) syncHerdrSpaces(false, false);
+  }, 20000);
+  window.setInterval(() => {
+    if (!document.hidden && document.hasFocus()) refreshSpaceRepo(store.activeSpace());
+  }, 30000);
+  window.setInterval(() => {
+    if (!document.hidden) runSpaceLifecycle(true);
+  }, 600_000);
+  window.addEventListener("focus", () => {
+    refreshHc();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      refreshHc();
+      syncHerdrSpaces(false, false);
+    }
+  });
+
+  // Live-reload for standalone release binary: watch own executable for fresh builds and relaunch cleanly
+  // (all terminals & agents live inside `hc`, so nothing is ever lost on restart!).
+  if (import.meta.env.PROD) {
+    let reloadBanner: HTMLDivElement | null = null;
+    let reloadTimer: number | null = null;
+    let updateSeen = false;
+
+    const doRelaunch = async () => {
+      if (reloadTimer) {
+        window.clearTimeout(reloadTimer);
+        reloadTimer = null;
+      }
+      if (!(await guardUnsaved(null, () => {}))) return;
+      await store.flushToDisk();
+      try {
+        await api.workbenchRelaunch();
+      } catch (err) {
+        showToast(`Relaunch failed: ${String(err)}`, "error");
+      }
+    };
+
+    const showReloadBanner = (auto: boolean) => {
+      if (reloadBanner) return;
+      const bar = h("div", "reload-banner");
+      const msg = h("span", "reload-banner-msg", {
+        textContent: auto ? "New Sash build ready — reloading…" : "New Sash build ready",
+      });
+
+      const nowBtn = h("button", "btn primary herdr-btn", { textContent: "Reload Now", onclick: () => doRelaunch() });
+
+      const cancelBtn = h("button", "btn herdr-btn", { textContent: auto ? "Later" : "Dismiss" });
+      cancelBtn.onclick = () => {
+        if (reloadTimer) {
+          window.clearTimeout(reloadTimer);
+          reloadTimer = null;
+          msg.textContent = "New Sash build ready";
+          cancelBtn.textContent = "Dismiss";
+        } else {
+          bar.remove();
+          reloadBanner = null;
+        }
+      };
+
+      bar.append(msg, nowBtn, cancelBtn);
+      document.body.appendChild(bar);
+      reloadBanner = bar;
+
+      if (auto) {
+        reloadTimer = window.setTimeout(() => {
+          reloadTimer = null;
+          // Never restart by itself over unsaved text: leave the banner for the user.
+          if (unsavedDocs().length > 0) {
+            msg.textContent = "New Sash build ready. You have unsaved changes.";
+            cancelBtn.textContent = "Dismiss";
+            return;
+          }
+          doRelaunch();
+        }, 1800);
+      }
+    };
+
+    const watchId = window.setInterval(async () => {
+      if (updateSeen || document.hidden) return;
+      try {
+        const changed = await api.workbenchBinaryChanged();
+        if (changed) {
+          updateSeen = true;
+          window.clearInterval(watchId);
+          showReloadBanner(settings.value.autoReloadOnBuild);
+        }
+      } catch {}
+    }, 6000);
+  }
+}
+
+main();

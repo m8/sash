@@ -1,0 +1,580 @@
+import { Channel, invoke as rawInvoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { logger } from "./log";
+
+const SLOW_IPC_WARN_MS = 600;
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const t0 = performance.now();
+  return rawInvoke<T>(cmd, args).then(
+    (res) => {
+      const dt = performance.now() - t0;
+      logger.recordIpc(cmd, dt, true);
+      if (dt >= SLOW_IPC_WARN_MS && cmd !== "pty_open") {
+        logger.warn("ipc", `Slow IPC: ${cmd}`, dt);
+      }
+      return res;
+    },
+    (err) => {
+      const dt = performance.now() - t0;
+      logger.recordIpc(cmd, dt, false);
+      logger.error("ipc", `${cmd} failed: ${String(err)}`, dt);
+      throw err;
+    },
+  );
+}
+
+export interface SashPerfStats {
+  rss_kb: number;
+  webkit_rss_kb: number;
+  webkit_procs: number;
+  open_fds: number;
+  threads: number;
+  active_ptys: number;
+}
+
+export interface HcTerminal {
+  address: string;
+  name?: string;
+  title?: string | null;
+  agent?: string | null;
+  cwd?: string | null;
+  state: string;
+  /** Set by the store: its machine does not answer, so this is the last known state. */
+  offline?: boolean;
+  status?: string | null;
+  status_msg?: string | null;
+  turn?: number;
+  where?: string | null;
+  parent?: string | null;
+  keep?: boolean;
+  template?: string | null;
+  labels?: Record<string, string>;
+  foreground?: { cwd?: string; name?: string; pid?: number };
+}
+
+export interface SshConfigHost {
+  alias: string;
+  hostname?: string | null;
+  user?: string | null;
+}
+
+export interface KnownAgent {
+  cmd: string;
+  label: string;
+  installed: boolean;
+  is_template: boolean;
+  description?: string | null;
+}
+
+export interface QuotaBucket {
+  id: string;
+  group: string;
+  window: "5h" | "weekly" | string;
+  remaining_pct: number;
+  resets_at_ms?: number | null;
+}
+
+export interface SubscriptionProvider {
+  id: string;
+  name: string;
+  plan?: string | null;
+  status: "ok" | "cached" | "expired" | "unavailable" | string;
+  detail?: string | null;
+  buckets: QuotaBucket[];
+}
+
+export interface SubscriptionUsageReport {
+  fetched_at_ms: number;
+  providers: SubscriptionProvider[];
+}
+
+export interface GitWorktree {
+  path: string;
+  branch?: string | null;
+  is_main: boolean;
+  is_bare: boolean;
+  repo_name: string;
+  main_path: string;
+}
+
+export interface HcMachine {
+  name: string;
+  host?: string;
+  target?: string;
+  state: string;
+  why?: string | null;
+  version?: string;
+  temporary?: boolean;
+  via?: boolean;
+  keeps_running_after_logout?: boolean;
+  logout_linger_user?: string | null;
+}
+
+export interface HcMachineReconnectResult {
+  status: "connected" | "auth_required" | "unreachable" | "dialed" | "in_flight" | "cooldown" | "skipped";
+  url?: string | null;
+  opened?: boolean;
+  detail?: string | null;
+}
+
+export interface MachineAuthUrlEvent {
+  machine: string;
+  url: string;
+  opened: boolean;
+}
+
+export interface MachineAuthDoneEvent {
+  machine: string;
+  ok: boolean;
+}
+
+export interface HcServerStatus {
+  core?: { id?: string; name?: string };
+  version?: string;
+  pid?: number;
+  live?: number;
+  finished?: number;
+  uptime_ms?: number;
+  keeps_running_after_logout?: boolean;
+  logout_linger_user?: string | null;
+}
+
+export interface HcInfo {
+  cli_version: string;
+  hc_bin: string;
+  server: HcServerStatus | null;
+  machines: HcMachine[];
+  config_path: string;
+  config_toml: string;
+}
+
+export interface HcLsResult {
+  machines?: HcMachine[];
+  terminals: HcTerminal[];
+}
+
+export interface PtyDataEvent {
+  id: string;
+  data_b64: string;
+}
+
+export interface RepoFile {
+  status: string;
+  path: string;
+  staged: boolean;
+}
+
+export interface RepoCommit {
+  id: string;
+  short_id: string;
+  message: string;
+  author: string;
+  age: string;
+  refs: string;
+}
+
+export interface RepoStatus {
+  /** The Space's folder does not exist on its (reachable) machine. */
+  missing?: boolean;
+  /** Folder that the file paths are relative to, when it is not the asked folder (git root). */
+  root?: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  is_jj: boolean;
+  files: RepoFile[];
+  /** Paths Git ignores, relative to the asked folder; a folder ends with "/". */
+  ignored?: string[];
+}
+
+export interface RepoBranch {
+  name: string;
+  current: boolean;
+  /** Exists only on a remote. */
+  remote: boolean;
+}
+
+export interface DiscoveredRepo {
+  path: string;
+  rel: string;
+  name: string;
+  branch: string;
+  dirty_count: number;
+  is_jj: boolean;
+}
+
+export interface SearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+export interface UserExtensionFile {
+  id: string;
+  path: string;
+  code: string;
+}
+
+export interface HerdrLayoutNode {
+  id: string;
+  type: "row" | "column" | "block";
+  size?: { weight?: number };
+  children?: HerdrLayoutNode[];
+  content?: { terminal?: string };
+}
+
+export interface HerdrTab {
+  id: string;
+  name?: string;
+  root?: HerdrLayoutNode | null;
+}
+
+export interface HerdrSpace {
+  id: string;
+  name?: string;
+  folder?: string;
+  tabs?: HerdrTab[];
+}
+
+export interface HerdrSpacesPayload {
+  local: HerdrSpace[];
+  remotes: Record<string, HerdrSpace[]>;
+  versions?: Record<string, number>;
+  liveCwds?: Record<string, string>;
+  colors: Record<string, string>;
+}
+
+export type ClipboardPasteResult =
+  | { kind: "text"; text: string }
+  | { kind: "image"; path: string; mime: string; bytes: number }
+  | { kind: "empty" };
+
+/** Last unfinished input write per terminal. */
+const ptyTails = new Map<string, Promise<void>>();
+
+/**
+ * Sends terminal input one write at a time. The backend runs every write in its own task, so two
+ * writes in flight could reach the terminal in the wrong order.
+ */
+function sendPtyInOrder(id: string, dataB64: string): Promise<void> {
+  const send = () => invoke<void>("pty_write", { id, dataB64 });
+  const prev = ptyTails.get(id);
+  const cur = prev ? prev.then(send, send) : send();
+  ptyTails.set(id, cur);
+  const done = () => {
+    if (ptyTails.get(id) === cur) ptyTails.delete(id);
+  };
+  cur.then(done, done);
+  return cur;
+}
+
+export const api = {
+  hcLs: () => invoke<HcLsResult>("hc_ls"),
+  hcMachines: () => invoke<{ machines: HcMachine[] }>("hc_machines"),
+  hcNewTerminal: (opts: { machine?: string | null; cwd?: string | null; argv?: string[] }) =>
+    invoke<{ address?: string }>("hc_new_terminal", {
+      machine: opts.machine ?? null,
+      cwd: opts.cwd ?? null,
+      argv: opts.argv ?? null,
+    }),
+  hcKill: (address: string) => invoke<void>("hc_kill", { address }),
+  hcInterrupt: (address: string) => invoke<void>("hc_interrupt", { address }),
+  hcLiveCwd: (address: string) => invoke<string>("hc_live_cwd", { address }),
+  hcTerminalLabel: (address: string, labels: Record<string, string>) =>
+    invoke<unknown>("hc_terminal_label", { address, labels }),
+  hcTerminalKeep: (address: string, keep: boolean) =>
+    invoke<unknown>("hc_terminal_keep", { address, keep }),
+  sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),
+  knownAgents: (machine?: string | null) =>
+    invoke<KnownAgent[]>("known_agents", { machine: machine ?? null }),
+  subscriptionUsage: () => invoke<SubscriptionUsageReport>("subscription_usage"),
+  notifyDesktop: (title: string, body: string) =>
+    invoke<void>("notify_desktop", { title, body }),
+  hcInfo: () => invoke<HcInfo>("hc_info"),
+  hcServerAction: (action: "start" | "stop" | "restart") =>
+    invoke<string>("hc_server_action", { action }),
+  hcUpdateCli: () => invoke<string>("hc_update_cli"),
+  hcInstalled: () => invoke<boolean>("hc_installed"),
+  hcInstallCommand: () => invoke<string>("hc_install_command"),
+  hcInstall: () => invoke<string>("hc_install"),
+  hcMachineAdd: (opts: {
+    target: string;
+    name?: string | null;
+    via?: string | null;
+    install?: boolean;
+    temp?: boolean;
+  }) =>
+    invoke<string>("hc_machine_add", {
+      target: opts.target,
+      name: opts.name ?? null,
+      via: opts.via ?? null,
+      install: opts.install ?? true,
+      temp: opts.temp ?? false,
+    }),
+  hcMachineRemove: (name: string) => invoke<string>("hc_machine_remove", { name }),
+  hcMachineRename: (oldName: string, newName: string) =>
+    invoke<string>("hc_machine_rename", { oldName, newName }),
+  hcMachineUpdate: (name: string) => invoke<string>("hc_machine_update", { name }),
+  hcMachineReconnect: (machine: string, autoOpen: boolean, manual: boolean) =>
+    invoke<HcMachineReconnectResult>("hc_machine_reconnect", { machine, autoOpen, manual }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  hcHerdrSpaces: () => invoke<HerdrSpacesPayload>("hc_herdr_spaces"),
+  hcHerdrSyncSpace: (opts: {
+    action: "upsert" | "delete";
+    machine: string | null;
+    herdrId: string;
+    name: string;
+    folder: string;
+  }) =>
+    invoke<string>("hc_herdr_sync_space", {
+      action: opts.action,
+      machine: opts.machine ?? null,
+      herdrId: opts.herdrId,
+      name: opts.name,
+      folder: opts.folder,
+    }),
+  workbenchLoadFile: (name: "state.json" | "settings.json") =>
+    invoke<string | null>("workbench_load_file", { name }),
+  workbenchSaveFile: (name: "state.json" | "settings.json" | "sash.log", content: string) =>
+    invoke<void>("workbench_save_file", { name, content }),
+  workbenchBinaryChanged: () => invoke<boolean>("workbench_binary_changed"),
+  workbenchRelaunch: () => invoke<void>("workbench_relaunch"),
+  sashPerfStats: () => invoke<SashPerfStats>("sash_perf_stats"),
+
+  ptyOpen: (
+    id: string,
+    opts: {
+      address?: string | null;
+      cwd?: string | null;
+      cols: number;
+      rows: number;
+      onData?: (bytes: Uint8Array) => void;
+    },
+  ) => {
+    let onDataChannel: Channel<ArrayBuffer | number[]> | null = null;
+    if (typeof Channel === "function") {
+      const cb = opts.onData;
+      onDataChannel = new Channel<ArrayBuffer | number[]>((raw) => {
+        if (!cb) return;
+        if (raw instanceof ArrayBuffer) cb(new Uint8Array(raw));
+        else if (ArrayBuffer.isView(raw)) cb(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
+        else if (Array.isArray(raw)) cb(new Uint8Array(raw));
+      });
+    }
+    return invoke<void>("pty_open", {
+      id,
+      address: opts.address ?? null,
+      cwd: opts.cwd ?? null,
+      cols: opts.cols,
+      rows: opts.rows,
+      onData: onDataChannel,
+    });
+  },
+  ptyWrite: (id: string, data: string) => {
+    const bytes = new TextEncoder().encode(data);
+    let bin = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    }
+    return sendPtyInOrder(id, btoa(bin));
+  },
+  ptyResize: (id: string, cols: number, rows: number) =>
+    invoke<void>("pty_resize", { id, cols, rows }),
+  ptyClose: (id: string) => {
+    ptyTails.delete(id);
+    return invoke<void>("pty_close", { id });
+  },
+
+  onPtyData: (cb: (ev: PtyDataEvent) => void): Promise<UnlistenFn> =>
+    listen<PtyDataEvent>("pty-data", (e) => cb(e.payload)),
+  onPtyExit: (cb: (id: string) => void): Promise<UnlistenFn> =>
+    listen<string>("pty-exit", (e) => cb(e.payload)),
+  onHcEvent: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("hc-event", () => cb()),
+  onMachineAuthUrl: (cb: (ev: MachineAuthUrlEvent) => void): Promise<UnlistenFn> =>
+    listen<MachineAuthUrlEvent>("machine-auth-url", (e) => cb(e.payload)),
+  onMachineAuthDone: (cb: (ev: MachineAuthDoneEvent) => void): Promise<UnlistenFn> =>
+    listen<MachineAuthDoneEvent>("machine-auth-done", (e) => cb(e.payload)),
+
+  fileStat: (path: string, machine?: string | null) =>
+    invoke<string>("file_stat", { path, machine: machine ?? null }),
+  fileReadBytes: async (path: string, machine?: string | null): Promise<Uint8Array> => {
+    const b64 = await invoke<string>("file_read_b64", { path, machine: machine ?? null });
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  },
+  fileReadText: (path: string, machine?: string | null) =>
+    invoke<string>("file_read_text", { path, machine: machine ?? null }),
+  fileWriteText: (path: string, content: string, machine?: string | null) =>
+    invoke<void>("file_write_text", { path, content, machine: machine ?? null }),
+  /** Syncs the shared agent memory folder; returns "<epoch> ok" or "<epoch> error <reason>". */
+  memorySync: (dir: string, machine?: string | null) =>
+    invoke<string>("memory_sync", { dir, machine: machine ?? null }),
+  fileCreate: (path: string, isDir: boolean, machine?: string | null) =>
+    invoke<void>("file_create", { path, isDir, machine: machine ?? null }),
+  /** New empty folder in the temporary directory of the machine. Returns its path. */
+  tempDirCreate: (machine?: string | null) => invoke<string>("temp_dir_create", { machine: machine ?? null }),
+  fileDelete: (path: string, machine?: string | null) =>
+    invoke<void>("file_delete", { path, machine: machine ?? null }),
+  fileRename: (from: string, to: string, machine?: string | null) =>
+    invoke<void>("file_rename", { from, to, machine: machine ?? null }),
+
+  fileDownload: (path: string, machine?: string | null, destDir?: string | null) =>
+    invoke<string>("file_download", { path, machine: machine ?? null, destDir: destDir ?? null }),
+  pickLocalPaths: (directory = false) =>
+    invoke<string[]>("pick_local_paths", { directory }),
+  fileUpload: (localPaths: string[], destDir: string, machine?: string | null) =>
+    invoke<string[]>("file_upload", { localPaths, destDir, machine: machine ?? null }),
+  repoStatus: (cwd: string, machine?: string | null) =>
+    invoke<RepoStatus>("repo_status", { cwd, machine: machine ?? null }),
+  repoOriginalFile: (cwd: string, relPath: string, machine?: string | null) =>
+    invoke<string>("repo_original_file", { cwd, relPath, machine: machine ?? null }),
+  repoFileAt: (cwd: string, rev: string, relPath: string, machine?: string | null) =>
+    invoke<string>("repo_file_at", { cwd, rev, relPath, machine: machine ?? null }),
+  repoStage: (cwd: string, path: string | null, stage: boolean, machine?: string | null) =>
+    invoke<void>("repo_stage", { cwd, path, stage, machine: machine ?? null }),
+  repoDiscard: (cwd: string, path: string | null, untracked: boolean, machine?: string | null) =>
+    invoke<void>("repo_discard", { cwd, path, untracked, machine: machine ?? null }),
+  repoCommit: (cwd: string, message: string, stageAll: boolean, machine?: string | null) =>
+    invoke<string>("repo_commit", { cwd, message, stageAll, machine: machine ?? null }),
+  /** Commits the changes of file `name` (in folder `cwd`) that touch lines from..to; says what it did. */
+  repoCommitLines: (cwd: string, name: string, from: number, to: number, message: string, push: boolean, machine?: string | null) =>
+    invoke<string>("repo_commit_lines", { cwd, name, from, to, message, push, machine: machine ?? null }),
+  repoSync: (cwd: string, action: "push" | "push-new" | "pull", machine?: string | null) =>
+    invoke<string>("repo_sync", { cwd, action, machine: machine ?? null }),
+  repoLog: (cwd: string, limit = 25, machine?: string | null) =>
+    invoke<RepoCommit[]>("repo_log", { cwd, limit, machine: machine ?? null }),
+  /** Unified diff text of the working copy (rev "") or of one revision. */
+  repoCommitFiles: (cwd: string, rev: string, machine?: string | null) =>
+    invoke<RepoFile[]>("repo_commit_files", { cwd, rev, machine: machine ?? null }),
+  repoDiscover: (cwd: string, machine?: string | null) =>
+    invoke<DiscoveredRepo[]>("repo_discover", { cwd, machine: machine ?? null }),
+  repoBranches: (cwd: string, machine?: string | null) =>
+    invoke<RepoBranch[]>("repo_branches", { cwd, machine: machine ?? null }),
+  repoSwitch: (cwd: string, branch: string, create: boolean, machine?: string | null) =>
+    invoke<void>("repo_switch", { cwd, branch, create, machine: machine ?? null }),
+  repoWorktrees: (cwd: string, machine?: string | null) =>
+    invoke<GitWorktree[]>("repo_worktrees", { cwd, machine: machine ?? null }),
+  repoWorktreeAdd: (opts: {
+    cwd: string;
+    branch: string;
+    path?: string | null;
+    createBranch?: boolean;
+    machine?: string | null;
+  }) =>
+    invoke<string>("repo_worktree_add", {
+      cwd: opts.cwd,
+      branch: opts.branch,
+      path: opts.path ?? null,
+      createBranch: opts.createBranch ?? true,
+      machine: opts.machine ?? null,
+    }),
+  repoWorktreeRemove: (opts: {
+    cwd: string;
+    worktreePath: string;
+    force?: boolean;
+    machine?: string | null;
+  }) =>
+    invoke<string>("repo_worktree_remove", {
+      cwd: opts.cwd,
+      worktreePath: opts.worktreePath,
+      force: opts.force ?? false,
+      machine: opts.machine ?? null,
+    }),
+  findFiles: (cwd: string, machine?: string | null, limit?: number) =>
+    invoke<string[]>("find_files", { cwd, machine: machine ?? null, limit: limit ?? 3000 }),
+  searchFiles: (cwd: string, query: string, machine?: string | null, limit?: number) =>
+    invoke<string[]>("search_files", { cwd, query, machine: machine ?? null, limit: limit ?? 200 }),
+  frequentDirs: (machine?: string | null) =>
+    invoke<string[]>("frequent_dirs", { machine: machine ?? null }),
+  searchText: (cwd: string, query: string, machine?: string | null) =>
+    invoke<SearchHit[]>("search_text", { cwd, query, machine: machine ?? null }),
+  /** Lists several folders in one command; null for a folder that cannot be read or is over `limit`. */
+  listDirs: (paths: string[], limit: number, machine?: string | null, newestFirst = false) =>
+    invoke<Array<string[] | null>>("list_dirs", { paths, limit, machine: machine ?? null, newestFirst }),
+  listDir: (path: string, machine?: string | null, newestFirst = false) =>
+    invoke<string[]>("list_dir", { path, machine: machine ?? null, newestFirst }),
+  getHome: () => invoke<string>("get_home"),
+  listUserExtensions: () => invoke<[string, UserExtensionFile[]]>("list_user_extensions"),
+  clipboardReadForTerminal: (
+    address?: string | null,
+    machine?: string | null,
+    imageOnly = false,
+  ) =>
+    invoke<ClipboardPasteResult>("clipboard_read_for_terminal", {
+      address: address ?? null,
+      machine: machine ?? null,
+      imageOnly,
+    }),
+  saveTempImage: (
+    bytesB64: string,
+    ext: string,
+    address?: string | null,
+    machine?: string | null,
+  ) =>
+    invoke<string>("save_temp_image", {
+      bytesB64,
+      ext,
+      address: address ?? null,
+      machine: machine ?? null,
+    }),
+  clipboardWrite: async (text: string): Promise<void> => {
+    try {
+      await invoke<void>("clipboard_write", { text });
+    } catch {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+    }
+  },
+  clipboardWriteImage: (opts: { bytesB64?: string | null; path?: string | null; machine?: string | null }) =>
+    invoke<void>("clipboard_write_image", {
+      bytesB64: opts.bytesB64 ?? null,
+      path: opts.path ?? null,
+      machine: opts.machine ?? null,
+    }),
+};
+
+export function machineOf(address: string): string | null {
+  const idx = address.indexOf("/");
+  return idx > 0 ? address.slice(0, idx) : null;
+}
+
+export function basename(p: string): string {
+  const clean = p.replace(/\/+$/, "");
+  return clean.split("/").pop() || clean || "/";
+}
+
+const SHELL_PROGS = new Set([
+  "",
+  "zsh",
+  "bash",
+  "sh",
+  "fish",
+  "nu",
+  "dash",
+  "ksh",
+  "tcsh",
+  "csh",
+  "shell",
+  "tmux",
+  "screen",
+  "nvim",
+  "vim",
+]);
+
+export function isAgentTerminal(t: HcTerminal): boolean {
+  const prog = (t.agent ?? "").trim().toLowerCase();
+  if (prog && !SHELL_PROGS.has(prog)) return true;
+  if (t.status && t.status.trim().length > 0) return true;
+  return false;
+}
+
+export function agentShortName(agent?: string | null): string {
+  const raw = (agent ?? "").trim().toLowerCase();
+  if (raw === "claude-code" || raw === "claude") return "claude";
+  if (raw === "antigravity" || raw === "agy") return "agy";
+  return raw || "agent";
+}

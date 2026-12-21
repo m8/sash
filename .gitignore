@@ -1,0 +1,14 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+coverage/
+*.log
+*.tmp
+.DS_Store
+.env
+.env.*
+.claude/
+.vscode/
+.idea/
+*.swp

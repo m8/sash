@@ -1,0 +1,1004 @@
+use super::*;
+
+#[test]
+fn branch_list_puts_local_first_and_adds_remote_only_once() {
+    let out = " \trefs/heads/feature\n*\trefs/heads/main\n \trefs/remotes/origin/HEAD\n \trefs/remotes/origin/main\n \trefs/remotes/origin/fix/a\n \trefs/remotes/fork/fix/a\n";
+    let b = |name: &str, current, remote| RepoBranch { name: name.into(), current, remote };
+    assert_eq!(
+        parse_branch_refs(out),
+        vec![b("feature", false, false), b("main", true, false), b("fix/a", false, true)]
+    );
+}
+
+#[test]
+fn branch_switch_rejects_flags() {
+    assert!(validate_rev("--orphan").is_err());
+    assert!(validate_rev("a b").is_err());
+    assert!(validate_rev("fix/a").is_ok());
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sash-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(&dir).unwrap()
+}
+
+#[test]
+fn temp_dir_is_new_and_empty() {
+    let a = create_temp_dir(None).unwrap();
+    let b = create_temp_dir(None).unwrap();
+    assert_ne!(a, b);
+    for p in [&a, &b] {
+        assert_eq!(std::fs::read_dir(p).unwrap().count(), 0);
+        std::fs::remove_dir(p).unwrap();
+    }
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn original_and_commit_file_content_is_returned() {
+    let dir = scratch("orig");
+    git_in(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git_in(&dir, &["add", "-A"]);
+    git_in(&dir, &["commit", "-qm", "x"]);
+    std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    let cwd = dir.to_string_lossy().into_owned();
+    let (orig, at, absent) = tauri::async_runtime::block_on(async {
+        (
+            repo_original_file(cwd.clone(), "a.txt".into(), None).await.unwrap(),
+            repo_file_at(cwd.clone(), "HEAD".into(), "a.txt".into(), None).await.unwrap(),
+            repo_original_file(cwd, "new.txt".into(), None).await.unwrap(),
+        )
+    });
+    assert_eq!((orig.as_str(), at.as_str(), absent.as_str()), ("one\n", "one\n", ""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn git_actions_in_a_subfolder_space_hit_the_listed_file() {
+    let dir = scratch("subrepo");
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    git_in(&dir, &["init", "-q"]);
+    for f in [dir.join("a.txt"), sub.join("a.txt")] {
+        std::fs::write(f, "old\n").unwrap();
+    }
+    git_in(&dir, &["add", "-A"]);
+    git_in(&dir, &["commit", "-qm", "x"]);
+    for f in [dir.join("a.txt"), sub.join("a.txt")] {
+        std::fs::write(f, "new\n").unwrap();
+    }
+    let cwd = sub.to_string_lossy().into_owned();
+    let root = dir.to_string_lossy().into_owned();
+    tauri::async_runtime::block_on(async {
+        assert_eq!(repo_status(cwd.clone(), None).await.unwrap().root, root);
+        assert_eq!(repo_status(root.clone(), None).await.unwrap().root, "");
+        assert_eq!(repo_discover(cwd.clone(), None).await.unwrap()[0].path, root);
+        repo_discard(cwd.clone(), Some("a.txt".into()), false, None).await.unwrap();
+        repo_stage(cwd.clone(), Some("sub/a.txt".into()), true, None).await.unwrap();
+    });
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
+    assert_eq!(std::fs::read_to_string(sub.join("a.txt")).unwrap(), "new\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_refuses_to_replace_an_existing_file() {
+    let dir = scratch("rename");
+    std::fs::write(dir.join("x"), "X").unwrap();
+    std::fs::write(dir.join("y"), "Y").unwrap();
+    let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    tauri::async_runtime::block_on(async {
+        assert!(file_rename(p("x"), p("y"), None).await.unwrap_err().contains("already exists"));
+        file_rename(p("x"), p("z"), None).await.unwrap();
+    });
+    assert_eq!(std::fs::read_to_string(dir.join("y")).unwrap(), "Y");
+    assert_eq!(std::fs::read_to_string(dir.join("z")).unwrap(), "X");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn user_file_write_keeps_links_and_permissions() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = scratch("write");
+    let real = dir.join("real.sh");
+    std::fs::write(&real, "old").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o750)).unwrap();
+    std::os::unix::fs::symlink(&real, dir.join("link")).unwrap();
+    write_user_file(&dir.join("link"), b"new").unwrap();
+    assert!(std::fs::symlink_metadata(dir.join("link")).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+    assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
+    std::fs::hard_link(&real, dir.join("hard")).unwrap();
+    write_user_file(&real, b"both").unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("hard")).unwrap(), "both");
+    assert_eq!(std::fs::metadata(&real).unwrap().nlink(), 2);
+    write_user_file(&dir.join("fresh"), b"f").unwrap();
+    // No temporary files stay behind.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn many_folders_are_listed_in_one_command() {
+    let dir = scratch("listdirs");
+    std::fs::create_dir_all(dir.join("a b/sub")).unwrap();
+    std::fs::write(dir.join("a b/OK"), "").unwrap();
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
+    let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    let paths = [p("a b"), p("gone"), p("empty")];
+    let want = vec![Some(vec!["OK".to_string(), "sub/".to_string()]), None, Some(vec![])];
+    let args: Vec<&str> = std::iter::once(ls_flags(false)).chain(paths.iter().map(String::as_str)).collect();
+    let out = run_shell_at("/", None, LIST_DIRS_SCRIPT, &args).unwrap();
+    assert_eq!(parse_list_dirs(&out, 3), want);
+    let local = tauri::async_runtime::block_on(list_dirs(paths.to_vec(), 0, None, None)).unwrap();
+    assert_eq!(local, want);
+    let limited = tauri::async_runtime::block_on(list_dirs(paths.to_vec(), 1, None, None)).unwrap();
+    assert_eq!(limited, vec![None, None, Some(vec![])]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn newest_first_lists_the_last_changed_file_first() {
+    let dir = std::env::temp_dir().join(format!("sash-newest-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, secs) in [("a", 100), ("b", 300), ("c", 200)] {
+        let f = std::fs::File::create(dir.join(name)).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+    }
+    let p = dir.to_string_lossy().into_owned();
+    let out = run_shell_at("/", None, LIST_DIRS_SCRIPT, &[ls_flags(true), &p]).unwrap();
+    let local = list_local_dir(&p, true).unwrap();
+    let by_name = list_local_dir(&p, false).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(local, ["b", "c", "a"]);
+    assert_eq!(parse_list_dirs(&out, 1), [Some(local)]);
+    assert_eq!(by_name, ["a", "b", "c"]);
+}
+
+#[test]
+fn hc_installer_comes_from_herdr_over_https() {
+    assert!(HC_INSTALL_CMD.starts_with("curl -fsSL https://releases.herdr.dev/"));
+    assert!(HC_INSTALL_CMD.ends_with("| sh"));
+}
+
+#[test]
+fn remote_home_wrapper_expands_tilde() {
+    // Regression: "~/x" was expanded to "$HOME/~/x" (the tilde in ${1#~/} was itself expanded).
+    let w = remote_home_wrapper(r#"printf %s "$1""#);
+    for sh in ["sh", "bash", "dash"] {
+        let Ok(out) = std::process::Command::new(sh)
+            .args(["-c", &w, "sash", "~/proj/x"])
+            .env("HOME", "/h")
+            .output()
+        else {
+            continue; // that shell is not installed
+        };
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "/h/proj/x", "{sh}");
+    }
+}
+
+#[test]
+fn repo_status_reports_missing_folder() {
+    // Regression: a Space whose folder was deleted looked like an unreachable machine.
+    let dir = std::env::temp_dir().join(format!("sash-repo-status-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let present = dir.to_string_lossy().into_owned();
+    let gone = dir.join("gone").to_string_lossy().into_owned();
+    let (a, b) = tauri::async_runtime::block_on(async {
+        (repo_status(present, None).await.unwrap(), repo_status(gone, None).await.unwrap())
+    });
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(!a.missing);
+    assert!(b.missing);
+}
+
+#[test]
+fn memory_dir_must_be_absolute_without_dotdot_or_flags() {
+    assert!(validate_memory_dir("/home/u/.config/agents").is_ok());
+    assert!(validate_memory_dir("-rf").is_err());
+    assert!(validate_memory_dir("relative/agents").is_err());
+    assert!(validate_memory_dir("/home/u/../../etc").is_err());
+    assert!(validate_memory_dir("/home/u/a\nb").is_err());
+}
+use std::time::{Duration, Instant};
+
+fn make_temp_dir(prefix: &str) -> PathBuf {
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "sash-test-{prefix}-{}-{seq}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn validates_flags_revs_and_repo_paths() {
+    assert!(validate_non_flag("devbox", "machine").is_ok());
+    assert!(validate_non_flag("host:2222", "target").is_ok());
+    assert!(validate_non_flag("", "target").is_err());
+    assert!(validate_non_flag("-oProxyCommand=id", "target").is_err());
+    assert!(validate_non_flag("--evil", "target").is_err());
+    assert!(validate_non_flag("bad\nline", "target").is_err());
+
+    assert!(validate_rev("HEAD").is_ok());
+    assert!(validate_rev("abc1234").is_ok());
+    assert!(validate_rev("main~2").is_ok());
+    assert!(validate_rev("-p").is_err());
+    assert!(validate_rev("--output=/tmp/x").is_err());
+    assert!(validate_rev("HEAD && id").is_err());
+    assert!(validate_rev("").is_err());
+
+    assert!(validate_repo_rel_path("src/main.ts").is_ok());
+    assert!(validate_repo_rel_path("dir/file with spaces.md").is_ok());
+    assert!(validate_repo_rel_path("").is_err());
+    assert!(validate_repo_rel_path("/etc/passwd").is_err());
+    assert!(validate_repo_rel_path("~/secret").is_err());
+    assert!(validate_repo_rel_path("../escape").is_err());
+    assert!(validate_repo_rel_path("a/../../escape").is_err());
+}
+
+#[test]
+fn shell_quotes_dangerous_paths() {
+    assert_eq!(shell_quote_path("/tmp/simple_file-1.png"), "/tmp/simple_file-1.png");
+    assert_eq!(shell_quote_path("/tmp/a b.png"), "'/tmp/a b.png'");
+    assert_eq!(shell_quote_path("/tmp/it's$(id).png"), "'/tmp/it'\\''s$(id).png'");
+    assert_eq!(shell_quote_path("/tmp/`whoami`.png"), "'/tmp/`whoami`.png'");
+}
+
+#[test]
+fn config_path_allowlist_blocks_traversal() {
+    assert!(workbench_config_path("state.json").is_ok());
+    assert!(workbench_config_path("settings.json").is_ok());
+    assert!(workbench_config_path("sash.log").is_ok());
+    assert!(workbench_config_path("../.bashrc").is_err());
+    assert!(workbench_config_path("other.json").is_err());
+}
+
+#[test]
+fn run_cmd_stdin_large_payload_never_deadlocks() {
+    // 256 KiB exceeds Linux's 64 KiB pipe buffer; single-threaded write+wait would deadlock.
+    let payload = vec![b'A'; 256 * 1024];
+    let out = run_cmd_stdin("cat", &[], &payload).expect("cat large stdin");
+    assert_eq!(out.len(), payload.len());
+    assert!(out.as_bytes() == payload.as_slice());
+}
+
+#[test]
+fn atomic_write_concurrent_leaves_no_tmp_files_or_corruption() {
+    let dir = make_temp_dir("atomic");
+    let target = dir.join("state.json");
+
+    std::thread::scope(|s| {
+        for i in 0..16 {
+            let p = target.clone();
+            s.spawn(move || {
+                for j in 0..20 {
+                    let body = format!("{{\"thread\":{i},\"iter\":{j},\"pad\":\"{}\"}}", "x".repeat(512));
+                    atomic_write_file(&p, body.as_bytes()).expect("atomic write");
+                }
+            });
+        }
+    });
+
+    // Final file must be complete valid JSON
+    let raw = std::fs::read_to_string(&target).expect("read final state");
+    let parsed: Value = serde_json::from_str(&raw).expect("valid JSON");
+    assert!(parsed.get("thread").is_some());
+
+    // Zero leftover .tmp files
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["state.json".to_string()]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pty_reap_kills_and_reaps_child_without_zombie() {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("openpty");
+
+    let mut cmd = CommandBuilder::new("sleep");
+    cmd.arg("30");
+    let child = pair.slave.spawn_command(cmd).expect("spawn sleep");
+    let pid = child.process_id();
+    drop(pair.slave);
+
+    let writer = pair.master.take_writer().expect("take writer");
+    let gen = NEXT_PTY_GEN.fetch_add(1, Ordering::Relaxed);
+    let sess = PtySession {
+        gen,
+        backend: PtyBackend::LocalPty {
+            master: Arc::new(Mutex::new(pair.master)),
+            writer: Arc::new(Mutex::new(writer)),
+            child: Arc::new(Mutex::new(child)),
+        },
+    };
+
+    // Reap the session and verify the process disappears completely (not lingering or <defunct>)
+    reap_pty_session(sess);
+
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = pid {
+        let proc_stat = PathBuf::from(format!("/proc/{pid}/stat"));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut reaped = false;
+        while Instant::now() < deadline {
+            if !proc_stat.exists() {
+                reaped = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            reaped,
+            "child pid {pid} was not killed and reaped (possible zombie leak)"
+        );
+    }
+}
+
+#[test]
+fn pty_generation_guard_protects_reopened_session() {
+    let map: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
+    let old_gen = NEXT_PTY_GEN.fetch_add(1, Ordering::Relaxed);
+    let new_gen = NEXT_PTY_GEN.fetch_add(1, Ordering::Relaxed);
+
+    map.lock().unwrap().insert("pane-1".into(), new_gen);
+
+    // Simulated stale reader exit check from old_gen must NOT remove new_gen
+    {
+        let mut m = map.lock().unwrap();
+        if m.get("pane-1").copied() == Some(old_gen) {
+            m.remove("pane-1");
+        }
+    }
+    assert_eq!(map.lock().unwrap().get("pane-1").copied(), Some(new_gen));
+}
+
+#[test]
+fn file_crud_and_delete_protection() {
+    let dir = make_temp_dir("files");
+
+    tauri::async_runtime::block_on(async {
+        // Refuses deleting root, home, or empty
+        assert!(file_delete("/".into(), None).await.is_err());
+        assert!(file_delete("///".into(), None).await.is_err());
+        assert!(file_delete("~".into(), None).await.is_err());
+        assert!(file_delete("".into(), None).await.is_err());
+        if let Ok(home) = std::env::var("HOME") {
+            assert!(file_delete(home, None).await.is_err());
+        }
+
+        // Handles tricky filenames (leading dash, spaces, quotes)
+        let tricky = dir.join("-tricky 'name'.txt");
+        let renamed = dir.join("renamed file.txt");
+        file_create(tricky.to_string_lossy().into_owned(), false, None)
+            .await
+            .expect("create tricky file");
+        assert!(tricky.is_file());
+
+        file_rename(
+            tricky.to_string_lossy().into_owned(),
+            renamed.to_string_lossy().into_owned(),
+            None,
+        )
+        .await
+        .expect("rename tricky file");
+        assert!(!tricky.exists());
+        assert!(renamed.is_file());
+
+        file_delete(renamed.to_string_lossy().into_owned(), None)
+            .await
+            .expect("delete renamed file");
+        assert!(!renamed.exists());
+
+        // file_download: file + collision-free "(1)" suffix + root rejection
+        let src_file = dir.join("report.pdf");
+        let dl_dir = dir.join("downloads");
+        std::fs::write(&src_file, b"%PDF-1.4 sample").unwrap();
+        let first = file_download(
+            src_file.to_string_lossy().into_owned(),
+            None,
+            Some(dl_dir.to_string_lossy().into_owned()),
+        )
+        .await
+        .expect("first download");
+        assert!(first.ends_with("report.pdf"), "first: {first}");
+        assert_eq!(std::fs::read(&first).unwrap(), b"%PDF-1.4 sample");
+
+        let second = file_download(
+            src_file.to_string_lossy().into_owned(),
+            None,
+            Some(dl_dir.to_string_lossy().into_owned()),
+        )
+        .await
+        .expect("collision-free second download");
+        assert!(second.ends_with("report (1).pdf"), "second: {second}");
+
+        let bad_dl =
+            file_download("/".into(), None, Some(dl_dir.to_string_lossy().into_owned())).await;
+        assert!(bad_dl.is_err(), "root path download must be rejected");
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repo_commit_lines_commits_only_the_selected_change() {
+    let dir = make_temp_dir("commit_lines");
+    let sub = dir.join("docs");
+    std::fs::create_dir_all(&sub).unwrap();
+    let cwd = sub.to_string_lossy().into_owned();
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+git init -q ..
+git config user.email "test@sash.local"
+git config user.name "Sash Test"
+printf '1\n2\n3\n4\n5\n6\n7\n8\n' > p.tex
+git add p.tex && git commit -q -m first
+printf '1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n' > p.tex
+"#,
+        &[],
+    )
+    .expect("init");
+    tauri::async_runtime::block_on(async {
+        let no = repo_commit_lines(cwd.clone(), "p.tex".into(), 4, 5, "m".into(), false, None).await;
+        assert!(no.unwrap_err().contains("No change on these lines"));
+        assert!(repo_commit_lines(cwd.clone(), "../x".into(), 1, 2, "m".into(), false, None).await.is_err());
+        let out = repo_commit_lines(cwd.clone(), "p.tex".into(), 6, 7, "seven".into(), false, None)
+            .await
+            .expect("commit lines");
+        assert!(out.starts_with("Committed "));
+    });
+    let show = |script: &str| run_shell_at(&cwd, None, script, &[]).unwrap();
+    // The commit holds line 7 only; line 2 is still an uncommitted change of the same file.
+    assert_eq!(show(r#"cd -- "$1" && git show HEAD:docs/p.tex | tr '\n' ' '"#).trim(), "1 2 3 4 5 6 SEVEN 8");
+    assert_eq!(show(r#"cd -- "$1" && tr '\n' ' ' < p.tex"#).trim(), "1 TWO 3 4 5 6 SEVEN 8");
+    assert!(show(r#"cd -- "$1" && git status --porcelain"#).contains(" M docs/p.tex"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn git_repo_handles_quoted_paths_root_commit_and_safe_discard() {
+    let dir = make_temp_dir("git");
+    let cwd = dir.to_string_lossy().into_owned();
+
+    // Init repo with a file containing spaces + non-ASCII
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+git init -q
+git config user.email "test@sash.local"
+git config user.name "Sash Test"
+printf 'hello\n' > 'café notes.txt'
+git add -- 'café notes.txt'
+git commit -q -m 'initial root commit'
+printf 'untracked\n' > 'temp file.txt'
+"#,
+        &[],
+    )
+    .expect("init git repo");
+
+    tauri::async_runtime::block_on(async {
+        // 1. repo_status must return unquoted filename for untracked file
+        let st = repo_status(cwd.clone(), None).await.expect("repo_status");
+        assert!(!st.is_jj);
+        assert!(
+            st.files.iter().any(|f| f.path == "temp file.txt" && f.status == "U"),
+            "expected unquoted untracked path in {:?}",
+            st.files.iter().map(|f| (&f.status, &f.path)).collect::<Vec<_>>()
+        );
+
+        // 2. repo_commit_files on the ROOT commit must list the initial file (--root)
+        let log = repo_log(cwd.clone(), 5, None).await.expect("repo_log");
+        assert_eq!(log.len(), 1);
+        let root_files = repo_commit_files(cwd.clone(), log[0].id.clone(), None)
+            .await
+            .expect("repo_commit_files on root");
+        assert!(
+            root_files.iter().any(|f| f.path == "café notes.txt"),
+            "root commit files missing café notes.txt: {:?}",
+            root_files.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+
+        // 3. repo_discard rejects path traversal
+        assert!(
+            repo_discard(cwd.clone(), Some("../escape".into()), true, None)
+                .await
+                .is_err()
+        );
+
+        // 4. repo_discard cleans untracked file safely via git clean
+        repo_discard(cwd.clone(), Some("temp file.txt".into()), true, None)
+            .await
+            .expect("discard untracked");
+        assert!(!dir.join("temp file.txt").exists());
+        assert!(dir.join("café notes.txt").exists());
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repo_status_lists_ignored_paths_relative_to_the_folder() {
+    let dir = make_temp_dir("ignored");
+    let cwd = dir.to_string_lossy().into_owned();
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+git init -q
+printf 'build/\n*.log\n' > .gitignore
+mkdir -p build/deep src
+printf 'x\n' > build/deep/out.o
+printf 'x\n' > src/a.log
+printf 'x\n' > src/main.c
+"#,
+        &[],
+    )
+    .expect("setup");
+    let (top, sub) = tauri::async_runtime::block_on(async {
+        (
+            repo_status(cwd.clone(), None).await.expect("repo_status"),
+            repo_status(format!("{cwd}/src"), None).await.expect("repo_status in src"),
+        )
+    });
+    assert!(top.ignored.contains(&"build/".to_string()), "{:?}", top.ignored);
+    assert!(top.ignored.contains(&"src/a.log".to_string()), "{:?}", top.ignored);
+    assert!(!top.ignored.iter().any(|p| p.contains("main.c") || p.contains("out.o")), "{:?}", top.ignored);
+    assert_eq!(sub.ignored, vec!["a.log".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn file_delete_refuses_dot_paths() {
+    // Only paths inside the temporary folder: a failing guard must not reach anything else.
+    let dir = make_temp_dir("deldot");
+    let inner = dir.join("inner");
+    std::fs::create_dir_all(inner.join("sub")).unwrap();
+    std::fs::write(inner.join("keep.txt"), "x").unwrap();
+    let base = inner.to_string_lossy().into_owned();
+    tauri::async_runtime::block_on(async {
+        for p in [format!("{base}/."), format!("{base}/sub/..")] {
+            assert!(file_delete(p.clone(), None).await.is_err(), "{p} was accepted");
+        }
+    });
+    assert!(inner.join("keep.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn automatic_git_status_does_not_run_a_command_from_the_repo_config() {
+    let dir = make_temp_dir("fsmonitor");
+    let cwd = dir.to_string_lossy().into_owned();
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+mkdir -p outer/inner && cd outer || exit 1
+for d in . inner; do
+  git -C "$d" init -q
+  printf 'x\n' > "$d/f.txt"
+  git -C "$d" config core.fsmonitor "touch '$1/ran'; false"
+done
+"#,
+        &[],
+    )
+    .expect("setup");
+    tauri::async_runtime::block_on(async {
+        let outer = format!("{cwd}/outer");
+        repo_status(outer.clone(), None).await.expect("repo_status");
+        repo_discover(cwd.clone(), None).await.expect("repo_discover");
+        repo_discover(outer, None).await.expect("repo_discover in the repo");
+    });
+    assert!(!dir.join("ran").exists(), "the fsmonitor command of the folder ran");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repo_discover_finds_root_and_nested_repos_and_find_files_skips_git() {
+    let dir = make_temp_dir("multirepo");
+    let cwd = dir.to_string_lossy().into_owned();
+
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+git init -q
+git config user.email "t@wb.local"
+git config user.name "WB"
+printf 'root\n' > README.md
+git add README.md
+git commit -q -m 'root'
+
+mkdir -p code/subrepo docs/paper/src build node_modules/pkg
+printf '*.pdf\n*.aux\n*.o\nbuild/\n' > .gitignore
+printf 'ignored\n' > node_modules/pkg/index.js
+printf 'paper\n' > docs/paper/src/main.tex
+printf '%PDF-1.4\n' > docs/paper/p.pdf
+printf '%PDF-1.4\n' > build/paper.pdf
+printf 'aux\n' > docs/paper/main.aux
+printf 'obj\n' > build/main.o
+
+git -C code/subrepo init -q
+git -C code/subrepo config user.email "t@wb.local"
+git -C code/subrepo config user.name "WB"
+printf 'fn main() {}\n' > code/subrepo/main.rs
+git -C code/subrepo add main.rs
+git -C code/subrepo commit -q -m 'sub init'
+printf 'dirty\n' >> code/subrepo/main.rs
+"#,
+        &[],
+    )
+    .expect("init nested repos");
+
+    tauri::async_runtime::block_on(async {
+        let repos = repo_discover(cwd.clone(), None).await.expect("repo_discover");
+        let rels: Vec<&str> = repos.iter().map(|r| r.rel.as_str()).collect();
+        assert!(rels.contains(&"."), "missing root repo: {rels:?}");
+        assert!(
+            rels.contains(&"code/subrepo"),
+            "missing nested repo code/subrepo: {rels:?}"
+        );
+        let sub = repos.iter().find(|r| r.rel == "code/subrepo").unwrap();
+        assert_eq!(sub.dirty_count, 1);
+        assert!(!sub.is_jj);
+
+        let files = find_files(cwd.clone(), None, Some(200))
+            .await
+            .expect("find_files");
+        assert!(files.iter().any(|f| f == "README.md"), "files: {files:?}");
+        assert!(
+            files.iter().any(|f| f == "docs/paper/src/main.tex"),
+            "files: {files:?}"
+        );
+        assert!(
+            files.iter().any(|f| f == "docs/paper/p.pdf"),
+            "expected gitignored PDF docs/paper/p.pdf in files: {files:?}"
+        );
+        assert!(
+            files.iter().any(|f| f == "build/paper.pdf"),
+            "expected gitignored PDF build/paper.pdf in files: {files:?}"
+        );
+        assert!(
+            !files.iter().any(|f| f.ends_with(".aux") || f.ends_with(".o")),
+            "find_files leaked build junk: {files:?}"
+        );
+        assert!(
+            !files.iter().any(|f| f.contains(".git/") || f.contains("node_modules/")),
+            "find_files leaked ignored dirs: {files:?}"
+        );
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_files_finds_all_tokens_beyond_index_cap() {
+    let dir = make_temp_dir("searchfiles");
+    let root = dir.to_string_lossy().into_owned();
+    std::fs::create_dir_all(dir.join("code/cxl_frag/controller/sim")).unwrap();
+    std::fs::create_dir_all(dir.join("vendor/linux")).unwrap();
+    for i in 0..50 {
+        std::fs::write(dir.join(format!("vendor/linux/file_{i}.c")), b"x").unwrap();
+    }
+    std::fs::write(dir.join("code/cxl_frag/controller/sim/sim.py"), b"x").unwrap();
+    std::fs::write(dir.join("code/cxl_frag/controller/main.py"), b"x").unwrap();
+
+    tauri::async_runtime::block_on(async {
+        let hits = search_files(root.clone(), "Controller/SIM".into(), None, Some(20))
+            .await
+            .expect("search_files");
+        assert_eq!(hits, vec!["code/cxl_frag/controller/sim/sim.py".to_string()]);
+
+        let multi = search_files(root.clone(), "cxl main".into(), None, Some(20))
+            .await
+            .expect("search_files multi-token");
+        assert_eq!(multi, vec!["code/cxl_frag/controller/main.py".to_string()]);
+
+        assert!(search_files(root.clone(), "   ".into(), None, None)
+            .await
+            .unwrap()
+            .is_empty());
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn collect_perf_stats_reports_process_metrics() {
+    let stats = collect_perf_stats(3);
+    assert_eq!(stats.active_ptys, 3);
+    #[cfg(target_os = "linux")]
+    {
+        assert!(stats.rss_kb > 0, "expected positive process RSS");
+        assert!(stats.open_fds > 0, "expected positive open FD count");
+        assert!(stats.threads >= 1, "expected >= 1 thread");
+    }
+}
+
+#[test]
+fn pty_coalescer_batches_spinner_chunks_preserves_bytes_and_orders_exit() {
+    let (tx, rx) = mpsc::sync_channel::<PtyEmitMsg>(128);
+    let frames: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let frames_bg = frames.clone();
+    let events_bg = events.clone();
+
+    let handle = std::thread::spawn(move || {
+        run_pty_coalescer_loop(
+            rx,
+            || Duration::from_millis(25),
+            |id, _ch, buf| {
+                events_bg.lock().unwrap().push(format!("data:{id}:{}", buf.len()));
+                frames_bg.lock().unwrap().push((id, buf));
+            },
+            |id| {
+                events_bg.lock().unwrap().push(format!("exit:{id}"));
+            },
+        );
+    });
+
+    // Simulate 50 rapid small TUI spinner redraws followed by process exit
+    let mut expected = Vec::new();
+    for i in 0..50u32 {
+        let chunk = format!("\rspinner-{i:02}").into_bytes();
+        expected.extend_from_slice(&chunk);
+        tx.send(PtyEmitMsg::Data {
+            id: "pane1".into(),
+            channel: None,
+            bytes: chunk,
+        })
+        .unwrap();
+    }
+    tx.send(PtyEmitMsg::Exit { id: "pane1".into() }).unwrap();
+    drop(tx);
+    handle.join().unwrap();
+
+    let emitted = frames.lock().unwrap();
+    // 50 tiny reads must collapse into <= 3 batched frames (typically 1)
+    assert!(
+        emitted.len() <= 3,
+        "expected heavy coalescing, got {} frames",
+        emitted.len()
+    );
+    let combined: Vec<u8> = emitted.iter().flat_map(|(_, b)| b.iter().copied()).collect();
+    assert_eq!(combined, expected, "coalescer must preserve exact byte stream");
+
+    let ev = events.lock().unwrap();
+    assert_eq!(
+        ev.last().map(String::as_str),
+        Some("exit:pane1"),
+        "exit must arrive strictly after final data batch: {ev:?}"
+    );
+}
+
+#[test]
+fn pty_adaptive_pacing_switches_between_interactive_and_streaming() {
+    let now = 10_000u64;
+    // Keystroke 20ms ago -> fast 8ms interactive echo
+    assert_eq!(pty_coalesce_window(now, now - 20), PTY_COALESCE_INTERACTIVE);
+    // No keystroke for 500ms -> 33ms (~30fps) streaming coalesce
+    assert_eq!(pty_coalesce_window(now, now - 500), PTY_COALESCE_STREAMING);
+    // Zero timestamp -> streaming
+    assert_eq!(pty_coalesce_window(now, 0), PTY_COALESCE_STREAMING);
+}
+
+#[test]
+fn file_upload_copies_files_and_dirs_and_rejects_invalid_paths() {
+    let src_root = make_temp_dir("upload-src");
+    let dst_root = make_temp_dir("upload-dst");
+    let file_a = src_root.join("notes.txt");
+    let sub_dir = src_root.join("bundle");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(&file_a, b"hello upload").unwrap();
+    std::fs::write(sub_dir.join("kernel.cu"), b"__global__ void k() {}").unwrap();
+
+    tauri::async_runtime::block_on(async {
+        // Empty list rejected
+        assert!(file_upload(vec![], dst_root.to_string_lossy().into_owned(), None)
+            .await
+            .is_err());
+        // Nonexistent source rejected
+        assert!(file_upload(
+            vec![src_root.join("missing.bin").to_string_lossy().into_owned()],
+            dst_root.to_string_lossy().into_owned(),
+            None
+        )
+        .await
+        .is_err());
+
+        // Upload file + directory into destination
+        let uploaded = file_upload(
+            vec![
+                file_a.to_string_lossy().into_owned(),
+                sub_dir.to_string_lossy().into_owned(),
+            ],
+            dst_root.to_string_lossy().into_owned(),
+            None,
+        )
+        .await
+        .expect("upload file and dir");
+        assert_eq!(uploaded.len(), 2);
+        assert_eq!(std::fs::read(dst_root.join("notes.txt")).unwrap(), b"hello upload");
+        assert_eq!(
+            std::fs::read(dst_root.join("bundle/kernel.cu")).unwrap(),
+            b"__global__ void k() {}"
+        );
+
+        // Copying a folder into itself is rejected
+        assert!(file_upload(
+            vec![src_root.to_string_lossy().into_owned()],
+            sub_dir.to_string_lossy().into_owned(),
+            None
+        )
+        .await
+        .is_err());
+    });
+
+    let _ = std::fs::remove_dir_all(&src_root);
+    let _ = std::fs::remove_dir_all(&dst_root);
+}
+
+#[test]
+fn extract_tailscale_auth_url_parses_and_validates() {
+    assert_eq!(
+        extract_tailscale_auth_url(
+            "# To authenticate, visit: https://login.tailscale.com/a/l0123456789abc"
+        ).as_deref(),
+        Some("https://login.tailscale.com/a/l0123456789abc")
+    );
+    assert_eq!(
+        extract_tailscale_auth_url(
+            "Please open https://login.tailscale.com/a/abc123."
+        ).as_deref(),
+        Some("https://login.tailscale.com/a/abc123")
+    );
+    assert_eq!(
+        extract_tailscale_auth_url("https://evil.example.com/a/123"),
+        None
+    );
+    assert_eq!(
+        extract_tailscale_auth_url("http://login.tailscale.com/a/123"),
+        None
+    );
+    assert_eq!(
+        extract_tailscale_auth_url("https://login.tailscale.com/"),
+        None
+    );
+}
+
+#[test]
+fn parse_ssh_config_handles_hosts_wildcards_and_includes() {
+    let dir = make_temp_dir("sshcfg");
+    let inc_dir = dir.join("conf.d");
+    std::fs::create_dir_all(&inc_dir).unwrap();
+    std::fs::write(
+        inc_dir.join("work.conf"),
+        r#"
+Host gpu-box
+  HostName 10.0.0.5
+  User alice
+"#,
+    )
+    .unwrap();
+
+    let main_cfg = r#"
+Include conf.d/*.conf
+
+Host devbox devbox-alias
+  HostName devbox.tail.ts.net
+  User dev
+
+Host *.internal *
+  User root
+"#;
+    let mut out = Vec::new();
+    parse_ssh_config_text(main_cfg, &dir, 0, &mut out);
+
+    assert_eq!(out.len(), 3);
+    assert_eq!(
+        out[0],
+        SshConfigHost {
+            alias: "gpu-box".into(),
+            hostname: Some("10.0.0.5".into()),
+            user: Some("alice".into()),
+        }
+    );
+    assert_eq!(out[1].alias, "devbox");
+    assert_eq!(out[1].hostname.as_deref(), Some("devbox.tail.ts.net"));
+    assert_eq!(out[1].user.as_deref(), Some("dev"));
+    assert_eq!(out[2].alias, "devbox-alias");
+    assert_eq!(out[2].hostname.as_deref(), Some("devbox.tail.ts.net"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn repo_worktrees_add_and_remove_works_in_local_repo() {
+    let dir = make_temp_dir("wt");
+    let repo_dir = dir.join("repo");
+    let wt_dir = dir.join("wt-feat");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let cwd = repo_dir.to_string_lossy().into_owned();
+
+    run_shell_at(
+        &cwd,
+        None,
+        r#"
+cd -- "$1" || exit 1
+git init -q
+git config user.email "t@wb.local"
+git config user.name "WB"
+printf 'hi\n' > README.md
+git add README.md
+git commit -q -m 'init'
+"#,
+        &[],
+    )
+    .expect("init repo");
+
+    tauri::async_runtime::block_on(async {
+        let added = repo_worktree_add(
+            cwd.clone(),
+            "feat/test".into(),
+            Some(wt_dir.to_string_lossy().into_owned()),
+            true,
+            None,
+        )
+        .await
+        .expect("add worktree");
+        assert!(wt_dir.join("README.md").exists());
+
+        let list = repo_worktrees(cwd.clone(), None).await.expect("list worktrees");
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|w| w.branch.as_deref() == Some("feat/test") && !w.is_main));
+
+        std::fs::write(wt_dir.join("dirty.txt"), b"x").unwrap();
+        let err = repo_worktree_remove(cwd.clone(), added.clone(), false, None)
+            .await
+            .unwrap_err();
+        assert!(err.contains("uncommitted"));
+
+        repo_worktree_remove(cwd.clone(), added, true, None)
+            .await
+            .expect("force remove worktree");
+        assert!(!wt_dir.exists());
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

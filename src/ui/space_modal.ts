@@ -1,0 +1,352 @@
+// New Space / Edit Space dialog: pick a machine, walk to a folder, open it.
+// One path field (type to filter or jump), one folder list (click enters, double-click opens),
+// "+ New folder" as the last row, and one button that names the folder it will open.
+import { api, basename, machineOf } from "../api";
+import { store, type SpaceModel } from "../store";
+import { escapeHtml } from "./html";
+import { fileTypeIcon, uiIcon } from "./icons";
+import { h } from "./dom";
+import { openModal } from "./modal";
+
+export interface SpaceModalOpts {
+  homeDir: string;
+  defaultMachine?: string | null;
+  editSpace?: SpaceModel;
+  onSubmit: (name: string, machine: string | null, cwd: string) => void;
+}
+
+const MAX_RECENT = 4;
+/** Folders made by the "Temporary folder" button. They stay out of the recent list. */
+const TEMP_FOLDER = /\/tmp-[A-Za-z0-9]{6}$/;
+
+const normPath = (p: string) => p.trim().replace(/\/+$/, "") || "/";
+const joinPath = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+
+export function openSpaceModal(opts: SpaceModalOpts) {
+  const edit = opts.editSpace;
+  let closed = false;
+  // Not in the capture phase: Escape in the "New folder" field closes only that field.
+  const { modal, close } = openModal("space-modal", edit ? `Edit Space · ${edit.name}` : "New Space", {
+    onClose: () => {
+      closed = true;
+    },
+    capture: false,
+  });
+
+  const hostsBar = h("div", "space-hosts");
+
+  const form = h("div", "space-form");
+  // Only Edit has a name field; a new Space takes its folder's name.
+  const nameInput = h("input", "", { type: "text", placeholder: "Space name", value: edit?.name ?? "" });
+  const pathInput = h("input", "", { type: "text", placeholder: "/path/to/folder", spellcheck: false });
+  const recentRow = h("div", "space-recent");
+  if (edit) form.append(nameInput);
+  form.append(pathInput);
+
+  const list = h("div", "modal-list");
+
+  const foot = h("div", "modal-foot");
+  const footMsg = h("span", "space-foot-msg");
+  const openBtn = h("button", "btn primary");
+  const tempBtn = h("button", "btn space-temp", {
+    textContent: "Temporary folder",
+    title: "Make a new empty folder in the machine's temporary directory and open it. The system may delete it, for example at a restart.",
+  });
+  foot.append(footMsg);
+  if (!edit) foot.append(tempBtn);
+  foot.append(openBtn);
+
+  modal.append(recentRow, hostsBar, form, list, foot);
+
+  let machine: string | null = edit ? edit.machine : (opts.defaultMachine ?? null);
+  let dir = "/"; // folder whose subfolders the list shows
+  let subdirs: string[] = [];
+  let creating = false; // "+ New folder" row is an input
+  let loadGen = 0;
+  let recentGen = 0;
+
+  const startDirFor = (m: string | null) => {
+    const live = store.state.terminals.find((t) => t.state === "live" && machineOf(t.address) === m && t.cwd);
+    return live?.cwd || (m ? "~" : opts.homeDir);
+  };
+
+  /** The folder the button will open: the typed path. */
+  const target = () => normPath(pathInput.value);
+
+  const updateButton = () => {
+    const name = basename(target()) || target();
+    openBtn.textContent = edit ? `Save · ${name}` : `Open ${name}`;
+  };
+
+  const finish = (path: string) => {
+    const norm = normPath(path);
+    const name = (edit ? nameInput.value.trim() : "") || basename(norm) || "space";
+    close();
+    opts.onSubmit(name, machine, norm);
+  };
+
+  const showError = (text: string) => {
+    footMsg.textContent = text;
+    footMsg.classList.add("error");
+  };
+  const clearError = () => {
+    footMsg.textContent = "";
+    footMsg.classList.remove("error");
+  };
+
+  // A Space must point at a folder that exists. If the typed one does not, offer to create it.
+  let submitGen = 0;
+  const submit = async (path: string) => {
+    const norm = normPath(path);
+    const my = ++submitGen;
+    try {
+      await api.listDir(norm, machine);
+    } catch (err) {
+      if (closed || my !== submitGen) return;
+      if (folderMissing(String(err))) showCreatePrompt(norm);
+      else showError(String(err));
+      return;
+    }
+    if (!closed && my === submitGen) finish(norm);
+  };
+
+  const showCreatePrompt = (norm: string) => {
+    footMsg.innerHTML = "";
+    footMsg.classList.remove("error");
+    const txt = h("span", "", { textContent: `${norm} does not exist. ` });
+    const yes = h("button", "btn", { textContent: "Create folder" });
+    yes.onclick = async () => {
+      try {
+        await api.fileCreate(norm, true, machine);
+      } catch (err) {
+        if (!closed) showError(`Could not create ${norm}: ${String(err)}`);
+        return;
+      }
+      if (!closed) finish(norm);
+    };
+    footMsg.append(txt, yes);
+  };
+
+  // --- folder list ---------------------------------------------------------------------------
+  const filterText = () => {
+    const v = pathInput.value.trim();
+    // Typing after the shown folder ("<dir>/pru") filters its subfolders.
+    const prefix = dir === "/" ? "/" : `${dir}/`;
+    return v.startsWith(prefix) ? v.slice(prefix.length).toLowerCase() : "";
+  };
+
+  const renderList = () => {
+    list.innerHTML = "";
+    const row = (icon: string, label: string, meta = "") => {
+      const el = h("div", "list-item", {
+        innerHTML: `<span class="tree-icon">${icon}</span><span class="label">${escapeHtml(label)}</span>${meta ? `<span class="meta">${escapeHtml(meta)}</span>` : ""}`,
+      });
+      list.appendChild(el);
+      return el;
+    };
+    if (dir !== "/") row(uiIcon("folderUp", 15), "..").onclick = () => void loadDir(parentOf(dir));
+    const f = filterText();
+    for (const d of subdirs.filter((x) => !f || x.toLowerCase().includes(f))) {
+      const full = joinPath(dir, d);
+      const el = row(fileTypeIcon(d, true, false), d);
+      el.onclick = () => void loadDir(full);
+      el.ondblclick = () => void submit(full);
+    }
+    if (edit) return;
+    if (creating) {
+      const el = h("div", "list-item", {
+        innerHTML: `<span class="tree-icon">${fileTypeIcon("folder", true, false)}</span>`,
+      });
+      const input = h("input", "tree-inline-input", { placeholder: "folder name, Enter to create" });
+      input.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          creating = false;
+          renderList();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          void createFolder(input.value.trim());
+        }
+      };
+      el.appendChild(input);
+      list.appendChild(el);
+      input.focus();
+    } else {
+      const el = row(uiIcon("plus", 13), "New folder");
+      el.classList.add("space-new-folder");
+      el.onclick = () => {
+        creating = true;
+        renderList();
+      };
+    }
+  };
+
+  // "+ New folder": create <dir>/<name> and enter it; the button then offers to open it.
+  const createFolder = async (name: string) => {
+    if (!isPlainFolderName(name)) {
+      showError("A folder name has letters, digits, '.', '_' or '-', and no '/'.");
+      return;
+    }
+    const full = joinPath(dir, name);
+    try {
+      await api.fileCreate(full, true, machine);
+    } catch (err) {
+      if (!closed) showError(`Could not create ${full}: ${String(err)}`);
+      return;
+    }
+    if (closed) return;
+    creating = false;
+    await loadDir(full);
+  };
+
+  const loadDir = async (path: string) => {
+    const my = ++loadGen;
+    const reqMachine = machine;
+    const norm = normPath(path);
+    clearError();
+    try {
+      const entries = await api.listDir(norm, reqMachine);
+      if (closed || my !== loadGen) return;
+      dir = norm;
+      subdirs = entries
+        .filter((e) => e.endsWith("/") && !e.startsWith("."))
+        .map((e) => e.slice(0, -1))
+        .sort((a, b) => a.localeCompare(b));
+      pathInput.value = norm;
+      updateButton();
+      renderList();
+    } catch (err) {
+      if (closed || my !== loadGen) return;
+      if (folderMissing(String(err))) showCreatePrompt(norm);
+      else showError(String(err));
+    }
+  };
+
+  // --- recent folders, all machines: existing only, not already a Space -----------------------
+  // Shown at the top and independent of the selected machine; a click opens it on its machine.
+  const renderRecent = async () => {
+    recentRow.innerHTML = "";
+    if (edit) return;
+    const my = ++recentGen;
+    const key = (m: string | null, p: string) => `${m ?? ""}:${p}`;
+    const taken = new Set(store.state.spaces.map((s) => key(s.machine, normPath(s.cwd))));
+    const home = normPath(opts.homeDir);
+    const candidates: Array<{ machine: string | null; path: string }> = [];
+    const add = (m: string | null, cwd: string) => {
+      const n = normPath(cwd);
+      if (n === "/" || n === "~" || n === home || n.includes("/.") || TEMP_FOLDER.test(n) || taken.has(key(m, n))) return;
+      if (candidates.some((c) => c.machine === m && c.path === n)) return;
+      candidates.push({ machine: m, path: n });
+    };
+    for (const h of store.getSpaceHistory()) add(h.machine, h.cwd);
+    const online = [null, ...store.state.machines.filter((m) => m.state === "connected" || m.state === "online").map((m) => m.name)];
+    const frequent = await Promise.all(online.map((m) => api.frequentDirs(m).catch(() => [] as string[])));
+    online.forEach((m, i) => (Array.isArray(frequent[i]) ? frequent[i] : []).forEach((d) => add(m, d)));
+    // Drop folders that no longer exist (checked in parallel, a few more than shown).
+    const checked = await Promise.all(
+      candidates.slice(0, MAX_RECENT * 2).map((c) => api.listDir(c.path, c.machine).then(() => c, () => null)),
+    );
+    if (closed || my !== recentGen) return;
+    const shown = checked.filter((c) => c !== null).slice(0, MAX_RECENT);
+    if (shown.length === 0) return;
+    const lbl = h("div", "space-recent-label", { textContent: "Recent" });
+    recentRow.appendChild(lbl);
+    for (const c of shown) {
+      // Same look as a folder row: name on the left, where it is on the right.
+      const link = h("div", "list-item space-recent-item");
+      const where = `${c.machine ?? "local"} · ${shortPath(c.path, opts.homeDir)}`;
+      link.innerHTML = `<span class="tree-icon">${fileTypeIcon(basename(c.path), true, false)}</span><span class="label">${escapeHtml(basename(c.path))}</span><span class="meta">${escapeHtml(where)}</span>`;
+      link.title = `${c.machine ?? "local"}:${c.path}\nClick: open as Space`;
+      link.onclick = () => {
+        machine = c.machine;
+        renderHosts();
+        void submit(c.path);
+      };
+      recentRow.appendChild(link);
+    }
+  };
+
+  // --- machines --------------------------------------------------------------------------------
+  const hosts: Array<{ id: string | null; label: string }> = [
+    { id: null, label: "local" },
+    ...store.state.machines.map((m) => ({ id: m.name, label: m.name })),
+  ];
+  const renderHosts = () => {
+    hostsBar.innerHTML = "";
+    for (const host of hosts) {
+      const btn = h("button", `host-pill${machine === host.id ? " active" : ""}`, { textContent: host.label });
+      btn.onclick = () => {
+        if (machine === host.id) return;
+        machine = host.id;
+        creating = false;
+        renderHosts();
+        void loadDir(startDirFor(host.id));
+      };
+      hostsBar.appendChild(btn);
+    }
+  };
+
+  // --- keys ---
+  pathInput.addEventListener("input", () => {
+    clearError();
+    updateButton();
+    // Typing a new parent folder ("…/research/") jumps there; anything else filters.
+    const v = pathInput.value.trim();
+    if (v.endsWith("/") && normPath(v) !== dir) void loadDir(v);
+    else renderList();
+  });
+  pathInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    void submit(pathInput.value);
+  });
+  nameInput.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    void submit(pathInput.value);
+  });
+  openBtn.onclick = () => void submit(pathInput.value);
+  tempBtn.onclick = async () => {
+    const on = machine;
+    tempBtn.disabled = true;
+    try {
+      const path = await api.tempDirCreate(on);
+      if (closed) return;
+      machine = on; // the folder exists there, whatever was selected meanwhile
+      finish(path);
+    } catch (err) {
+      if (!closed) showError(`Could not make a temporary folder: ${String(err)}`);
+    } finally {
+      tempBtn.disabled = false;
+    }
+  };
+
+  const start = edit ? edit.cwd : startDirFor(machine);
+  pathInput.value = normPath(start);
+  updateButton();
+  renderHosts();
+  void renderRecent();
+  void loadDir(start);
+  (edit ? nameInput : pathInput).focus();
+}
+
+/** "/home/u/research/x" -> "~/research" (the parent folder, home shortened). */
+function shortPath(path: string, homeDir: string): string {
+  const parent = path.slice(0, path.lastIndexOf("/")) || "/";
+  const home = homeDir.replace(/\/+$/, "");
+  const userHome = /^\/home\/[^/]+/.exec(parent)?.[0];
+  if (home && (parent === home || parent.startsWith(`${home}/`))) return `~${parent.slice(home.length)}`;
+  if (userHome) return `~${parent.slice(userHome.length)}`;
+  return parent;
+}
+
+/** True when a listing error means the folder is not there (not a connection problem). */
+export function folderMissing(err: string): boolean {
+  return /No such file or directory|Not a directory|os error 2\b/i.test(err);
+}
+
+/** A single folder name for "New folder": no path separators, no "." or "..". */
+export function isPlainFolderName(name: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(name) && name !== "." && name !== "..";
+}

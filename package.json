@@ -1,0 +1,34 @@
+{
+  "name": "sash",
+  "version": "0.1.0",
+  "description": "Herdr with the parts of VS Code you use.",
+  "license": "MIT",
+  "repository": "github:m8/sash",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run",
+    "test:rust": "cd src-tauri && cargo test",
+    "test:all": "vitest run && (cd src-tauri && cargo test)",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/addon-webgl": "0.18.0",
+    "@xterm/xterm": "^5.5.0",
+    "monaco-editor": "^0.58.0",
+    "monaco-vim": "^0.4.4",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,193 @@
+// Cohesive theme presets shared by CSS variables, Monaco editor, xterm.js, and Source Control.
+
+export interface ThemePalette {
+  id: string;
+  label: string;
+  bg: string;
+  surface: string;
+  surfaceDeep: string;
+  panel: string;
+  hover: string;
+  selected: string;
+  border: string;
+  borderFocus: string;
+  fg: string;
+  bright: string;
+  muted: string;
+  dim: string;
+  accent: string;
+  green: string;
+  yellow: string;
+  red: string;
+  purple: string;
+  cyan: string;
+  selection: string;
+  lineHighlight: string;
+}
+
+export const THEMES: Record<string, ThemePalette> = {
+  "dark-modern": {
+    id: "dark-modern",
+    label: "Dark Modern",
+    bg: "#181818",
+    surface: "#1e1e1e",
+    surfaceDeep: "#141414",
+    panel: "#222224",
+    hover: "#2a2a2d",
+    selected: "#31343b",
+    border: "#2c2c2f",
+    borderFocus: "#4a6b8a",
+    fg: "#d4d4d4",
+    bright: "#f3f3f3",
+    muted: "#9a9a9e",
+    dim: "#6d6d72",
+    accent: "#569cd6",
+    green: "#73c991",
+    yellow: "#e2c08d",
+    red: "#e06c75",
+    purple: "#b392f0",
+    cyan: "#56b6c2",
+    selection: "#264f78",
+    lineHighlight: "#252528",
+  },
+  "tokyo-night": {
+    id: "tokyo-night",
+    label: "Tokyo Night",
+    bg: "#16161e",
+    surface: "#1a1b26",
+    surfaceDeep: "#12131a",
+    panel: "#1f2335",
+    hover: "#262b40",
+    selected: "#2e3650",
+    border: "#292e42",
+    borderFocus: "#7aa2f7",
+    fg: "#c0caf5",
+    bright: "#e4eaff",
+    muted: "#8c96b8",
+    dim: "#565f89",
+    accent: "#7aa2f7",
+    green: "#9ece6a",
+    yellow: "#e0af68",
+    red: "#f7768e",
+    purple: "#bb9af7",
+    cyan: "#7dcfff",
+    selection: "#2f3f6b",
+    lineHighlight: "#222536",
+  },
+  "github-dark": {
+    id: "github-dark",
+    label: "GitHub Dark",
+    bg: "#0d1117",
+    surface: "#131820",
+    surfaceDeep: "#090c10",
+    panel: "#161b22",
+    hover: "#21262d",
+    selected: "#29313d",
+    border: "#2b313a",
+    borderFocus: "#58a6ff",
+    fg: "#c9d1d9",
+    bright: "#f0f6fc",
+    muted: "#8b949e",
+    dim: "#6e7681",
+    accent: "#58a6ff",
+    green: "#3fb950",
+    yellow: "#d29922",
+    red: "#f85149",
+    purple: "#bc8cff",
+    cyan: "#39c5cf",
+    selection: "#1f3a5f",
+    lineHighlight: "#1b212b",
+  },
+  catppuccin: {
+    id: "catppuccin",
+    label: "Catppuccin Mocha",
+    bg: "#181825",
+    surface: "#1e1e2e",
+    surfaceDeep: "#11111b",
+    panel: "#242437",
+    hover: "#2c2c42",
+    selected: "#363650",
+    border: "#313244",
+    borderFocus: "#89b4fa",
+    fg: "#cdd6f4",
+    bright: "#f5f7ff",
+    muted: "#a6adc8",
+    dim: "#6c7086",
+    accent: "#89b4fa",
+    green: "#a6e3a1",
+    yellow: "#f9e2af",
+    red: "#f38ba8",
+    purple: "#cba6f7",
+    cyan: "#94e2d5",
+    selection: "#3b4261",
+    lineHighlight: "#26263a",
+  },
+};
+
+// Mutable active theme reference so existing imports (`THEME.surface`, etc.) stay live.
+export const THEME: ThemePalette = { ...THEMES["dark-modern"] };
+
+export function applyThemePalette(themeId: string): ThemePalette {
+  const next = THEMES[themeId] ?? THEMES["dark-modern"];
+  Object.assign(THEME, next);
+  const root = document.documentElement.style;
+  root.setProperty("--bg", next.bg);
+  root.setProperty("--surface", next.surface);
+  root.setProperty("--surface-deep", next.surfaceDeep);
+  root.setProperty("--panel", next.panel);
+  root.setProperty("--hover", next.hover);
+  root.setProperty("--selected", next.selected);
+  root.setProperty("--border", next.border);
+  root.setProperty("--border-focus", next.borderFocus);
+  root.setProperty("--fg", next.fg);
+  root.setProperty("--bright", next.bright);
+  root.setProperty("--muted", next.muted);
+  root.setProperty("--dim", next.dim);
+  root.setProperty("--accent", next.accent);
+  root.setProperty("--green", next.green);
+  root.setProperty("--yellow", next.yellow);
+  root.setProperty("--red", next.red);
+  root.setProperty("--purple", next.purple);
+  root.setProperty("--cyan", next.cyan);
+  return next;
+}
+
+const FILE_ICON_ROLES = ["folder", "file", "blue", "cyan", "green", "yellow", "orange", "red", "purple"] as const;
+
+/** Colors of the file icons, in the order of FILE_ICON_ROLES. A single color is used for every role. */
+export const FILE_ICON_THEMES: Record<string, { label: string; colors: string[] }> = {
+  sash: {
+    label: "Grey folders",
+    colors: ["#90949c", "#8b949e", "#569cd6", "#51afef", "#73c991", "#e5c07b", "#dea584", "#e06c75", "#b392f0"],
+  },
+  simple: { label: "Simple (all grey)", colors: ["var(--muted)"] },
+  vscode: {
+    label: "VS Code",
+    colors: ["#dcb67a", "#6d8086", "#519aba", "#519aba", "#8dc149", "#cbcb41", "#e37933", "#cc3e44", "#a074c4"],
+  },
+  material: {
+    label: "Material",
+    colors: ["#90a4ae", "#90a4ae", "#42a5f5", "#26c6da", "#8bc34a", "#ffca28", "#ff7043", "#ef5350", "#ab47bc"],
+  },
+  match: {
+    label: "Same as the theme",
+    colors: [
+      "var(--accent)",
+      "var(--muted)",
+      "var(--accent)",
+      "var(--cyan)",
+      "var(--green)",
+      "var(--yellow)",
+      "var(--yellow)",
+      "var(--red)",
+      "var(--purple)",
+    ],
+  },
+};
+
+export function applyFileIconTheme(id: string) {
+  const { colors } = FILE_ICON_THEMES[id] ?? FILE_ICON_THEMES.sash;
+  FILE_ICON_ROLES.forEach((role, i) =>
+    document.documentElement.style.setProperty(`--fi-${role}`, colors[i] ?? colors[0]),
+  );
+}

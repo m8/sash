@@ -1,0 +1,105 @@
+# Sash
+
+**Herdr with the parts of VS Code you use.**
+
+A small Linux app on [Herdr](https://herdr.dev). Your agents keep running, with files, an editor and diffs beside them.
+
+```bash
+git clone https://github.com/m8/sash.git && sash/install.sh
+```
+
+![Sash with an editor, an agent and a shell in one View](docs/screenshots/hero.png)
+
+The script checks the build tools, builds Sash and links it as `~/.local/bin/sash`. It never calls `sudo`. The link points into the clone, so keep that folder. To update, run `git pull` and the script again. To remove Sash, delete the link, the clone and `~/.local/share/applications/sash.desktop`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
+
+## Why Sash
+
+Simplicity is the main feature. Herdr keeps agents running. VS Code shows files and diffs. Sash joins the two in one 9 MB binary and leaves the rest out.
+
+| From Herdr | From VS Code | Left out |
+|---|---|---|
+| Spaces: one folder per project | Files | Accounts |
+| Terminals and agents that stay alive | Editor | Marketplace |
+| Agent state: working, waiting, finished | Diff | Telemetry |
+| Remote machines over SSH | Source control | Language servers, debugger |
+
+## Agents that keep running
+
+The agent list comes from Herdr. It runs your agents in a background process on your own machines, so closing the window stops nothing. Each agent shows its state, on this computer and on every SSH machine.
+
+```
+$ hc ls
+              AGENT        WHERE    STATUS
+● t4x         claude-code  orbit    working
+● t4y         claude-code  website  done
+○ t57         zsh          orbit    running
+● server/t3s  antigravity  thesis   working
+● server/t4h  claude-code  notes    idle
+```
+
+## A built-in editor, a diff view and a Git workflow
+
+The parts of VS Code that are used every day, beside the agent that writes the code.
+
+| | |
+|---|---|
+| Built-in editor | Monaco, the editor inside VS Code, with tabs, split panes and an optional Vim mode. |
+| Diff view | Side by side or inline. In the editor, bars mark every line that differs from the last commit. |
+| Git workflow | Stage, commit, push and switch branches. Changed files and new files are listed separately. jj works for commit and push. |
+| Ctrl+P | Open a file by name. Start with `#` to search text, `!` for agents or `>` for commands. |
+
+![Source control, a side-by-side diff and the agent in one window](docs/screenshots/diff.png)
+
+## Extensions, and your own in one file
+
+Optional parts are extensions, and you switch each one on or off in Settings.
+
+| Extension | Default | What it does |
+|---|---|---|
+| PDF viewer | on | Shows PDF files in a tab, with text search. |
+| Tailscale login | on | Shows an Auth button when a machine asks for a Tailscale SSH login. |
+| Vim mode | off | Vim keys in the editor, with surround and Space-leader keys. |
+| Quota display | off | Shows the usage limits of Claude and Codex. It reads their login files and asks their servers. |
+| Agent memory | off | A sidebar row for a notes folder that your agents share through git. |
+
+Your own extension is one JavaScript file in `~/.config/sash/extensions/`, with no build step. Sash is built from plain web page elements (the DOM), without a framework, so an extension is ordinary web code. An extension file runs with the full rights of the app, so install only files you trust.
+
+## Next to similar tools
+
+| | Sash | [Herdr app](https://herdr.dev) | [Orca](https://github.com/stablyai/orca) | [T3 Code](https://github.com/pingdotgg/t3code) |
+|---|:-:|:-:|:-:|:-:|
+| Editor, diff, files | ✓ | – | ✓ | – |
+| Remote machines | ✓ | ✓ | ✓ | ✓ |
+| Phone app | ✓* | ✓ | ✓ | ✓ |
+| No Electron | ✓ | ✓ | – | – |
+
+\* Through Herdr's phone app, which shows the same terminals and agents.
+
+Orca and T3 Code are Electron apps of more than 200 MB. Sash and the Herdr app are native.
+
+From their public pages and releases, December 2026.
+
+## Requirements
+
+| | |
+|---|---|
+| System | Linux with WebKitGTK 4.1. Other systems are not tested. |
+| To build | Node 20+, Rust 1.92+ (through rustup), a C compiler, and the development packages of WebKitGTK 4.1, GTK 3 and librsvg. `install.sh` prints the package names for Debian, Fedora and Arch. |
+| At run time | `hc` on `PATH` (Sash can install it) |
+
+## Development
+
+```bash
+npm install
+npm run test:all        # frontend and Rust tests
+npm run tauri dev       # hot reload
+npm run tauri build     # release binary
+```
+
+Press `Ctrl+?` in the app for the shortcuts. Notes for contributors are in [AGENTS.md](AGENTS.md).
+
+The screenshots show a demo project, and the agent output in them is staged. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The projects that Sash bundles are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

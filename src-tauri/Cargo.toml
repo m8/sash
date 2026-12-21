@@ -1,0 +1,32 @@
+[package]
+name = "sash"
+version = "0.1.0"
+edition = "2021"
+description = "Herdr with the parts of VS Code you use."
+license = "MIT"
+repository = "https://github.com/m8/sash"
+
+[lib]
+name = "sash_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.8"
+base64 = "0.22"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+gdk = "0.19"
+gdk-pixbuf = "0.22"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
