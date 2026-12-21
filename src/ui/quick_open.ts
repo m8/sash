@@ -9,7 +9,6 @@ import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
 import { showToast } from "./dialogs";
 import { logger } from "../log";
-import { recordScrolling } from "./scroll_probe";
 import { keyLabel } from "./keymap";
 
 export interface QuickOpenActions {
@@ -421,12 +420,6 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("settings.herdr", "Settings: Machines", "server", () => actions.onOpenSettings("herdr")),
     cmd("settings.extensions", "Settings: Extensions", "puzzle", () => actions.onOpenSettings("extensions")),
     cmd("settings.diagnostics", "Diagnostics: Performance and logs", "timer", () => actions.onOpenSettings("diagnostics")),
-    cmd("diagnostics.scroll", "Diagnostics: Record scrolling for 6 seconds", "timer", () => {
-      showToast("Scroll an editor now, as you usually do");
-      void recordScrolling().then((r) =>
-        showToast(`Scroll test: ${r.events} events, frames ${r.medianFrame} ms (95%: ${r.p95Frame} ms). Saved to the log.`),
-      );
-    }),
     cmd("log.show", "Log: Show errors and warnings", "timer", () =>
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("sash:command", { detail: { id: "quickopen", arg: "?" } })), 0),
     ),
