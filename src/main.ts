@@ -597,6 +597,13 @@ async function main() {
     });
 
   // --- Column 1: Herdr-style Spaces + Agents rail ---
+  const peekTerminal = (term: HcTerminal) =>
+    openPeekModal(term, {
+      onKeep: keepAgentAsTab,
+      onInterrupt: interruptAgent,
+      onKill: (t) => killSession(t, false),
+    });
+
   const sidebar = createSidebar({
     onNewSpace: openNewSpaceDialog,
     onEditSpace: openEditSpaceDialog,
@@ -607,12 +614,7 @@ async function main() {
     onOpenAgent: openExistingAgent,
     onKillSession: killSession,
     onInterruptAgent: interruptAgent,
-    onPeekAgent: (term) =>
-      openPeekModal(term, {
-        onKeep: keepAgentAsTab,
-        onInterrupt: interruptAgent,
-        onKill: (t) => killSession(t, false),
-      }),
+    onPeekAgent: (term) => peekTerminal(term),
     onParkPane: parkPane,
     onOpenWorktrees: openWorktreesDialog,
     onRefreshHc: () => {
@@ -1391,6 +1393,11 @@ async function main() {
             },
             closeSelf: () => closePaneSmart(viewId, pane.id),
             restartSelf: () => void restartPane(viewId, pane.id),
+            peekTerminal: (address) => {
+              const t = store.state.terminals.find((x) => x.address === address && x.state === "live");
+              if (t) peekTerminal(t);
+              return Boolean(t);
+            },
           },
         )
       : { dispose: () => {} };

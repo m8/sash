@@ -501,6 +501,30 @@ export function scanSyncOutputMarkers(
   return { inSync: curSync, sawEnd, sawClear, tail };
 }
 
+// A terminal address as hc prints it: "t7", "t5d", or "machine/t5d". It needs a digit, so words like "the" never match.
+const TERM_ADDR_RE = /(?<![\w./-])(?:([A-Za-z0-9][\w.-]*)\/)?(t(?=[a-z0-9]*\d)[a-z0-9]{1,6})(?![\w/-])/g;
+
+/**
+ * Terminal addresses in a line of terminal text that name a live terminal. A bare "t7" in a terminal on
+ * machine M means M/t7 first, as hc there prints it. `isLive` says whether hc lists an address.
+ */
+export function findTerminalAddressLinks(
+  line: string,
+  machine: string | null,
+  isLive: (address: string) => boolean,
+): Array<{ start: number; end: number; text: string; address: string }> {
+  const out: Array<{ start: number; end: number; text: string; address: string }> = [];
+  TERM_ADDR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TERM_ADDR_RE.exec(line)) !== null) {
+    const [text, host, id] = m;
+    const tries = host ? [`${host}/${id}`, ...(host === machine ? [id] : [])] : [...(machine ? [`${machine}/${id}`] : []), id];
+    const address = tries.find(isLive);
+    if (address) out.push({ start: m.index, end: m.index + text.length, text, address });
+  }
+  return out;
+}
+
 export function findTerminalFileLinks(line: string): Array<{ start: number; end: number; text: string }> {
   const results: Array<{ start: number; end: number; text: string }> = [];
   FILE_LINK_RE.lastIndex = 0;
@@ -746,6 +770,29 @@ export function registerTerminalPane() {
           callback(links);
         },
       });
+
+      // Ctrl+click on a terminal address ("t7", "machine/t7") opens that terminal in peek, as in Herdr.
+      if (ctx.peekTerminal) {
+        const peek = ctx.peekTerminal;
+        const isLive = (a: string) => store.state.terminals.some((x) => x.address === a && x.state === "live");
+        term.registerLinkProvider({
+          provideLinks(y, callback) {
+            const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+            const hits = findTerminalAddressLinks(line, machine, isLive).filter((x) => x.address !== address);
+            callback(
+              hits.length
+                ? hits.map((hit) => ({
+                    range: { start: { x: hit.start + 1, y }, end: { x: hit.end, y } },
+                    text: hit.text,
+                    activate(ev: MouseEvent) {
+                      if (ev.button === 0 && (ev.ctrlKey || ev.metaKey) && !term.hasSelection()) peek(hit.address);
+                    },
+                  }))
+                : undefined,
+            );
+          },
+        });
+      }
 
       const sessionId = pane.id;
 

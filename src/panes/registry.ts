@@ -15,6 +15,8 @@ export interface PaneContext {
     opts?: { line?: number; split?: boolean; preview?: boolean },
   ) => void;
   getCwd?: () => string | null;
+  /** Opens a terminal in peek, from its full address. False when no such terminal is live. */
+  peekTerminal?: (address: string) => boolean;
   closeSelf: () => void;
   /** Start the pane's program again in a new terminal that takes this pane's place. */
   restartSelf?: () => void;

@@ -148,6 +148,7 @@ import { getPanePlugin } from "../panes/registry";
 import {
   findBufferMatches,
   findTerminalFileLinks,
+  findTerminalAddressLinks,
   freezeSettleDelayMs,
   isBufferCollapsedAfterClear,
   parseFileLinkTarget,
@@ -655,5 +656,30 @@ describe("Performance, hibernation & latency regression tests", () => {
     expect(freezeSettleDelayMs({ action: "settle", bytesAfterClear: 2500 })).toBe(120);
     expect(freezeSettleDelayMs({ action: "immediate", bytesAfterClear: 8192 })).toBe(80);
     expect(freezeSettleDelayMs({ action: "settle", bytesAfterClear: 64 * 1024 })).toBe(180);
+  });
+});
+
+describe("terminal address links", () => {
+  const live = new Set(["t7", "t5d", "devbox/t4f", "devbox/t7"]);
+  const isLive = (a: string) => live.has(a);
+  const find = (line: string, machine: string | null = null) =>
+    findTerminalAddressLinks(line, machine, isLive).map((x) => [x.text, x.address]);
+
+  it("links addresses of live terminals, and only those", () => {
+    expect(find("started worker t5d, watching devbox/t4f")).toEqual([
+      ["t5d", "t5d"],
+      ["devbox/t4f", "devbox/t4f"],
+    ]);
+    expect(find("t9 ended; see the test output and tab 2")).toEqual([]);
+  });
+
+  it("does not link words, paths or parts of longer names", () => {
+    expect(find("the test tab to")).toEqual([]);
+    expect(find("/home/dev/t7 and src/t5d.ts and at7 and t7x9-old")).toEqual([]);
+  });
+
+  it("a bare address in a terminal on another machine means that machine's terminal first", () => {
+    expect(find("peek t7", "devbox")).toEqual([["t7", "devbox/t7"]]);
+    expect(find("peek t5d", "devbox")).toEqual([["t5d", "t5d"]]);
   });
 });
