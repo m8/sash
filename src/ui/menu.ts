@@ -13,9 +13,15 @@ export function createMenu(
   for (const [side, px] of Object.entries(pos)) el.style.setProperty(side, `${px}px`);
   return {
     el,
-    item: (content: string | { innerHTML: string; title?: string }, action: () => void, className = "") => {
+    /** `keys` shows the item's keyboard shortcut in grey at the right edge, as VS Code does. */
+    item: (content: string | { innerHTML: string; title?: string }, action: () => void, className = "", keys = "") => {
       const props = typeof content === "string" ? { textContent: content } : content;
       const item = h("div", `ctx-item ${className}`.trim(), props);
+      if (keys) {
+        const label = h("span", "ctx-label");
+        label.append(...item.childNodes);
+        item.append(label, h("span", "ctx-keys", { textContent: keys }));
+      }
       item.onclick = (e) => {
         e.stopPropagation();
         close();

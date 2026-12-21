@@ -2444,6 +2444,19 @@ body.is-dragging-space * {
   color: var(--fg);
 }
 
+.ctx-item:has(.ctx-keys) {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.ctx-keys {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .ctx-item:hover {
   background: var(--selected);
   color: var(--bright);

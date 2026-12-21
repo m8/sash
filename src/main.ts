@@ -1330,9 +1330,12 @@ async function main() {
         left: Math.min(ev.clientX, window.innerWidth - 220),
         top: Math.min(ev.clientY, window.innerHeight - 220),
       });
-      add("Find in Terminal (Alt+F)", () => {
-        body.querySelector(".term-host")?.dispatchEvent(new CustomEvent("sash:term-find", { bubbles: true }));
-      });
+      add(
+        "Find in Terminal",
+        () => body.querySelector(".term-host")?.dispatchEvent(new CustomEvent("sash:term-find", { bubbles: true })),
+        "",
+        "Alt+F",
+      );
       if (pane.address) {
         const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
         add("Send to Background (Park)", () => parkPane(viewId, pane.id));
@@ -1345,8 +1348,8 @@ async function main() {
         );
         add("Copy Address", () => api.clipboardWrite(pane.address!));
       }
-      add("Toggle Zoom (Ctrl+Shift+Z)", zoom);
-      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger");
+      add("Toggle Zoom", zoom, "", "Ctrl+Shift+Z");
+      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger", "Ctrl+Shift+X");
       document.body.appendChild(menu);
       const dismiss = () => {
         menu.remove();
@@ -1801,8 +1804,8 @@ async function main() {
             confirmLabel: "Rename",
           });
           if (next?.trim()) store.renameView(v.id, next.trim());
-        });
-        addItem("Close View", () => closeViewSmart(v.id), "danger");
+        }, "", "F2");
+        addItem("Close View", () => closeViewSmart(v.id), "danger", "Ctrl+Shift+W");
 
         document.body.appendChild(menu);
         viewPresetMenu = menu;

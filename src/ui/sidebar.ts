@@ -268,7 +268,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         confirmLabel: "Rename",
       });
       if (next?.trim()) store.renameSpace(space.id, next.trim());
-    });
+    }, "", "Shift+F2");
     addItem("Edit Folder…", () => cbs.onEditSpace(space));
     if (cbs.onOpenWorktrees) {
       addItem("Worktrees…", () => cbs.onOpenWorktrees?.(space));

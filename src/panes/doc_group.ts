@@ -133,7 +133,7 @@ export function createDocGroupPane(
       item("Copy Relative Path", () => void api.clipboardWrite(doc.path.slice(root.length + 1)));
     }
     sep();
-    item("Close", () => closeDoc(docId));
+    item("Close", () => closeDoc(docId), "", "Ctrl+W");
     if (ids.length > 1) item("Close Others", () => closeDocs(ids.filter((id) => id !== docId)));
     if (at < ids.length - 1) item("Close to the Right", () => closeDocs(ids.slice(at + 1)));
     if (ids.length > 1) item("Close All", () => closeDocs(ids));
