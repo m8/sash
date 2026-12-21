@@ -334,9 +334,9 @@ export const api = {
       name: opts.name,
       folder: opts.folder,
     }),
-  workbenchLoadFile: (name: "state.json" | "settings.json") =>
+  workbenchLoadFile: (name: "state.json" | "settings.json" | "keys.json") =>
     invoke<string | null>("workbench_load_file", { name }),
-  workbenchSaveFile: (name: "state.json" | "settings.json" | "sash.log", content: string) =>
+  workbenchSaveFile: (name: "state.json" | "settings.json" | "keys.json" | "sash.log", content: string) =>
     invoke<void>("workbench_save_file", { name, content }),
   workbenchBinaryChanged: () => invoke<boolean>("workbench_binary_changed"),
   workbenchRelaunch: () => invoke<void>("workbench_relaunch"),

@@ -83,7 +83,7 @@ export default {
 }
 
 pub(crate) fn workbench_config_path(name: &str) -> Result<PathBuf, String> {
-    if !matches!(name, "state.json" | "settings.json" | "sash.log") {
+    if !matches!(name, "state.json" | "settings.json" | "keys.json" | "sash.log") {
         return Err(format!("invalid sash config file: {name}"));
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());

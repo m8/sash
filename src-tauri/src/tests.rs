@@ -266,6 +266,7 @@ fn config_path_allowlist_blocks_traversal() {
     assert!(workbench_config_path("state.json").is_ok());
     assert!(workbench_config_path("settings.json").is_ok());
     assert!(workbench_config_path("sash.log").is_ok());
+    assert!(workbench_config_path("keys.json").is_ok());
     assert!(workbench_config_path("../.bashrc").is_err());
     assert!(workbench_config_path("other.json").is_err());
 }

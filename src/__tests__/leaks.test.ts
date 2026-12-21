@@ -137,10 +137,10 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     document.body.innerHTML = "";
   });
 
-  it("settings show four pages of preferences, and Diagnostics opens without the page list", () => {
+  it("settings show five pages of preferences, and Diagnostics opens without the page list", () => {
     toggleSettingsModal();
     const pages = () => [...document.querySelectorAll(".settings-nav-item")].map((b) => b.textContent);
-    expect(pages()).toEqual(["General", "Appearance", "Machines", "Extensions"]);
+    expect(pages()).toEqual(["General", "Appearance", "Keys", "Machines", "Extensions"]);
     expect(document.querySelector(".settings-nav-item.active")?.textContent).toBe("General");
     expect(document.querySelectorAll(".set-row").length).toBeLessThanOrEqual(6); // a page stays short
     toggleSettingsModal();

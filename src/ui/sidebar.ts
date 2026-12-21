@@ -15,6 +15,7 @@ import { pressGuard } from "./press_guard";
 import { listRailSections, subscribeRailSections, type RailSectionInstance } from "./rail_sections";
 import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
+import { keyLabel } from "./keymap";
 import { createMenu } from "./menu";
 
 const SEEN_TURNS_KEY = "workbench.seenTurns.v1";
@@ -268,7 +269,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         confirmLabel: "Rename",
       });
       if (next?.trim()) store.renameSpace(space.id, next.trim());
-    }, "", "Shift+F2");
+    }, "", keyLabel("space.rename"));
     addItem("Edit Folder…", () => cbs.onEditSpace(space));
     if (cbs.onOpenWorktrees) {
       addItem("Worktrees…", () => cbs.onOpenWorktrees?.(space));

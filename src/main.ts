@@ -26,6 +26,7 @@ import { createDocGroupPane, type DocGroupHandle } from "./panes/doc_group";
 import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
+import { keyLabel, loadKeys } from "./ui/keymap";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer, rootLoadMessage } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
@@ -116,6 +117,7 @@ async function main() {
     api.getHome().catch(() => "/"),
     settings.hydrateFromDisk(),
     store.hydrateFromDisk(),
+    loadKeys().then((err) => err && logger.warn("keys", err)),
   ]);
   store.ensureHomeDir(homeDir);
 
@@ -1348,8 +1350,8 @@ async function main() {
         );
         add("Copy Address", () => api.clipboardWrite(pane.address!));
       }
-      add("Toggle Zoom", zoom, "", "Ctrl+Shift+Z");
-      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger", "Ctrl+Shift+X");
+      add("Toggle Zoom", zoom, "", keyLabel("pane.zoom"));
+      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger", keyLabel("pane.close"));
       document.body.appendChild(menu);
       const dismiss = () => {
         menu.remove();
@@ -1804,8 +1806,8 @@ async function main() {
             confirmLabel: "Rename",
           });
           if (next?.trim()) store.renameView(v.id, next.trim());
-        }, "", "F2");
-        addItem("Close View", () => closeViewSmart(v.id), "danger", "Ctrl+Shift+W");
+        }, "", keyLabel("view.rename"));
+        addItem("Close View", () => closeViewSmart(v.id), "danger", keyLabel("view.close"));
 
         document.body.appendChild(menu);
         viewPresetMenu = menu;

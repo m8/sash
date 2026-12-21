@@ -7,6 +7,7 @@ import { promptDialog } from "./dialogs";
 import { escapeHtml } from "./html";
 import { h } from "./dom";
 import { openModal } from "./modal";
+import { chordLabel, chordOf, commandForEvent, isRecordingKeys, keysOf, KEY_COMMANDS, normalizeChord } from "./keymap";
 
 export type Direction = "left" | "right" | "up" | "down";
 
@@ -126,94 +127,21 @@ export function smartNavigate(dir: Direction): void {
 }
 
 function matchShortcut(e: KeyboardEvent): string | null {
-  const k = e.key.toLowerCase();
-  const code = e.code;
-  const ctrl = e.ctrlKey && !e.metaKey;
-  const alt = e.altKey && !e.metaKey;
-  const shift = e.shiftKey;
-
-  const isKey = (letter: string, keyCode: string) => code === keyCode || k === letter;
-
-  // --- Reload app (F5 / Ctrl+Shift+R) ---
-  if (code === "F5" || (ctrl && shift && !alt && isKey("r", "KeyR"))) {
-    return "app.reload";
-  }
-
-  // --- Spaces ---
-  if (alt && !ctrl && !shift && code >= "Digit1" && code <= "Digit9") {
-    return `space.select:${code.slice(5)}`;
-  }
-  if (ctrl && shift && !alt && (code === "PageDown" || k === "pagedown")) return "space.next";
-  if (ctrl && shift && !alt && (code === "PageUp" || k === "pageup")) return "space.prev";
-  if (ctrl && shift && !alt && isKey("n", "KeyN")) return "space.new";
-  if (!ctrl && !alt && shift && code === "F2") return "space.rename";
-
-  // --- Views (Herdr tabs) ---
-  if (ctrl && !alt && !shift && code >= "Digit1" && code <= "Digit9") {
-    return `view.select:${code.slice(5)}`;
-  }
-  if (ctrl && !alt && !shift && (code === "Tab" || k === "tab")) return "view.last";
-  if (ctrl && shift && !alt && (code === "Tab" || k === "tab")) return "view.prev";
-  if (ctrl && !alt && !shift && (code === "PageDown" || k === "pagedown")) return "view.next";
-  if (ctrl && !alt && !shift && (code === "PageUp" || k === "pageup")) return "view.prev";
-  if (alt && !ctrl && !shift && (code === "BracketRight" || k === "]")) return "view.next";
-  if (alt && !ctrl && !shift && (code === "BracketLeft" || k === "[")) return "view.prev";
-  if (ctrl && shift && !alt && isKey("t", "KeyT")) return "view.new";
-  if (ctrl && shift && !alt && isKey("w", "KeyW")) return "view.close";
-  if (!ctrl && !alt && !shift && code === "F2") return "view.rename";
-
-  // --- 2D Panes: go / swap / split / close / zoom ---
-  if (alt && !ctrl && !shift && (isKey("h", "KeyH") || code === "ArrowLeft")) return "pane.go:left";
-  if (alt && !ctrl && !shift && isKey("j", "KeyJ")) return "pane.go:down";
-  if (alt && !ctrl && !shift && isKey("k", "KeyK")) return "pane.go:up";
-  if (alt && !ctrl && !shift && (isKey("l", "KeyL") || code === "ArrowRight")) return "pane.go:right";
-
-  if (ctrl && shift && !alt && code === "ArrowLeft") return "pane.smart_go:left";
-  if (ctrl && shift && !alt && code === "ArrowRight") return "pane.smart_go:right";
-  if (ctrl && shift && !alt && code === "ArrowUp") return "pane.smart_go:up";
-  if (ctrl && shift && !alt && code === "ArrowDown") return "pane.smart_go:down";
-
-  if (alt && shift && !ctrl && (isKey("h", "KeyH") || code === "ArrowLeft")) return "pane.swap:left";
-  if (alt && shift && !ctrl && (isKey("j", "KeyJ") || code === "ArrowDown")) return "pane.swap:down";
-  if (alt && shift && !ctrl && (isKey("k", "KeyK") || code === "ArrowUp")) return "pane.swap:up";
-  if (alt && shift && !ctrl && (isKey("l", "KeyL") || code === "ArrowRight")) return "pane.swap:right";
-
-  if (ctrl && shift && !alt && isKey("o", "KeyO")) return "pane.split:right";
-  if (ctrl && shift && !alt && isKey("e", "KeyE")) return "pane.split:down";
-  if (ctrl && shift && !alt && isKey("x", "KeyX")) return "pane.close";
-  if (ctrl && shift && !alt && isKey("z", "KeyZ")) return "pane.zoom";
-  if (alt && !ctrl && !shift && isKey("g", "KeyG")) return "pane.layout:grid";
-  if (alt && !ctrl && !shift && isKey("m", "KeyM")) return "pane.layout:main-stack";
-  if (alt && !ctrl && !shift && (code === "Equal" || k === "=")) return "pane.layout:equalize";
-
-  // --- Agents ---
-  if (alt && !ctrl && !shift && code === "ArrowDown") return "agent.next";
-  if (alt && !ctrl && !shift && code === "ArrowUp") return "agent.prev";
-
-  // --- Layout, Explorer, PDF, Settings & Help ---
-  if (ctrl && shift && !alt && isKey("b", "KeyB")) return "layout.sidebar";
-  if (alt && !ctrl && !shift && isKey("e", "KeyE")) return "explorer.files";
-  if (ctrl && shift && !alt && isKey("f", "KeyF")) return "explorer.search";
-  if (ctrl && shift && !alt && isKey("g", "KeyG")) return "explorer.vcs";
-  if (ctrl && !alt && !shift && isKey("p", "KeyP")) return "app.quick_open";
-  if (ctrl && shift && !alt && isKey("p", "KeyP")) return "app.command_palette";
-  if (ctrl && !alt && !shift && (code === "Comma" || k === ",")) return "app.settings";
-  if ((alt && !ctrl && !shift && (code === "Comma" || k === ",")) || (ctrl && !alt && (k === "?" || (shift && code === "Slash")))) {
-    return "app.help";
-  }
-
-  // --- Zoom ---
-  if (ctrl && !alt && (code === "Equal" || k === "+" || k === "=")) return "app.zoom_in";
-  if (ctrl && !alt && (code === "Minus" || k === "-")) return "app.zoom_out";
-  if (ctrl && !alt && !shift && (code === "Digit0" || k === "0")) return "app.zoom_reset";
-
-  return null;
+  const id = commandForEvent(e);
+  // Ctrl+W closes a document tab only in a document pane (closeDocTabOnKey); in a terminal it deletes a word.
+  return id === "doc.close" ? null : id;
 }
 
+/** The extension shortcut of a key press. Extensions name keys like keys.json does. */
+const extensionShortcut = (e: KeyboardEvent) => {
+  const chord = chordOf(e);
+  const legacy = eventToChord(e);
+  return extensions.listShortcuts().find((s) => s.chord === chord || s.chord === legacy);
+};
+
 export function isGlobalShortcut(e: KeyboardEvent): boolean {
-  if (matchShortcut(e) !== null) return true;
-  const chord = eventToChord(e);
-  return extensions.listShortcuts().some((s) => s.chord === chord);
+  if (isRecordingKeys()) return false;
+  return matchShortcut(e) !== null || Boolean(extensionShortcut(e));
 }
 
 let activeHelpClose: (() => void) | null = null;
@@ -224,7 +152,7 @@ export function toggleShortcutsModal() {
     return;
   }
 
-  const { modal, close } = openModal("shortcuts-modal", "Keyboard Shortcuts (Herdr Keymap)", {
+  const { modal, close } = openModal("shortcuts-modal", "Keyboard Shortcuts", {
     onClose: () => {
       activeHelpClose = null;
     },
@@ -232,69 +160,37 @@ export function toggleShortcutsModal() {
   });
   activeHelpClose = close;
 
-  const groups: Array<{ title: string; rows: Array<[string, string]> }> = [
-    {
-      title: "Spaces",
-      rows: [
-        ["Alt + 1..9", "Select space 1–9"],
-        ["Ctrl + Shift + PgUp / PgDn", "Previous / Next space"],
-        ["Ctrl + Shift + N", "New space"],
-        ["Shift + F2", "Rename active space"],
-      ],
-    },
-    {
-      title: "Views (Tabs)",
-      rows: [
-        ["Ctrl + Tab", "Toggle last View (MRU)"],
-        ["Ctrl + 1..9", "Select View 1–9"],
-        ["Alt + [ / ]  or  Ctrl + PgUp / PgDn", "Previous / Next View"],
-        ["Ctrl + Shift + T", "New View"],
-        ["Ctrl + Shift + W", "Close View"],
-        ["F2", "Rename active View"],
-      ],
-    },
-    {
-      title: "2D Panes",
-      rows: [
-        ["Ctrl + Shift + Arrows", "Smart navigate: document tab (←/→), then adjacent pane, else View (←/→) or Space (↑/↓)"],
-        ["Alt + H / J / K / L", "Move focus to adjacent pane"],
-        ["Alt + Shift + H / J / K / L  or  Arrows", "Swap pane left / down / up / right"],
-        ["Ctrl + Shift + O", "Split right (new shell)"],
-        ["Ctrl + Shift + E", "Split down (new shell)"],
-        ["Ctrl + Shift + X", "Close active pane"],
-        ["Ctrl + W (document pane)", "Close the current tab"],
-        ["Ctrl + Shift + Z", "Toggle zoom active pane"],
-        ["Alt + G", "Snap panes to Auto Grid"],
-        ["Alt + M", "Snap panes to Main + Stack"],
-        ["Alt + =", "Equalize pane sizes"],
-        ["Shift + Wheel (Scrolling Columns)", "Scroll the columns sideways"],
-        ["Drag pane header", "Snap left / right / top / bottom / swap"],
-        ["+ / - / 0 / 1 (image)", "Zoom in / out / fit / actual size; Ctrl + Wheel zooms, drag moves"],
-      ],
-    },
-    {
-      title: "Agents, Explorer & App",
-      rows: [
-        ["Alt + Up / Down", "Cycle live agents"],
-        ["Ctrl + Shift + B", "Toggle Spaces sidebar"],
-        ["Alt + E  /  Ctrl + Shift + F  /  Ctrl + Shift + G", "Toggle Files / Search / Changes"],
-        ["Ctrl + P", "Quick Open files, views & spaces"],
-        ["Ctrl + Shift + P", "Command Palette (>)"],
-        ["Ctrl + + / - / 0", "Zoom UI in / out / reset"],
-        ["Ctrl + Shift + C / V", "Terminal copy / paste"],
-        ["Alt + F", "Find inside active terminal"],
-        ["Ctrl + ,", "Open Settings & Extensions"],
-        ["F5  or  Ctrl + Shift + R", "Reload Sash UI"],
-        ["Alt + ,  or  Ctrl + ?", "Show this help"],
-      ],
-    },
-  ];
+  // Built from the key table, so the help always shows the keys in use, also those from keys.json.
+  const groups: Array<{ title: string; rows: Array<[string, string]> }> = [];
+  const keysText = (id: string) => keysOf(id).map(chordLabel).join("  or  ");
+  for (const c of KEY_COMMANDS) {
+    if (/:[2-9]$/.test(c.id)) continue; // Go to 1..9 is one row
+    let g = groups.find((x) => x.title === c.group);
+    if (!g) groups.push((g = { title: c.group, rows: [] }));
+    if (c.id.endsWith(":1")) {
+      const last = keysOf(c.id.replace(/1$/, "9"))[0];
+      const first = keysOf(c.id)[0];
+      g.rows.push([first && last ? `${chordLabel(first)} … ${chordLabel(last)}` : keysText(c.id), c.name.replace(/ 1$/, " 1–9")]);
+    } else if (keysOf(c.id).length > 0) {
+      g.rows.push([keysText(c.id), c.name]);
+    }
+  }
+  groups.push({
+    title: "Fixed keys",
+    rows: [
+      ["Alt + F", "Find in the active terminal"],
+      ["Ctrl + Shift + C / V", "Terminal copy / paste"],
+      ["Shift + Wheel", "Scroll the columns sideways"],
+      ["Drag a pane header", "Move or swap the pane"],
+      ["+ / - / 0 / 1 (image)", "Zoom in / out / fit / actual size"],
+    ],
+  });
 
   const extShortcuts = extensions.listShortcuts();
   if (extShortcuts.length > 0) {
     groups.push({
       title: "Extensions",
-      rows: extShortcuts.map((s) => [s.chord.toUpperCase().replace(/\+/g, " + "), s.description]),
+      rows: extShortcuts.map((s) => [chordLabel(normalizeChord(s.chord)), s.description]),
     });
   }
 
@@ -329,7 +225,7 @@ export function isTextField(el: HTMLElement | null): boolean {
  * a word, so it is not part of `matchShortcut`. Vim keeps it for its window commands. True when handled.
  */
 export function closeDocTabOnKey(e: KeyboardEvent): boolean {
-  if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.key.toLowerCase() !== "w") return false;
+  if (commandForEvent(e) !== "doc.close") return false;
   const target = e.target as HTMLElement | null;
   const view = store.activeView();
   const pane = view?.activePaneId ? view.panes[view.activePaneId] : undefined;
@@ -359,6 +255,7 @@ export function installShortcuts(actions: ShortcutActions) {
   };
 
   const onKeydown = (e: KeyboardEvent) => {
+      if (isRecordingKeys()) return; // Settings, Keys is waiting for a new key
       if (closeDocTabOnKey(e)) return;
       // Don't hijack typing inside any non-xterm text input, or fire behind open modals
       const target = e.target as HTMLElement | null;
@@ -381,8 +278,7 @@ export function installShortcuts(actions: ShortcutActions) {
 
       if (!cmd) {
         if (inModal || inTextField) return;
-        const chord = eventToChord(e);
-        const extHit = extensions.listShortcuts().find((s) => s.chord === chord);
+        const extHit = extensionShortcut(e);
         if (!extHit) return;
         e.preventDefault();
         e.stopPropagation();

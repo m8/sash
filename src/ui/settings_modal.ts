@@ -13,9 +13,23 @@ import { escapeHtml } from "./html";
 import { uiIcon } from "./icons";
 import { h } from "./dom";
 import { createMenu } from "./menu";
+import {
+  chordLabel,
+  chordOf,
+  conflictsOf,
+  isDefault,
+  isRecordingKeys,
+  KEY_COMMANDS,
+  keysOf,
+  loadKeys,
+  resetKeys,
+  setKeys,
+  setRecordingKeys,
+  subscribeKeys,
+} from "./keymap";
 
 /** "diagnostics" is not a settings page: it opens from the command palette, without the page list. */
-export type SettingsTab = "behavior" | "appearance" | "herdr" | "extensions" | "diagnostics";
+export type SettingsTab = "behavior" | "appearance" | "keys" | "herdr" | "extensions" | "diagnostics";
 
 let activeModal: HTMLDivElement | null = null;
 let activeClose: (() => void) | null = null;
@@ -42,6 +56,7 @@ export interface SettingsModalOpts {
 const NAV: Array<[SettingsTab, string]> = [
   ["behavior", "General"],
   ["appearance", "Appearance"],
+  ["keys", "Keys"],
   ["herdr", "Machines"],
   ["extensions", "Extensions"],
 ];
@@ -106,6 +121,8 @@ export function toggleSettingsModal(
     cleanupDiagnostics?.();
     cleanupDiagnostics = null;
     window.removeEventListener("keydown", onKey, true);
+    stopRecording();
+    unsubKeys();
     unsubSettings();
     unsubExt();
     backdrop.remove();
@@ -117,7 +134,7 @@ export function toggleSettingsModal(
   activeClose = close;
 
   const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || isRecordingKeys()) return;
     e.preventDefault();
     e.stopPropagation();
     if (menu) closeMenu();
@@ -519,6 +536,123 @@ export function toggleSettingsModal(
     );
   };
 
+  // --- Keys: like Obsidian's hotkeys. Search, a chip per key, + to record one, ↺ back to the default ---
+
+  let keyQuery = "";
+  let recordingId: string | null = null;
+  let keyList: HTMLElement | null = null;
+
+  const onRecordKey = (e: KeyboardEvent) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const id = recordingId;
+    if (!id) return;
+    if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      stopRecording();
+      drawKeyList();
+      return;
+    }
+    const chord = chordOf(e);
+    if (!chord) return; // a modifier alone: wait for the key
+    stopRecording();
+    if (!keysOf(id).includes(chord)) setKeys(id, [...keysOf(id), chord]);
+    const others = conflictsOf(chord, id);
+    if (others.length) {
+      const names = others.map((o) => KEY_COMMANDS.find((c) => c.id === o)?.name ?? o).join(", ");
+      showToast(`${chordLabel(chord)} is also the key of ${names}. The first one in the list wins.`, "error");
+    }
+  };
+
+  function stopRecording() {
+    if (!recordingId) return;
+    recordingId = null;
+    setRecordingKeys(false);
+    window.removeEventListener("keydown", onRecordKey, true);
+  }
+
+  const startRecording = (id: string) => {
+    stopRecording();
+    recordingId = id;
+    setRecordingKeys(true);
+    window.addEventListener("keydown", onRecordKey, true);
+    drawKeyList();
+  };
+
+  const keyRow = (c: (typeof KEY_COMMANDS)[number]) => {
+    const keys = h("div", "key-chips");
+    for (const k of keysOf(c.id)) {
+      const others = conflictsOf(k, c.id);
+      const chip = h("span", `key-chip${others.length ? " conflict" : ""}`, {
+        textContent: chordLabel(k),
+        title: others.length ? `Also used by: ${others.map((o) => KEY_COMMANDS.find((x) => x.id === o)?.name ?? o).join(", ")}` : "",
+      });
+      const del = h("button", "key-chip-del", { innerHTML: uiIcon("close", 10), title: "Remove this key" });
+      del.onclick = (e) => {
+        e.stopPropagation();
+        setKeys(c.id, keysOf(c.id).filter((x) => x !== k));
+      };
+      chip.append(del);
+      keys.append(chip);
+    }
+    if (recordingId === c.id) keys.append(h("span", "key-chip recording", { textContent: "Press a key… (Esc cancels)" }));
+    const add = h("button", "icon-btn", { innerHTML: uiIcon("plus", 12), title: "Add a key" });
+    add.onclick = (e) => {
+      e.stopPropagation();
+      startRecording(c.id);
+    };
+    const reset = h("button", "icon-btn", { innerHTML: uiIcon("refresh", 12), title: "Back to the default key" });
+    reset.onclick = (e) => {
+      e.stopPropagation();
+      resetKeys(c.id);
+    };
+    reset.style.visibility = isDefault(c.id) ? "hidden" : "visible";
+    const el = row(c.name, "", keys, add, reset);
+    el.classList.add("key-row");
+    return el;
+  };
+
+  function drawKeyList() {
+    if (!keyList) return;
+    const q = keyQuery.trim().toLowerCase();
+    keyList.innerHTML = "";
+    let group = "";
+    for (const c of KEY_COMMANDS) {
+      const text = `${c.name} ${keysOf(c.id).map(chordLabel).join(" ")}`.toLowerCase();
+      if (q && !text.includes(q)) continue;
+      if (c.group !== group) {
+        group = c.group;
+        keyList.append(heading(group));
+      }
+      keyList.append(keyRow(c));
+    }
+    if (!keyList.childElementCount) keyList.append(h("div", "set-desc", { textContent: "No command matches." }));
+  }
+
+  const renderKeys = () => {
+    const search = h("input", "dialog-input set-text key-search", { value: keyQuery, placeholder: "Search a command or a key" });
+    search.oninput = () => {
+      keyQuery = search.value;
+      drawKeyList();
+    };
+    keyList = h("div", "key-list");
+    content.append(
+      search,
+      row(
+        "keys.json",
+        "Your keys are saved in ~/.config/sash/keys.json. You can also edit the file and reload it here.",
+        button("Reload", async () => {
+          const err = await loadKeys();
+          showToast(err ?? "Keys reloaded", err ? "error" : undefined);
+        }),
+      ),
+      keyList,
+    );
+    drawKeyList();
+  };
+  const unsubKeys = subscribeKeys(() => {
+    if (currentTab === "keys") drawKeyList();
+  });
+
   const renderExtensions = () => {
     const list = extensions.list();
     for (const rec of list) {
@@ -563,6 +697,7 @@ export function toggleSettingsModal(
     if (currentTab === "appearance") renderAppearance();
     else if (currentTab === "behavior") renderGeneral();
     else if (currentTab === "herdr") renderMachines();
+    else if (currentTab === "keys") renderKeys();
     else if (currentTab === "diagnostics") cleanupDiagnostics = mountDiagnosticsTab(content);
     else renderExtensions();
     content.scrollTop = top;

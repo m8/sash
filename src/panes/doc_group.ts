@@ -3,6 +3,7 @@ import { getPanePlugin, type PaneContext, type PaneInstance } from "./registry";
 import { fileTypeIcon, uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { h } from "../ui/dom";
+import { keyLabel } from "../ui/keymap";
 import { createMenu } from "../ui/menu";
 import { api } from "../api";
 
@@ -133,7 +134,7 @@ export function createDocGroupPane(
       item("Copy Relative Path", () => void api.clipboardWrite(doc.path.slice(root.length + 1)));
     }
     sep();
-    item("Close", () => closeDoc(docId), "", "Ctrl+W");
+    item("Close", () => closeDoc(docId), "", keyLabel("doc.close"));
     if (ids.length > 1) item("Close Others", () => closeDocs(ids.filter((id) => id !== docId)));
     if (at < ids.length - 1) item("Close to the Right", () => closeDocs(ids.slice(at + 1)));
     if (ids.length > 1) item("Close All", () => closeDocs(ids));
