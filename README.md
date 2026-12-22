@@ -1,14 +1,14 @@
 # Sash
 
-**Herdr with the parts of VS Code you use.**
+**A built-in editor beside all your coding agents.**
 
-A small Linux app on [Herdr](https://herdr.dev). Your agents keep running, with files, an editor and diffs beside them.
+Run several agents at once, such as Claude Code or Codex, and read and edit the code in the same window. Close the window, and the agents keep running. Sash is a small Linux app built on [Herdr](https://herdr.dev).
 
 ```bash
 git clone https://github.com/m8/sash.git && sash/install.sh
 ```
 
-![A Claude Code session at the left, its diff and a passing test run at the right](docs/screenshots/hero.png)
+![The editor in the middle, with three Claude Code agents](docs/screenshots/hero.png)
 
 The script checks the build tools, builds Sash and links it as `~/.local/bin/sash`. It never calls `sudo`. The link points into the clone, so keep that folder. To update, run `git pull` and the script again. To remove Sash, delete the link, the clone and `~/.local/share/applications/sash.desktop`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
 
@@ -29,12 +29,11 @@ Herdr runs your agents in a background process on your own machines, so closing 
 
 ```
 $ hc ls
-              AGENT        WHERE    STATUS
-● t4x         claude-code  orbit    working
-● t4y         claude-code  website  done
-○ t57         zsh          orbit    running
-● server/t3s  antigravity  thesis   working
-● server/t4h  claude-code  notes    idle
+             AGENT        WHERE         STATUS
+● t5         claude-code  sash          idle
+○ t6         zsh          sash          running
+● t7         claude-code  sash-website  done
+● devbox/t6  claude-code  sash-tests    working
 ```
 
 ## A built-in editor, a diff view and a Git workflow
@@ -104,7 +103,7 @@ npm run tauri build     # release binary
 
 Press `Alt+,` in the app for the shortcuts. Change any of them in Settings, Keys; they are saved in `~/.config/sash/keys.json`. Notes for contributors are in [AGENTS.md](AGENTS.md).
 
-The screenshots show a real Claude Code session on the code of Sash. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
+The screenshots show real Claude Code sessions on the code of Sash; “devbox” is a second Herdr server on the same computer. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
 
 ## License
 

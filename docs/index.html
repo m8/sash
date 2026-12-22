@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sash · Herdr with files, an editor and diffs</title>
+<title>Sash · A built-in editor beside all your coding agents</title>
 <meta name="description" content="A small Linux desktop app on top of Herdr: terminals and coding agents that keep running, with a file explorer, an editor, diffs and source control.">
 <meta name="color-scheme" content="dark">
-<meta property="og:title" content="Sash · Herdr with the parts of VS Code you use">
+<meta property="og:title" content="Sash · A built-in editor beside all your coding agents">
 <meta property="og:description" content="A small Linux desktop app on top of Herdr: terminals and coding agents that keep running, with a file explorer, an editor, diffs and source control.">
 <meta property="og:image" content="https://raw.githubusercontent.com/m8/sash/main/docs/screenshots/hero.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -34,13 +34,12 @@
   header nav a { color: var(--muted); text-decoration: none; }
   header nav a:hover { color: var(--bright); }
 
-  h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 700; text-wrap: balance; color: var(--bright); }
-  .sub { margin: 0; font-size: 18px; line-height: 1.55; color: var(--fg); }
-  .intro { display: grid; grid-template-columns: 1fr 506px; gap: 36px; align-items: end; padding-top: 56px; }
-  .intro > * { min-width: 0; }
-  .intro .cmd { width: 100%; justify-content: space-between; margin-top: 22px; }
-  .intro .cmd span { flex: 1; font-size: 12px; }
-  .more { margin: 12px 0 0; font-size: 14px; }
+  h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance; color: var(--bright); }
+  .sub { margin: 16px 0 0; font-size: 18px; line-height: 1.55; color: var(--fg); }
+  .intro { padding-top: 40px; max-width: 700px; }
+  .intro .cmd { margin-top: 24px; }
+  @media (min-width: 1160px) { .shot.wide { width: min(1240px, 100vw - 64px); max-width: none; margin-left: 50%; transform: translateX(-50%); } }
+  .more, .caption { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
   .cta { margin-top: 28px; display: flex; gap: 12px; flex-wrap: wrap; }
   .cmd { display: inline-flex; align-items: center; gap: 12px; height: 42px; padding: 0 8px 0 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--deep); font: 13.5px var(--mono); color: var(--bright); max-width: 100%; }
   .cmd b { color: var(--muted); font-weight: 400; }
@@ -50,47 +49,14 @@
   .cmd button:hover { background: var(--line); color: var(--bright); }
   .btn { display: inline-flex; align-items: center; height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); font-size: 14.5px; font-weight: 600; color: var(--bright); text-decoration: none; white-space: nowrap; }
   .btn:hover { border-color: var(--muted); }
-  .shot { display: block; width: 100%; height: auto; margin-top: 56px; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.7); }
+  .shot { display: block; width: 100%; height: auto; margin-top: 44px; border: 1px solid var(--line); border-radius: 8px; }
 
-  /* Flow: one background runs under the whole page. Sections are soft pools of tone, not bands with edges. */
-  html { background: #0b0e13; }
-  .flow { position: relative; overflow: hidden;
-    background:
-      radial-gradient(900px 520px at 12% 0, rgba(88, 166, 255, 0.17), transparent 68%),
-      linear-gradient(#0e1219 0, #11161e 16%, #10141b 50%, #0d1117 82%, #0b0e13 100%); }
-  .hero { position: relative; }
-  .hero .shot { position: relative; }
-  .hero-glow { position: relative; }
-  .hero-glow::before { content: ""; position: absolute; inset: 30% -6% -9%; background: radial-gradient(closest-side, rgba(88, 166, 255, 0.2), transparent); filter: blur(30px); }
-  .band { position: relative; padding: 104px 0; }
-  .band.alt { background: linear-gradient(transparent, rgba(0, 0, 0, 0.26) 130px, rgba(0, 0, 0, 0.26) calc(100% - 130px), transparent); }
-  #simple { padding-top: 120px; }
-  #compare { padding-bottom: 72px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.2) 130px, rgba(0, 0, 0, 0.2) 60%, transparent); }
-  /* The thread: one thin line down the page that carries the section numbers and ends at the logo square. */
-  .band::before, .close::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(50% - 532px); width: 1px; background: var(--line); }
-  #simple::before { background: linear-gradient(transparent, var(--line) 120px); }
-  .band > .page, .close > .page { position: relative; }
-  .label { display: flex; align-items: center; }
-  .label b { display: grid; place-items: center; width: 31px; height: 24px; border: 1px solid rgba(88, 166, 255, 0.45); border-radius: 6px; background: var(--deep); }
-  .close { position: relative; padding: 0 0 104px; }
-  .close::before { bottom: auto; height: 21px; }
+  section, .close { padding: 72px 0 0; }
+  .close { padding-bottom: 72px; }
   .close .cta { margin-top: 0; }
-  .end { position: absolute; left: -20px; top: 13px; width: 17px; height: 17px; border: 2px solid var(--bright); border-radius: 4px; }
-  .close-glow { position: absolute; left: 0; right: 0; bottom: 0; height: 420px; pointer-events: none; background: radial-gradient(800px 380px at 12% 100%, rgba(88, 166, 255, 0.11), transparent 70%); }
-  @media (min-width: 1160px) {
-    .label b { position: absolute; left: -27px; margin: 0; }
-    .hero .shot { width: min(1360px, 100vw - 64px); max-width: none; margin-left: 50%; transform: translateX(-50%); }
-  }
-  @media (max-width: 1159px) {
-    .band::before, .close::before { left: max(43px, calc(50% - 477px)); top: 12px; bottom: auto; height: 80px; background: linear-gradient(transparent, var(--line)); }
-    #simple::before { top: 26px; }
-    .close::before { top: 0; height: 56px; background: var(--line); }
-    .close { padding-top: 56px; }
-    .end { position: static; display: block; margin: 0 0 20px 7px; }
-  }
-  .label b { margin-right: 10px; flex: none; font: 500 12.5px var(--mono); color: var(--accent); }
-  .label { font-size: 14.5px; color: var(--muted); }
-  h2 { margin: 10px 0 0; font-size: clamp(28px, 3.8vw, 40px); line-height: 1.1; letter-spacing: -0.035em; font-weight: 700; text-wrap: balance; color: var(--bright); }
+  .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .skip:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  h2 { margin: 0; font-size: 26px; line-height: 1.2; letter-spacing: -0.015em; font-weight: 600; color: var(--bright); }
   p { margin: 18px 0 0; font-size: 17.5px; line-height: 1.6; }
   section .shot { margin-top: 20px; }
 
@@ -133,12 +99,12 @@
   table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
   th, td { text-align: left; padding: 15px 24px; border-bottom: 1px solid var(--line); }
   th { font-size: 13.5px; font-weight: 600; color: var(--muted); }
-  td:first-child { width: 30%; font-weight: 700; color: var(--bright); }
+  th[scope="row"] { width: 30%; font-size: inherit; color: var(--bright); }
   th.me { color: var(--bright); }
   .me { background: rgba(255, 255, 255, 0.035); }
   th.me { box-shadow: inset 0 2px 0 var(--accent); }
   .yes { color: var(--bright); }
-  td:not(:first-child) { white-space: nowrap; }
+  td { white-space: nowrap; }
   th a { color: inherit; }
   .no { color: var(--muted); }
   sup { color: var(--muted); margin-left: 2px; line-height: 0; }
@@ -150,32 +116,22 @@
   footer p { margin: 0 0 4px; font-size: inherit; }
 
   /* Small text is set in the terminal font, in lower case: labels, links, table heads, notes. */
-  header nav a, .label, th, .term-bar, .box-note, .ext-row div, footer { font-family: var(--mono); letter-spacing: 0; }
-  header nav a, .label, th { text-transform: lowercase; }
-  header nav a { font-size: 13px; }
-  .label { font-size: 13px; }
+  .term-bar, .box-note, .ext-row div, footer { font-family: var(--mono); letter-spacing: 0; }
   th { font-size: 12.5px; font-weight: 500; }
   .box-note, .ext-row div, footer { font-size: 12.5px; }
   .ext-row b { font-family: var(--ui); }
-  .feats h3 { font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: lowercase; }
   ::selection { background: rgba(88, 166, 255, 0.35); }
 
-  @media (max-width: 1000px) { .intro { grid-template-columns: minmax(0, 1fr); gap: 22px; } .intro .cmd { max-width: 520px; } }
   @media (max-width: 640px) {
-    .w { display: none; }
+    .w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .term pre { font-size: 11px; white-space: pre-wrap; padding-inline: 14px; }
     .cmd { height: auto; padding-block: 9px; }
     .cmd span { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
     .term pre.tbl { font-size: 10.5px; white-space: pre; padding-inline: 14px; }
-    header nav a:not(:last-child) { display: none; }
-    .intro { padding-top: 32px; }
-    .hero .shot { margin-top: 40px; }
+    header { flex-wrap: wrap; gap: 10px 20px; padding: 20px 0; }
+    header nav { flex-wrap: wrap; gap: 4px 16px; }
+    .intro { padding-top: 20px; }
     .split { grid-template-columns: 1fr; gap: 28px; }
-    .band { padding: 96px 0 40px; }
-    #simple { padding-top: 104px; }
-    #compare { padding-bottom: 32px; }
-    .close { padding-bottom: 72px; }
-    .hero-glow::before { filter: blur(18px); }
     .feats { grid-template-columns: 1fr 1fr; }
     .feats > label:nth-child(odd) { border-left: 0; }
     th, td { padding: 12px 10px; }
@@ -183,10 +139,9 @@
 </style>
 </head>
 <body>
-<div class="flow">
-<div class="hero">
 <div class="page">
 
+  <a class="skip" href="#main">Skip to the content</a>
   <header>
     <a class="logo" href="#"><i></i>sash</a>
     <nav>
@@ -197,34 +152,33 @@
       <a href="https://github.com/m8/sash">GitHub</a>
     </nav>
   </header>
+</div>
+<main id="main">
+<div class="page">
 
   <div class="intro">
-    <h1>Herdr with the parts of VS&nbsp;Code you use.</h1>
-    <div>
-      <p class="sub">A small Linux app on <a href="https://herdr.dev">Herdr</a>. Your agents keep running, with files, an editor and diffs beside them.</p>
+    <h1>A built-in editor beside all your coding agents</h1>
+    <p class="sub">Run several agents at once, such as Claude Code or Codex, and read and edit the code in the same window. Close the window, and the agents keep running. Sash is a small Linux app.</p>
       <div class="cmd"><b>$</b><span id="cmd">git clone https://github.com/m8/sash.git &amp;&amp; sash/install.sh</span>
         <button type="button" aria-label="Copy the command" onclick="var b=this; navigator.clipboard &amp;&amp; navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function(){ b.textContent='✓'; b.setAttribute('aria-label','Copied'); })">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
         </button>
       </div>
-      <p class="more"><a href="https://github.com/m8/sash#readme">What the script does →</a></p>
-    </div>
+    <p class="more">9 MB, MIT license, no account. Built on <a href="https://herdr.dev">Herdr</a>. <a href="https://github.com/m8/sash#readme">What the script does</a></p>
   </div>
-  <div class="hero-glow"><picture><source media="(max-width: 640px)" srcset="screenshots/hero-phone.webp" width="1200" height="1422"><img class="shot" src="screenshots/hero.png" width="2880" height="1800" alt="A Claude Code session at the left, its diff and a passing test run at the right"></picture></div>
+  <picture><source media="(max-width: 640px)" srcset="screenshots/hero-phone.webp" width="930" height="1695"><img class="shot wide" src="screenshots/hero.png" width="2880" height="1800" alt="The file tree and the editor in the middle, two Claude Code agents at the right, and a third agent on another machine in the sidebar"></picture>
+  <p class="caption">Claude Code agents review the code of Sash.</p>
 
 </div>
-</div>
 
-<main>
-<section id="simple" class="band"><div class="page split">
+<section id="simple"><div class="page split">
     <div>
-      <div class="label"><b>01</b>Why Sash</div>
       <h2>Simplicity is the main feature</h2>
       <p>Herdr keeps agents running. VS Code shows files and diffs. Sash joins the two in one 9 MB binary and leaves the rest out.</p>
     </div>
     <div class="term">
       <div class="term-bar">what is in Sash</div>
-<pre><span class="k">from Herdr</span>
+<pre tabindex="0" role="region" aria-label="What is in Sash"><span class="k">from Herdr</span>
   <span class="y">✓</span> spaces: one folder per project
   <span class="y">✓</span> terminals and agents that stay alive
   <span class="y">✓</span> agent state: working, waiting, finished
@@ -239,31 +193,28 @@
     </div>
 </div></section>
 
-<section id="agents" class="band alt"><div class="page split">
+<section id="agents"><div class="page split">
     <div>
-      <div class="label"><b>02</b>Agents</div>
       <h2>Agents that keep running</h2>
       <p><a href="https://herdr.dev">Herdr</a> runs your agents in a background process on your own machines, so closing the window stops nothing. Each agent shows its state, on this computer and on every SSH machine.</p>
     </div>
     <div class="term">
       <div class="term-bar"><svg class="bot" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v2.1M6.4 2.2h3.2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><rect x="2.6" y="4.4" width="10.8" height="8.6" rx="2.1" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.25"/><circle cx="6" cy="8.5" r="1.05" fill="currentColor"/><circle cx="10" cy="8.5" r="1.05" fill="currentColor"/><path d="M6.1 11h3.8M1.3 7.6v2.2M14.7 7.6v2.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>terminal</div>
-<pre class="tbl"><span class="n">$</span> <span class="k">hc ls</span>
-<span class="n">              AGENT        WHERE    STATUS</span>
-<span class="y">●</span> t4x         claude-code  orbit    <span class="k">working</span>
-<span class="n">●</span> t4y         claude-code  website  done
-<span class="n">○</span> t57         zsh          orbit    running
-<span class="y">●</span> server/t3s  antigravity  thesis   <span class="k">working</span>
-<span class="n">●</span> server/t4h  claude-code  notes    idle</pre>
+<pre class="tbl" tabindex="0" role="region" aria-label="Example output of hc ls"><span class="n">$</span> <span class="k">hc ls</span>
+<span class="n">             AGENT        WHERE         STATUS</span>
+<span class="n">●</span> t5         claude-code  sash          idle
+<span class="n">○</span> t6         zsh          sash          running
+<span class="n">●</span> t7         claude-code  sash-website  done
+<span class="y">●</span> devbox/t6  claude-code  sash-tests    <span class="k">working</span></pre>
     </div>
 </div></section>
 
-<section id="features" class="band"><div class="page">
+<section id="features"><div class="page">
     <div class="text">
-      <div class="label"><b>03</b>Features</div>
       <h2>A built-in editor, a diff view and a Git workflow</h2>
       <p>The parts of VS Code that are used every day, beside the agent that writes the code.</p>
     </div>
-    <div class="gallery">
+    <div class="gallery" role="radiogroup" aria-label="Choose a screenshot">
       <input type="radio" name="g" id="g1" checked>
       <input type="radio" name="g" id="g2">
       <input type="radio" name="g" id="g3">
@@ -283,9 +234,8 @@
     </div>
 </div></section>
 
-<section id="extensions" class="band"><div class="page split">
+<section id="extensions"><div class="page split">
     <div>
-      <div class="label"><b>04</b>Extensions</div>
       <h2>Extensions, and your own in one file</h2>
       <p>Optional parts are extensions, and you switch each one on or off in Settings.</p>
       <p>Your own extension is one JavaScript file in <code>~/.config/sash/extensions/</code>, with no build step. Sash is built from plain web page elements (the DOM), without a framework, so an extension is ordinary web code.</p>
@@ -301,24 +251,21 @@
     </div>
 </div></section>
 
-<section id="compare" class="band alt"><div class="page">
-    <div class="label"><b>05</b>Compare</div>
+<section id="compare"><div class="page">
     <h2>Next to similar tools</h2>
     <div class="box">
       <table>
-        <tr><th></th><th scope="col" class="me">Sash</th><th scope="col"><a href="https://herdr.dev">Herdr app</a></th><th scope="col"><a href="https://github.com/stablyai/orca">Orca</a></th><th scope="col"><a href="https://github.com/pingdotgg/t3code">T3 Code</a></th></tr>
-        <tr><td>Editor, diff, files</td><td class="me yes">✓<span class="w"> Yes</span></td><td class="no" aria-label="No">—</td><td class="yes">✓<span class="w"> Yes</span></td><td class="no" aria-label="No">—</td></tr>
-        <tr><td>Remote machines</td><td class="me yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td></tr>
-        <tr><td>Phone app</td><td class="me yes">✓<span class="w"> Yes</span><sup>*</sup></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td></tr>
-        <tr><td>No Electron</td><td class="me yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="no" aria-label="No">—</td><td class="no" aria-label="No">—</td></tr>
+        <caption class="hidden">Sash next to similar tools</caption><tr><td></td><th scope="col" class="me">Sash</th><th scope="col"><a href="https://herdr.dev">Herdr app</a></th><th scope="col"><a href="https://github.com/stablyai/orca">Orca</a></th><th scope="col"><a href="https://github.com/pingdotgg/t3code">T3 Code</a></th></tr>
+        <tr><th scope="row">Editor, diff, files</th><td class="me yes">✓<span class="w"> Yes</span></td><td class="no"><span aria-hidden="true">—</span><span class="hidden">No</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="no"><span aria-hidden="true">—</span><span class="hidden">No</span></td></tr>
+        <tr><th scope="row">Remote machines</th><td class="me yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td></tr>
+        <tr><th scope="row">Phone app</th><td class="me yes">✓<span class="w"> Yes</span> via Herdr</td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td></tr>
+        <tr><th scope="row">No Electron</th><td class="me yes">✓<span class="w"> Yes</span></td><td class="yes">✓<span class="w"> Yes</span></td><td class="no"><span aria-hidden="true">—</span><span class="hidden">No</span></td><td class="no"><span aria-hidden="true">—</span><span class="hidden">No</span></td></tr>
       </table>
-      <div class="box-note"><sup>*</sup> Through Herdr's phone app, which shows the same terminals and agents.<br>Orca and T3 Code are Electron apps of more than 200 MB. Sash and the Herdr app are native.<br>From their public pages and releases, December 2026.</div>
+      <div class="box-note">Sash works with Herdr's phone app, which shows the same terminals and agents.<br>Orca and T3 Code are Electron apps of more than 200 MB. Sash and the Herdr app are native.<br>From their public pages and releases, December 2026.</div>
     </div>
 </div></section>
 
-</main>
-<div class="close"><div class="close-glow"></div><div class="page">
-  <i class="end"></i>
+<div class="close"><div class="page">
   <div class="cta">
       <div class="cmd"><b>$</b><span id="cmd2">git clone https://github.com/m8/sash.git &amp;&amp; sash/install.sh</span>
         <button type="button" aria-label="Copy the command" onclick="var b=this; navigator.clipboard &amp;&amp; navigator.clipboard.writeText(document.getElementById('cmd2').textContent).then(function(){ b.textContent='✓'; b.setAttribute('aria-label','Copied'); })">
@@ -328,10 +275,10 @@
       <a class="btn" href="https://github.com/m8/sash#readme">What the script does →</a>
     </div>
 </div></div>
-</div>
+</main>
 <footer><div class="page">
     <p>Sash · MIT license · <a href="https://github.com/m8/sash">github.com/m8/sash</a></p>
-    <p>An independent project, not affiliated with Herdr or VS Code. The screenshots show a real Claude Code session on the code of Sash.</p>
+    <p>An independent project, not affiliated with Herdr or VS Code. The screenshots show real Claude Code sessions on the code of Sash; “devbox” is a second Herdr server on the same computer.</p>
     <p>Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.</p>
 </div></footer>
 </body>
