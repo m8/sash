@@ -1,0 +1,44 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { animatePanes, paneRects } from "../ui/motion";
+
+const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height }) as DOMRect;
+function pane(r: DOMRect) {
+  const el = document.createElement("div");
+  const cancel = vi.fn();
+  const animate = vi.fn((_frames: Keyframe[], _timing: KeyframeAnimationOptions) => ({ cancel }) as unknown as Animation);
+  el.getBoundingClientRect = () => r;
+  el.animate = animate as unknown as typeof el.animate;
+  return { el, animate, cancel, place: (n: DOMRect) => (el.getBoundingClientRect = () => n) };
+}
+
+describe("pane animation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts each pane at its old place and fades a new one in", () => {
+    const a = pane(rect(0, 0, 800, 600));
+    const still = pane(rect(0, 600, 800, 100));
+    const before = paneRects(new Map([["a", a.el], ["s", still.el]]));
+    a.place(rect(400, 0, 400, 600)); // a new pane was split off at the left
+    const b = pane(rect(0, 0, 400, 600));
+    const now = new Map([["a", a.el], ["b", b.el], ["s", still.el]]);
+    animatePanes(before, now);
+    expect(a.animate.mock.calls[0][0][0].transform).toBe("translate(-400px, 0px) scale(2, 1)");
+    expect(b.animate.mock.calls[0][0][0].opacity).toBe(0);
+    expect(still.animate).not.toHaveBeenCalled();
+
+    // The next change replaces a running animation.
+    animatePanes(before, now);
+    expect(a.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing without an earlier place, for a hidden pane, or with reduced motion", () => {
+    const a = pane(rect(0, 0, 100, 100));
+    animatePanes(new Map(), new Map([["a", a.el]]));
+    const hidden = pane(rect(0, 0, 0, 0));
+    animatePanes(new Map([["h", rect(0, 0, 9, 9)]]), new Map([["h", hidden.el]]));
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    animatePanes(new Map([["a", rect(5, 5, 50, 50)]]), new Map([["a", a.el]]));
+    expect(a.animate).not.toHaveBeenCalled();
+    expect(hidden.animate).not.toHaveBeenCalled();
+  });
+});

@@ -27,6 +27,7 @@ import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
+import { animatePanes, paneRects, type PaneFrames } from "./ui/motion";
 import { viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
@@ -1701,6 +1702,17 @@ async function main() {
     }
   };
 
+  /** The pane elements that a View shows now. */
+  const paneFrames = (view: ViewModel): PaneFrames => {
+    const frames: PaneFrames = new Map();
+    const layer = mountedViews.get(view.id)?.el;
+    for (const pid of Object.keys(view.panes)) {
+      const frame = mountedTerms.get(pid)?.frame ?? mountedDocs.get(pid)?.frame ?? mountedCustoms.get(pid)?.frame;
+      if (frame && layer?.contains(frame)) frames.set(pid, frame);
+    }
+    return frames;
+  };
+
   const mapTitle = (pane: PaneModel): string =>
     (pane.type === "docs" ? (pane.docs.find((d) => d.id === pane.activeDocId) ?? pane.docs[0])?.title : pane.title) ||
     "Pane";
@@ -1952,6 +1964,8 @@ async function main() {
           canvasPress.run(() => requestAnimationFrame(() => paneId && strip.reveal(paneId, !fresh)));
         }
       } else if (sig !== mv.layoutSig) {
+        // Not when the View was only opened: then there is no earlier place.
+        const before = mv.layoutSig && lastActiveViewId === activeView.id ? paneRects(paneFrames(activeView)) : null;
         mv.layoutSig = sig;
         mv.strip?.dispose();
         mv.strip = undefined;
@@ -1963,6 +1977,8 @@ async function main() {
             ? { kind: "leaf", paneId: activeView.zoomedPaneId }
             : activeView.root;
         mv.el.appendChild(buildNodeEl(activeView, renderNode));
+        syncFolds(mv.el);
+        if (before) animatePanes(before, paneFrames(activeView));
         requestAnimationFrame(resizeActiveViewPanes);
       } else {
         // View already mounted with identical split tree: zero DOM rebuild, just sync metadata & ratios in place!
@@ -2032,10 +2048,14 @@ async function main() {
   let lastExplorerOpen = Boolean(store.activeView()?.explorerMode);
   let lastSidebarCollapsed = store.state.sidebarCollapsed;
   const renderAll = () => {
+    const view = store.activeView();
+    const explorerOpen = Boolean(view?.explorerMode);
+    const sidebarCollapsed = store.state.sidebarCollapsed;
+    const panelChanged = explorerOpen !== lastExplorerOpen || sidebarCollapsed !== lastSidebarCollapsed;
+    // Measured only when a side panel opens or closes: measuring on every draw would cost time.
+    const before = panelChanged && view && view.id === lastActiveViewId ? paneRects(paneFrames(view)) : null;
     sidebar.render();
     explorer.render();
-    const explorerOpen = Boolean(store.activeView()?.explorerMode);
-    const sidebarCollapsed = store.state.sidebarCollapsed;
     sidebarResizer.style.display = sidebarCollapsed ? "none" : "";
     explorerResizer.style.display = explorerOpen ? "" : "none";
     const overlay = settings.value.explorerOverlay;
@@ -2043,8 +2063,7 @@ async function main() {
     explorerResizer.dataset.overlay = overlay ? "1" : "0";
     explorerResizer.style.left = overlay ? explorer.el.style.width : "";
     renderViewsAndCanvas();
-    const panelChanged =
-      explorerOpen !== lastExplorerOpen || sidebarCollapsed !== lastSidebarCollapsed;
+    if (view && before) animatePanes(before, paneFrames(view));
     lastExplorerOpen = explorerOpen;
     lastSidebarCollapsed = sidebarCollapsed;
     if (!overlay && panelChanged) {
