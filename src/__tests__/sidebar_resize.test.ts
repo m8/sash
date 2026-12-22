@@ -32,6 +32,7 @@ function makeSidebar() {
 function callbacks() {
   return {
     onNewSpace: vi.fn(),
+    onQuickSpace: vi.fn(),
     onEditSpace: vi.fn(),
     onRemoveSpace: vi.fn(),
     onNewTerminal: vi.fn(),
@@ -42,6 +43,32 @@ function callbacks() {
 }
 
 describe("sidebar sections", () => {
+  it("the + of a machine makes a Space at once, the + of the list opens the dialog", () => {
+    const cbs = callbacks();
+    const sidebar = createSidebar(cbs);
+    store.setHcData([], [{ name: "box3", state: "connected" } as never]);
+    sidebar.render();
+    const plus = [...sidebar.el.querySelectorAll<HTMLButtonElement>(".machine-group .section-add")];
+    plus.forEach((b) => b.click());
+    expect(cbs.onQuickSpace.mock.calls).toEqual([[null], ["box3"]]);
+    expect(cbs.onNewSpace).not.toHaveBeenCalled();
+    sidebar.el.querySelector<HTMLButtonElement>(".rail-top-head .section-add")!.click();
+    expect(cbs.onNewSpace).toHaveBeenCalledTimes(1);
+    store.setHcData([], []);
+    sidebar.el.remove();
+  });
+
+  it("each home Space is a new one with its own name", () => {
+    const made = [store.addHomeSpace(null, "/home/dev"), store.addHomeSpace(null, "/home/dev"), store.addHomeSpace("box3", "/home/dev")];
+    expect(made.map((sp) => [sp.name, sp.machine, sp.cwd])).toEqual([
+      ["space", null, "/home/dev"],
+      ["space 2", null, "/home/dev"],
+      ["space", "box3", "~"],
+    ]);
+    expect(store.activeSpace().id).toBe(made[2].id);
+    made.forEach((sp) => store.removeSpace(sp.id));
+  });
+
   it("says what an unconnected machine is doing", () => {
     const sidebar = makeSidebar();
     const state = () => sidebar.el.querySelector(".machine-group.offline .machine-state")?.textContent ?? null;

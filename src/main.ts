@@ -614,6 +614,10 @@ async function main() {
     });
   };
 
+  const openHomeSpace = (machine: string | null) => {
+    void openNewTerminal(store.addHomeSpace(machine, homeDir));
+  };
+
   const openEditSpaceDialog = (space: SpaceModel) => {
     openSpaceModal({
       homeDir,
@@ -647,6 +651,7 @@ async function main() {
 
   const sidebar = createSidebar({
     onNewSpace: openNewSpaceDialog,
+    onQuickSpace: openHomeSpace,
     onEditSpace: openEditSpaceDialog,
     onRemoveSpace: removeSpaceWithCleanup,
     onNewTerminal: (space, dir) => openNewTerminal(space, { dir }),

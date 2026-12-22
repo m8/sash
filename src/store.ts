@@ -1308,6 +1308,10 @@ class Store {
       this.selectSpace(existing.id);
       return existing;
     }
+    return this.insertSpace(name, machine, norm, color);
+  }
+
+  private insertSpace(name: string, machine: string | null, norm: string, color?: string): SpaceModel {
     const sp: SpaceModel = {
       id: uid("sp"),
       herdrId: makeHerdrSpaceId(),
@@ -1327,6 +1331,14 @@ class Store {
     this.emit();
     this.syncSpaceToHerdr("upsert", sp.machine, sp.herdrId!, sp.name, sp.cwd, sp.id);
     return sp;
+  }
+
+  /** A new Space in the home folder. Unlike `addSpace` it never reuses one, so its name is unique: Herdr matches by name. */
+  addHomeSpace(machine: string | null, homeDir: string): SpaceModel {
+    const names = new Set(this.state.spaces.filter((s) => s.machine === machine).map((s) => s.name));
+    let name = "space";
+    for (let n = 2; names.has(name); n++) name = `space ${n}`;
+    return this.insertSpace(name, machine, machine ? "~" : homeDir);
   }
 
   // Promote an existing View (with all its live panes/PTYs intact!) into a new or matching Space.

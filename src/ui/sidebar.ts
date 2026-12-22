@@ -51,7 +51,10 @@ function formatArchiveAge(ts?: number): string {
 }
 
 export interface SidebarCallbacks {
+  /** The dialog: choose machine and folder. */
   onNewSpace: (defaultMachine: string | null) => void;
+  /** Without a question: a Space in the home folder of this machine. */
+  onQuickSpace: (machine: string | null) => void;
   onEditSpace: (space: SpaceModel) => void;
   onRemoveSpace: (space: SpaceModel, killAddresses: string[]) => void;
   onNewTerminal: (space: SpaceModel, dir?: "row" | "col") => void;
@@ -389,7 +392,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const topTitle = h("span", "rail-title", { textContent: "Spaces" });
   const newSpaceBtn = h("button", "icon-btn section-add", {
     innerHTML: uiIcon("plus", 14),
-    title: "New Space",
+    title: "New Space… (choose a folder)",
     onclick: () => cbs.onNewSpace(store.activeSpace().machine),
   });
   topHead.append(topTitle, newSpaceBtn);
@@ -752,11 +755,11 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
       const mAdd = h("button", "icon-btn section-add", {
         innerHTML: uiIcon("plus", 12),
-        title: `New Space on ${host.label}`,
+        title: `New Space on ${host.label}, in the home folder`,
       });
       mAdd.onclick = (e) => {
         e.stopPropagation();
-        cbs.onNewSpace(host.id);
+        cbs.onQuickSpace(host.id);
       };
 
       const mChev = h("span", "machine-chev", { innerHTML: uiIcon(isCollapsed ? "chevronRight" : "chevronDown", 11) });

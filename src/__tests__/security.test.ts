@@ -52,6 +52,7 @@ describe("XSS & HTML sanitization hardening", () => {
 
     const sidebar = createSidebar({
       onNewSpace: vi.fn(),
+      onQuickSpace: vi.fn(),
       onEditSpace: vi.fn(),
       onRemoveSpace: vi.fn(),
       onNewTerminal: vi.fn(),
