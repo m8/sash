@@ -25,16 +25,19 @@ import { confirmDialog, promptDialog, showToast } from "../ui/dialogs";
 
 export { langForPath };
 
+/** VS Code's dark token colors that grammars use, and the same tokens in its light theme. */
+const LIGHT_TOKENS: Record<string, string> = { c586c0: "af00db", "4ec9b0": "267f99", dcdcaa: "795e26" };
+
 let monacoReady = false;
 
 export function syncMonacoTheme() {
-  monaco.editor.defineTheme("workbench-dark", {
-    base: "vs-dark",
+  monaco.editor.defineTheme("workbench", {
+    base: THEME.light ? "vs" : "vs-dark",
     inherit: true,
     rules: [
-      { token: "keyword.directive", foreground: "c586c0" },
-      { token: "variable", foreground: "9cdcfe" },
-      ...getExtensionThemeRules(),
+      { token: "keyword.directive", foreground: THEME.light ? "af00db" : "c586c0" },
+      { token: "variable", foreground: THEME.light ? "001080" : "9cdcfe" },
+      ...getExtensionThemeRules().map((r) => (THEME.light && r.foreground ? { ...r, foreground: LIGHT_TOKENS[r.foreground] ?? r.foreground } : r)),
     ],
     colors: {
       "editor.background": THEME.surface,
@@ -43,11 +46,11 @@ export function syncMonacoTheme() {
       "editorLineNumber.activeForeground": THEME.fg,
       "editor.selectionBackground": THEME.selection,
       "editor.lineHighlightBackground": THEME.lineHighlight,
-      "diffEditor.insertedTextBackground": "#1c332688",
-      "diffEditor.removedTextBackground": "#381c2088",
+      "diffEditor.insertedTextBackground": THEME.light ? "#aceebb66" : "#1c332688",
+      "diffEditor.removedTextBackground": THEME.light ? "#ffcecb66" : "#381c2088",
     },
   });
-  monaco.editor.setTheme("workbench-dark");
+  monaco.editor.setTheme("workbench");
 }
 
 export function ensureMonaco() {
@@ -74,7 +77,7 @@ export function warmEditor() {
   const s = settings.value;
   const editor = monaco.editor.create(host, {
     model,
-    theme: "workbench-dark",
+    theme: "workbench",
     fontFamily: s.monoFont,
     fontSize: s.fontSize,
     fontWeight: s.fontWeight,
@@ -133,7 +136,7 @@ export function registerEditorPane() {
       const model = monaco.editor.createModel("", langId);
       const editor = monaco.editor.create(host, {
         model,
-        theme: "workbench-dark",
+        theme: "workbench",
         fontFamily: s0.monoFont,
         fontSize: s0.fontSize,
         fontWeight: s0.fontWeight,

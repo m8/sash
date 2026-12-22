@@ -72,7 +72,7 @@ export function registerDiffPane() {
 
       const s0 = settings.value;
       const diffEditor = monaco.editor.createDiffEditor(host, {
-        theme: "workbench-dark",
+        theme: "workbench",
         fontFamily: s0.monoFont,
         fontSize: s0.fontSize,
         fontWeight: s0.fontWeight,

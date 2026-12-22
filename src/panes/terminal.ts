@@ -605,17 +605,19 @@ export function registerTerminalPane() {
         foreground: THEME.fg,
         cursor: THEME.fg,
         selectionBackground: THEME.selection,
-        black: THEME.bg,
+        black: THEME.light ? THEME.fg : THEME.bg,
         red: THEME.red,
         green: THEME.green,
         yellow: THEME.yellow,
         blue: THEME.accent,
         magenta: THEME.purple,
         cyan: THEME.cyan,
-        white: THEME.fg,
+        white: THEME.light ? THEME.muted : THEME.fg,
         brightBlack: THEME.dim,
-        brightWhite: THEME.bright,
+        brightWhite: THEME.light ? THEME.dim : THEME.bright,
       });
+      // Programs often choose colors for a dark terminal; on a light one xterm darkens what is hard to read.
+      const contrast = () => (THEME.light ? 4.5 : 1);
 
       const isAgent = Boolean(pane.props.isAgent);
       const s0 = settings.value;
@@ -645,6 +647,7 @@ export function registerTerminalPane() {
         scrollback: s0.terminalScrollback,
         allowProposedApi: true,
         theme: buildTermTheme(),
+        minimumContrastRatio: contrast(),
         linkHandler: {
           activate(ev, uri) {
             if (ev.button !== 0 || term.hasSelection()) return;
@@ -1789,6 +1792,7 @@ export function registerTerminalPane() {
         term.options.scrollback = s.terminalScrollback;
         term.options.cursorBlink = isVisible && !isAgent && s.cursorBlink;
         term.options.theme = buildTermTheme();
+        term.options.minimumContrastRatio = contrast();
         if (isVisible) scheduleFit();
       });
 

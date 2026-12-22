@@ -23,6 +23,8 @@ export interface ThemePalette {
   cyan: string;
   selection: string;
   lineHighlight: string;
+  /** Dark text on a light background: Monaco, overlays, shadows and the terminal's black and white follow. */
+  light?: boolean;
 }
 
 export const THEMES: Record<string, ThemePalette> = {
@@ -122,6 +124,31 @@ export const THEMES: Record<string, ThemePalette> = {
     selection: "#3b4261",
     lineHighlight: "#26263a",
   },
+  "github-light": {
+    id: "github-light",
+    label: "GitHub Light",
+    light: true,
+    bg: "#f6f8fa",
+    surface: "#ffffff",
+    surfaceDeep: "#eef1f4",
+    panel: "#ffffff",
+    hover: "#eaeef2",
+    selected: "#dce3ea",
+    border: "#d1d9e0",
+    borderFocus: "#0969da",
+    fg: "#1f2328",
+    bright: "#0b0e12",
+    muted: "#59636e",
+    dim: "#818b98",
+    accent: "#0969da",
+    green: "#1a7f37",
+    yellow: "#9a6700",
+    red: "#cf222e",
+    purple: "#8250df",
+    cyan: "#1b7c83",
+    selection: "#b6d7ff",
+    lineHighlight: "#f3f5f8",
+  },
 };
 
 // Mutable active theme reference so existing imports (`THEME.surface`, etc.) stay live.
@@ -129,7 +156,7 @@ export const THEME: ThemePalette = { ...THEMES["dark-modern"] };
 
 export function applyThemePalette(themeId: string): ThemePalette {
   const next = THEMES[themeId] ?? THEMES["dark-modern"];
-  Object.assign(THEME, next);
+  Object.assign(THEME, { light: false }, next);
   const root = document.documentElement.style;
   root.setProperty("--bg", next.bg);
   root.setProperty("--surface", next.surface);
@@ -149,17 +176,22 @@ export function applyThemePalette(themeId: string): ThemePalette {
   root.setProperty("--red", next.red);
   root.setProperty("--purple", next.purple);
   root.setProperty("--cyan", next.cyan);
+  root.setProperty("--tint", next.light ? "0, 0, 0" : "255, 255, 255");
+  root.setProperty("--shade", next.light ? "0.4" : "1");
+  root.setProperty("--on-accent", next.light ? "#fff" : "#111");
+  root.setProperty("color-scheme", next.light ? "light" : "dark");
   return next;
 }
 
 const FILE_ICON_ROLES = ["folder", "blue", "grey", "green", "yellow", "orange", "red", "purple", "pink", "white", "ignore"] as const;
 
 /** Colors of the file icons, in the order of FILE_ICON_ROLES. A single color is used for every role. */
-export const FILE_ICON_THEMES: Record<string, { label: string; colors: string[] }> = {
+export const FILE_ICON_THEMES: Record<string, { label: string; colors: string[]; light?: string[] }> = {
   // VS Code's Seti colors (extensions/theme-seti). Folders have no icon in the explorer, as in VS Code.
   sash: {
     label: "Seti, as in VS Code",
     colors: ["#90949c", "#519aba", "#6d8086", "#8dc149", "#cbcb41", "#e37933", "#cc3e44", "#a074c4", "#f55385", "#d4d7d6", "#4d5a5e"],
+    light: ["#6d7178", "#498ba7", "#627379", "#7fae42", "#b7b73b", "#cc6d2e", "#b8383d", "#9068b0", "#dd4b78", "#9a9e9d", "#3b4b52"],
   },
   simple: { label: "Simple (all grey)", colors: ["var(--muted)"] },
   material: {
@@ -185,7 +217,8 @@ export const FILE_ICON_THEMES: Record<string, { label: string; colors: string[] 
 };
 
 export function applyFileIconTheme(id: string) {
-  const { colors } = FILE_ICON_THEMES[id] ?? FILE_ICON_THEMES.sash;
+  const theme = FILE_ICON_THEMES[id] ?? FILE_ICON_THEMES.sash;
+  const colors = (THEME.light && theme.light) || theme.colors;
   FILE_ICON_ROLES.forEach((role, i) =>
     document.documentElement.style.setProperty(`--fi-${role}`, colors[i] ?? colors[0]),
   );
