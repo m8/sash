@@ -38,6 +38,7 @@ const actions = () => ({
   onNewSpace: vi.fn(),
   onNewView: vi.fn(),
   onCloseView: vi.fn(),
+  onUndoClose: vi.fn(),
   onClosePane: vi.fn(),
   onSplitPane: vi.fn(),
   onOpenAgent: vi.fn(),

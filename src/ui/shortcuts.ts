@@ -16,6 +16,7 @@ export interface ShortcutActions {
   onNewView: () => void;
   onCloseView: () => void;
   onClosePane: () => void;
+  onUndoClose: () => void;
   onSplitPane: (dir: "row" | "col") => void;
   onOpenAgent: (term: HcTerminal) => void;
   onOpenSettings: () => void;
@@ -353,6 +354,8 @@ export function installShortcuts(actions: ShortcutActions) {
         actions.onSplitPane("col");
       } else if (cmd === "pane.close") {
         actions.onClosePane();
+      } else if (cmd === "app.undo_close") {
+        actions.onUndoClose();
       } else if (cmd === "pane.zoom") {
         store.toggleZoomPane();
       } else if (cmd.startsWith("pane.layout:")) {

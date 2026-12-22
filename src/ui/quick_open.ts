@@ -27,6 +27,7 @@ export interface QuickOpenActions {
   onNewView: () => void;
   onCloseView: () => void;
   onClosePane: () => void;
+  onUndoClose: () => void;
   onSplitPane: (dir: "row" | "col") => void;
   onLaunchAgent: (cmd: string, label: string) => void;
   onRefreshHc: () => void;
@@ -464,6 +465,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     }, keyLabel("pane.layout:equalize")),
     cmd("pane.zoom", "Pane: Toggle Maximize / Zoom", "winMax", () => store.toggleZoomPane(), keyLabel("pane.zoom")),
     cmd("pane.close", "Pane: Close Active Pane", "close", actions.onClosePane, keyLabel("pane.close")),
+    cmd("app.undo_close", "Undo Close: Reopen the last closed pane or View", "refresh", actions.onUndoClose, keyLabel("app.undo_close")),
 
     cmd("exp.files", "Explorer: Toggle Files", "files", () => store.toggleExplorer("files"), keyLabel("explorer.files")),
     cmd("exp.search", "Explorer: Search in Files", "search", () => store.toggleExplorer("search"), keyLabel("explorer.search")),

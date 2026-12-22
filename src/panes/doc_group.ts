@@ -79,7 +79,10 @@ export function createDocGroupPane(
   const closePaneBtn = h("button", "icon-btn pane-act", { innerHTML: uiIcon("close", 13), title: "Close pane" });
   closePaneBtn.onclick = (e) => {
     e.stopPropagation();
-    void guardUnsaved([...mountedDocs.keys()], () => store.closePane(viewId, paneId));
+    void guardUnsaved([...mountedDocs.keys()], () => {
+      store.rememberClosed(viewId, paneId);
+      store.closePane(viewId, paneId);
+    });
   };
 
   actions.append(splitR, splitD, zoomBtn, closePaneBtn);
@@ -102,6 +105,12 @@ export function createDocGroupPane(
 
   const closeDocs = (ids: string[]) =>
     void guardUnsaved(ids, () => {
+      const pane = store.state.views.find((v) => v.id === viewId)?.panes[paneId];
+      if (pane?.type === "docs" && pane.docs.every((d) => ids.includes(d.id))) {
+        store.rememberClosed(viewId, paneId); // all tabs at once: undo close brings all of them back
+        store.closePane(viewId, paneId);
+        return;
+      }
       for (const id of ids) store.closeDoc(viewId, paneId, id);
     });
   const closeDoc = (docId: string) => closeDocs([docId]);

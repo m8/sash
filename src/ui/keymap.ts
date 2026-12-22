@@ -38,6 +38,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "pane.split:right", name: "Split Right", group: "Panes", keys: ["ctrl+shift+o"] },
   { id: "pane.split:down", name: "Split Down", group: "Panes", keys: ["ctrl+shift+e"] },
   { id: "pane.close", name: "Close Pane", group: "Panes", keys: ["ctrl+shift+x"] },
+  { id: "app.undo_close", name: "Undo Close (pane or View)", group: "Panes", keys: ["alt+z"] },
   { id: "doc.close", name: "Close Tab (document pane)", group: "Panes", keys: ["ctrl+w"] },
   { id: "pane.zoom", name: "Zoom Pane", group: "Panes", keys: ["ctrl+shift+z"] },
   { id: "pane.smart_go:left", name: "Go Left (tab, pane, View)", group: "Panes", keys: ["ctrl+shift+left"] },

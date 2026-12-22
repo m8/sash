@@ -185,6 +185,15 @@ export interface AppState {
   sidebarCollapsed: boolean;
 }
 
+/** What undo close needs: the View as it was, and the pane when only one pane was closed. */
+export interface ClosedItem {
+  view: ViewModel;
+  index: number;
+  paneId: string | null;
+}
+
+const MAX_CLOSED = 10;
+
 const STORAGE_KEY = "workbench.state.v2";
 
 let uidSeq = 1;
@@ -422,6 +431,8 @@ class Store {
   private lastHcSig = "";
   private diskTimer: number | null = null;
   private hydrated = false;
+  /** Panes and Views the user closed, newest last. Kept until the app reloads. */
+  private closed: ClosedItem[] = [];
   private pendingHerdrIds = new Set<string>();
   private recentlyDeletedHerdr = new Map<string, number>();
 
@@ -1762,11 +1773,12 @@ class Store {
     if (!v || !p || p.type !== "docs") return;
     const idx = p.docs.findIndex((d) => d.id === docId);
     if (idx < 0) return;
-    p.docs.splice(idx, 1);
-    if (p.docs.length === 0) {
+    if (p.docs.length === 1) {
+      this.rememberClosed(viewId, paneId);
       this.closePane(viewId, paneId);
       return;
     }
+    p.docs.splice(idx, 1);
     if (p.activeDocId === docId) {
       p.activeDocId = p.docs[Math.min(idx, p.docs.length - 1)].id;
     }
@@ -2037,6 +2049,87 @@ class Store {
       return;
     }
     this.emit();
+  }
+
+  // --- Undo close ---
+
+  /**
+   * Call before the user closes a pane, or a View (`paneId` null). `stopped` gives the folder of each shell
+   * that ends with it: such a pane comes back without an address and needs a new shell.
+   */
+  rememberClosed(viewId: string, paneId: string | null = null, stopped: Record<string, string> = {}) {
+    const index = this.state.views.findIndex((v) => v.id === viewId);
+    const live = this.state.views[index];
+    if (!live?.root || (paneId && !live.panes[paneId])) return;
+    const view = structuredClone(live);
+    for (const [id, cwd] of Object.entries(stopped)) {
+      const p = view.panes[id];
+      if (p?.type !== "terminal") continue;
+      p.address = null;
+      p.cwd = cwd;
+    }
+    this.pushClosed({ view, index, paneId });
+  }
+
+  pushClosed(item: ClosedItem) {
+    this.closed = [...this.closed, item].slice(-MAX_CLOSED);
+  }
+
+  /** Takes the last closed item whose Space still exists. */
+  takeClosed(): ClosedItem | null {
+    for (let item = this.closed.pop(); item; item = this.closed.pop()) {
+      const spaceId = item.view.spaceId;
+      if (this.state.spaces.some((s) => s.id === spaceId)) return item;
+    }
+    return null;
+  }
+
+  /** Puts a closed pane or View back in its old place. A terminal that is open again elsewhere stays there. */
+  restoreClosed({ view: old, index, paneId }: ClosedItem) {
+    const open = new Map<string, { viewId: string; paneId: string }>();
+    for (const v of this.state.views) {
+      for (const p of Object.values(v.panes)) {
+        if (p.type === "terminal" && p.address) open.set(p.address, { viewId: v.id, paneId: p.id });
+      }
+    }
+    const openAgain = (id: string) => {
+      const p = old.panes[id];
+      return p.type === "terminal" && p.address ? open.get(p.address) : undefined;
+    };
+    const wanted = paneId ? [paneId] : collectLeafIds(old.root);
+    const back = wanted.filter((id) => !openAgain(id));
+    if (back.length === 0) {
+      const at = openAgain(wanted[0])!;
+      this.focusPane(at.viewId, at.paneId);
+      return;
+    }
+
+    const live = this.state.views.find((v) => v.id === old.id);
+    if (paneId && live) {
+      live.panes[paneId] = old.panes[paneId];
+      // The same split as before, unless the layout changed meanwhile.
+      if (JSON.stringify(removeLeaf(old.root, paneId)) === JSON.stringify(live.root)) {
+        live.root = old.root;
+        if (old.columnWidths) live.columnWidths = { ...old.columnWidths, ...live.columnWidths };
+      } else {
+        insertPane(live, live.activePaneId, paneId, "row");
+      }
+      this.showPane(live, paneId);
+      return;
+    }
+
+    let root = old.root;
+    for (const id of collectLeafIds(old.root)) if (!back.includes(id)) root = removeLeaf(root, id);
+    const panes = Object.fromEntries(back.map((id) => [id, old.panes[id]]));
+    const view: ViewModel = { ...old, id: live ? uid("view") : old.id, root, panes };
+    // Closing the only View of a Space left an empty one in its place.
+    const inSpace = this.viewsInSpace(view.spaceId);
+    if (inSpace.length === 1 && !inSpace[0].root) {
+      this.state.views = this.state.views.filter((v) => v !== inSpace[0]);
+      this.state.mruViews = this.state.mruViews.filter((id) => id !== inSpace[0].id);
+    }
+    this.state.views.splice(index, 0, view);
+    this.showPane(view, view.activePaneId && panes[view.activePaneId] ? view.activePaneId : back[0]);
   }
 }
 

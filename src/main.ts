@@ -369,10 +369,21 @@ async function main() {
     }
   };
 
-  const closePaneSmart = (viewId: string, paneId: string) => {
+  /** The folder of each plain shell among these panes: closing the pane stops the shell. */
+  const shellFolders = (v: ViewModel, panes: PaneModel[]): Record<string, string> => {
+    const sp = store.state.spaces.find((s) => s.id === v.spaceId);
+    return Object.fromEntries(
+      panes.flatMap((p) => (p.type === "terminal" && !p.isAgent ? [[p.id, resolveLivePaneCwd(p, sp).cwd]] : [])),
+    );
+  };
+
+  const closePaneSmart = (viewId: string, paneId: string, undoable = true) => {
     const v = store.state.views.find((x) => x.id === viewId);
     const pane = v?.panes[paneId];
-    void guardUnsaved(store.docIds({ viewId, paneId }), () => store.closePane(viewId, paneId));
+    void guardUnsaved(store.docIds({ viewId, paneId }), () => {
+      if (undoable && v && pane) store.rememberClosed(viewId, paneId, shellFolders(v, [pane]));
+      store.closePane(viewId, paneId);
+    });
     // Kill plain shells automatically so zombie zsh/bash sessions don't accumulate;
     // AI agents detach cleanly so they stay tracked in the left Agents monitor.
     if (pane?.type === "terminal" && !pane.isAgent && pane.address) {
@@ -452,6 +463,7 @@ async function main() {
         ],
       });
       if (!choice) return;
+      store.rememberClosed(viewId, null, shellFolders(v, termPanes));
       store.closeView(viewId);
       if (choice === "kill") {
         await Promise.all(termPanes.map((p) => api.hcKill(p.address!).catch(() => {})));
@@ -463,10 +475,52 @@ async function main() {
       return;
     }
 
+    store.rememberClosed(viewId, null, shellFolders(v, Object.values(v.panes)));
     store.closeView(viewId);
     if (liveShells.length > 0) {
       await Promise.all(liveShells.map((p) => api.hcKill(p.address!).catch(() => {})));
       refreshHc();
+    }
+  };
+
+  // Brings back the pane or View that was closed last. Agents are attached again; a stopped shell is
+  // replaced by a new one in the same folder.
+  let undoingClose = false;
+  const undoClose = async () => {
+    if (undoingClose) return;
+    const item = store.takeClosed();
+    if (!item) {
+      showToast("Nothing to reopen");
+      return;
+    }
+    undoingClose = true;
+    const back = item.paneId ? [item.view.panes[item.paneId]] : Object.values(item.view.panes);
+    const shells = back.filter(
+      (p): p is Extract<PaneModel, { type: "terminal" }> => p.type === "terminal" && !p.address,
+    );
+    try {
+      const started = await Promise.allSettled(
+        shells.map(async (p) => {
+          const { address } = await api.hcNewTerminal({ machine: p.machine, cwd: p.cwd });
+          if (!address) throw new Error("no terminal was started");
+          return address;
+        }),
+      );
+      // Without hc a local pane starts its own shell. A remote one needs hc.
+      const failed = started.find((r, i) => r.status === "rejected" && shells[i].machine);
+      if (failed?.status === "rejected") {
+        for (const r of started) if (r.status === "fulfilled") api.hcKill(r.value).catch(() => {});
+        store.pushClosed(item);
+        showToast(`Could not reopen: ${String(failed.reason)}`, "error");
+        return;
+      }
+      started.forEach((r, i) => {
+        if (r.status === "fulfilled") shells[i].address = r.value;
+      });
+      store.restoreClosed(item);
+      refreshHc();
+    } finally {
+      undoingClose = false;
     }
   };
 
@@ -1391,7 +1445,7 @@ async function main() {
               }
               return resolveLivePaneCwd(pane, sp).cwd;
             },
-            closeSelf: () => closePaneSmart(viewId, pane.id),
+            closeSelf: () => closePaneSmart(viewId, pane.id, false), // the shell ended by itself
             restartSelf: () => void restartPane(viewId, pane.id),
             peekTerminal: (address) => {
               const t = store.state.terminals.find((x) => x.address === address && x.state === "live");
@@ -1445,7 +1499,10 @@ async function main() {
     const { frame, titleEl, zoomPill, zoomBtn, body } = createPaneFrame(viewId, pane, {
       icon: "puzzle",
       closeTitle: "Close pane",
-      onClose: () => store.closePane(viewId, pane.id),
+      onClose: () => {
+        store.rememberClosed(viewId, pane.id);
+        store.closePane(viewId, pane.id);
+      },
     });
 
     const plugin = getPanePlugin(pane.pluginType);
@@ -2053,6 +2110,7 @@ async function main() {
       const v = store.activeView();
       if (v?.activePaneId) closePaneSmart(v.id, v.activePaneId);
     },
+    onUndoClose: () => void undoClose(),
     onSplitPane: (dir: "row" | "col") => {
       const v = store.activeView();
       openNewTerminal(store.activeSpace(), { dir, targetPaneId: v?.activePaneId ?? null });
