@@ -10,6 +10,7 @@ import { h } from "./dom";
 import { showToast } from "./dialogs";
 import { logger } from "../log";
 import { keyLabel } from "./keymap";
+import { viewName } from "./view_label";
 
 export interface QuickOpenActions {
   homeDir: string;
@@ -583,11 +584,11 @@ function buildSpaceAndViewItems(): PaletteItem[] {
     const paneCount = Object.keys(v.panes).length;
     items.push({
       id: `view:${v.id}`,
-      label: `${sp.name} / ${v.name}`,
+      label: `${sp.name} / ${viewName(v)}`,
       detail: paneCount > 0 ? `${paneCount} pane${paneCount === 1 ? "" : "s"}` : "empty view",
       badge: "View",
       iconHtml: uiIcon("sidebarExplorer", 14),
-      searchKey: `${sp.name} ${v.name} view`,
+      searchKey: `${sp.name} ${viewName(v)} ${v.name} view`,
       run: () => store.selectView(v.id),
     });
   }

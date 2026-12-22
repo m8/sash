@@ -27,6 +27,7 @@ import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
+import { viewIcons, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer, rootLoadMessage } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
@@ -454,7 +455,7 @@ async function main() {
     if (liveAgents.length > 0) {
       const total = liveAgents.length + liveShells.length;
       const choice = await choiceDialog<"keep" | "kill">({
-        title: `Close "${v.name}"`,
+        title: `Close "${viewName(v)}"`,
         message: `This view contains ${liveAgents.length} live agent${liveAgents.length === 1 ? "" : "s"}${liveShells.length ? ` and ${liveShells.length} shell(s)` : ""}.`,
         detail: "Keep agents running in the background or stop them cleanly.",
         choices: [
@@ -1768,6 +1769,11 @@ async function main() {
     }
   };
 
+  const STAGE_TITLES = {
+    working: "An agent is working here",
+    blocked: "An agent waits for you here",
+    done: "An agent finished here",
+  };
   let lastViewTabsSig = "";
   const renderViewsAndCanvas = () => {
     const st = store.state;
@@ -1779,23 +1785,13 @@ async function main() {
     explorerBtn.classList.toggle("active", Boolean(activeView?.explorerMode));
 
     // Render View tabs for active Space
-    /** "blocked" or "working" when a terminal of the View is: the same mark as in the agent list. */
-    const statusByAddr = new Map(st.terminals.map((t) => [t.address, t.status]));
-    const viewStage = (v: ViewModel): "blocked" | "working" | "" => {
-      let stage: "blocked" | "working" | "" = "";
-      for (const p of Object.values(v.panes)) {
-        const status = p.type === "terminal" && p.address ? statusByAddr.get(p.address) : undefined;
-        if (status === "blocked" || status === "error") return "blocked";
-        if (status === "working") stage = "working";
-      }
-      return stage;
-    };
+    const stageOf = (v: ViewModel) => viewStage(v, st.terminals, sidebar.isUnseen);
     // Only when they change: a rebuild between mouse press and release loses the click.
     const viewTabsSig = JSON.stringify([
       activeView?.id,
       spaceViews.map((v) => {
         const n = Object.keys(v.panes).length;
-        return [v.id, v.name, n, Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), viewStage(v)];
+        return [v.id, viewName(v), viewIcons(v), Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), stageOf(v)];
       }),
     ]);
     const rebuildViewTabs = viewTabsSig !== lastViewTabsSig;
@@ -1803,17 +1799,23 @@ async function main() {
     if (rebuildViewTabs) viewsScroll.innerHTML = "";
     for (const v of rebuildViewTabs ? spaceViews : []) {
       const el = h("div", `tab${v.id === activeView?.id ? " active" : ""}`, {
-        title: "Click to switch · Double-click to rename",
+        title: `${viewName(v)}\nClick to switch · Double-click to rename`,
       });
 
       const paneCount = Object.keys(v.panes).length;
       const viewZoomed = Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && paneCount > 1);
 
-      const title = h("span", "tab-title", { textContent: paneCount > 1 ? `${v.name} · ${paneCount}` : v.name });
-      const stage = viewStage(v);
+      const title = h("span", "tab-title", { textContent: viewName(v) });
+      const stage = stageOf(v);
       if (stage) {
-        el.append(h("span", `agent-dot ${stage} tab-dot`, { title: stage === "working" ? "An agent is working here" : "An agent waits for you here" }));
+        el.append(h("span", `agent-dot ${stage} tab-dot`, { title: STAGE_TITLES[stage] }));
       }
+      // Several panes: one small icon each, and a number for those that do not fit.
+      const icons = viewIcons(v);
+      const paneIcons = h("span", "tab-panes", {
+        innerHTML: icons.slice(0, 4).map((name) => uiIcon(name, 11)).join("") + (icons.length > 4 ? `+${icons.length - 4}` : ""),
+        title: `${icons.length} panes`,
+      });
 
       const close = h("button", "tab-close", { innerHTML: uiIcon("close", 11) });
       close.onclick = (e) => {
@@ -1831,9 +1833,9 @@ async function main() {
           store.selectView(v.id);
           store.toggleZoomPane(v.id);
         };
-        el.append(title, zBadge, close);
+        el.append(title, paneIcons, zBadge, close);
       } else {
-        el.append(title, close);
+        el.append(title, ...(icons.length > 1 ? [paneIcons] : []), close);
       }
       el.onclick = () => store.selectView(v.id);
       // Middle-click closes the View (browser/VS Code convention)

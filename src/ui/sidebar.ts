@@ -101,7 +101,7 @@ export function classifyViewAgentStage(opts: {
 
 export function cleanAgentTitle(raw?: string | null, agentName?: string | null): string {
   const cleaned = (raw ?? "")
-    .replace(/^(?:\[[.! ]+\]\s*|[\u2800-\u28FF]\s*|[✦✋⏳●○·\-–—]+\s*)+/u, "")
+    .replace(/^(?:\[[.! ]+\]\s*|[\u2800-\u28FF]\s*|[✦✳✢✶✻✽✋⏳●○·\-–—]+\s*)+/u, "")
     .trim();
   if (!cleaned) return "";
   if (/^[~/]|^[A-Za-z]:\\/.test(cleaned)) return "";
@@ -154,6 +154,9 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const seenTurns = loadJsonMap<number>(SEEN_TURNS_KEY);
   const agentActivity = loadJsonMap<{ sig: string; ts: number }>(ACTIVITY_KEY);
   const prevAgentStatus: Record<string, string> = {};
+
+  /** The agent finished a turn that the user has not looked at. */
+  const isUnseen = (t: HcTerminal) => t.status === "done" && (t.turn ?? 0) > (seenTurns[t.address] ?? 0);
 
   const markAgentsSeen = (terms: HcTerminal[]) => {
     let dirty = false;
@@ -1164,7 +1167,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
           workingCount++;
         } else {
           if (term.status === "done" || (term.turn ?? 0) > 0) hasAnyFinished = true;
-          if (term.status === "done" && (term.turn ?? 0) > (seenTurns[term.address] ?? 0)) {
+          if (isUnseen(term)) {
             hasUnreadDone = true;
           }
         }
@@ -1334,7 +1337,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         (t) =>
           t.status === "working" ||
           t.status === "blocked" ||
-          (t.status === "done" && (t.turn ?? 0) > (seenTurns[t.address] ?? 0)),
+          isUnseen(t),
       );
       const sub = h("div", `agent-group-head idle clickable`, {
         innerHTML: `<span class="ag-title">${items.length} detached</span>`,
@@ -1360,7 +1363,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         const liveTitle = cleanAgentTitle(term.title || term.status_msg, provider);
         const age = term.offline ? "offline" : formatShortAge(agentActivity[term.address]?.ts);
         const isDoneUnread =
-          term.status === "done" && (term.turn ?? 0) > (seenTurns[term.address] ?? 0);
+          isUnseen(term);
         const dotCls = term.offline
           ? "idle"
           : term.status === "blocked" || term.status === "error"
@@ -1437,5 +1440,5 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
   settings.subscribe(() => render());
 
-  return { el, render };
+  return { el, render, isUnseen };
 }
