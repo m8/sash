@@ -36,6 +36,16 @@ $ hc ls
 ● devbox/t6  claude-code  sash-tests    working
 ```
 
+## Agents limited to one folder
+
+Switch on “Only this folder” for a new Space on this computer. Agents and shells in it can change that folder, but not the system or your other projects.
+
+- Your tools and the logins of Claude Code, Codex and OpenCode work inside it, without a container image. Settings, hooks and skills of the agents are read-only there.
+- The rest of your home folder, such as SSH keys and other projects, is hidden. Tools and shell setup files stay readable.
+- It protects against mistakes, not against a hostile program: agents can still use the network and read their own login files.
+
+The switch appears when [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) is installed and works.
+
 ## A built-in editor, a diff view and a Git workflow
 
 The parts of VS Code that are used every day, beside the agent that writes the code.
@@ -90,7 +100,7 @@ From their public pages and releases, December 2026.
 |---|---|
 | System | Linux with WebKitGTK 4.1. Other systems are not tested. |
 | To build | Node 20+, Rust 1.92+ (through rustup), a C compiler, and the development packages of WebKitGTK 4.1, GTK 3 and librsvg. `install.sh` prints the package names for Debian, Fedora and Arch. |
-| At run time | `hc` on `PATH` (Sash can install it) |
+| At run time | `hc` on `PATH` (Sash can install it). Optional: `bwrap` for “Only this folder”. |
 
 ## Development
 

@@ -209,6 +209,25 @@
     </div>
 </div></section>
 
+<section id="folder"><div class="page split">
+    <div>
+      <h2>Agents limited to one folder</h2>
+      <p>Switch on “Only this folder” for a new Space, and its agents can change that folder, but not the system or your other projects. Your tools and agent logins work there, without a container image.</p>
+      <p>It protects against mistakes, not against a hostile program: agents can still use the network. It needs <a href="https://github.com/containers/bubblewrap">bubblewrap</a>.</p>
+    </div>
+    <div class="term">
+      <div class="term-bar">a shell in “Only this folder”</div>
+<pre tabindex="0" role="region" aria-label="Example of a shell that sees one folder"><span class="n">$</span> <span class="k">ls ~/src</span>
+atlas
+<span class="n">$</span> <span class="k">ls ~/.ssh</span>
+<span class="n">ls: cannot access '/home/dev/.ssh':
+No such file or directory</span>
+<span class="n">$</span> <span class="k">touch /etc/test</span>
+<span class="n">touch: cannot touch '/etc/test':
+Read-only file system</span></pre>
+    </div>
+</div></section>
+
 <section id="features"><div class="page">
     <div class="text">
       <h2>A built-in editor, a diff view and a Git workflow</h2>
