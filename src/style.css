@@ -409,7 +409,7 @@ body.is-dragging-space * {
   user-select: none !important;
 }
 
-/* The agents of a Space: the square shows their state, and one line of text is under the name. */
+/* The agents of a Space: the square shows their state. */
 .space-swatch {
   width: 9px;
   height: 9px;
@@ -440,24 +440,6 @@ body.is-dragging-space * {
 .space-row.active .space-swatch.done {
   background: var(--accent);
   border-color: var(--accent);
-}
-
-.space-row.two-line {
-  height: 42px;
-}
-
-.space-news {
-  display: block;
-  margin-top: 1px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.space-news.quiet {
-  color: var(--dim);
 }
 
 /* The buttons of a machine appear when they are needed. */

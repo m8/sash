@@ -36,16 +36,14 @@ describe("Space rows", () => {
     };
     show(agent("t1", "working", { title: "fix the count" }));
     expect(row().querySelector(".space-swatch.working")).not.toBeNull();
-    expect(row().querySelector(".space-news")!.textContent).toBe("fix the count");
-    const cls = row().className;
+    expect(row().title).toMatch(/^fix the count\n/);
+    expect(row().querySelector(".label")!.textContent).toBe("atlas"); // the color is enough
     show(agent("t1", "done"));
-    expect(row().querySelector(".space-news")!.textContent).toBe("Finished just now");
+    expect(row().querySelector(".space-swatch.done")).not.toBeNull();
+    expect(row().title).toMatch(/^Finished just now\n/);
     store.selectSpace(a.id);
     bar.render();
     expect(row().querySelector(".space-swatch.done")).toBeNull(); // in the same draw, not the next one
-    // The second line stays, so the row keeps its height.
-    expect(row().querySelector(".space-news.quiet")!.textContent).toBe("~/atlas");
-    expect(row().className).toBe(`${cls} active`);
     store.setHcData([], []);
   });
 

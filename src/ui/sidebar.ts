@@ -803,16 +803,14 @@ export function createSidebar(cbs: SidebarCallbacks) {
             const repo = st.spaceStatus[sp.id];
 
             const news = newsOf(sp);
-            // The second line is always there, so a row keeps its height when an agent starts.
-            const quiet = repo?.missing ? "Folder missing" : repo?.branch || sp.cwd.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~");
-            const row = h("div", `space-row two-line${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
+            const row = h("div", `space-row${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
             row.dataset.spaceId = sp.id;
             row.dataset.hostKey = hostKey;
             if (sp.pinned) row.dataset.pinned = "1";
-            row.title = `${repo?.missing ? "Folder missing (moved or deleted). Right-click: Edit or Remove.\n" : ""}${sp.machine ?? "local"}:${sp.cwd}${repo?.branch ? ` (${repo.branch})` : ""}\nClick: switch · Drag: reorder · Right-click: pin & menu`;
+            row.title = `${news ? `${news.text}\n` : ""}${repo?.missing ? "Folder missing (moved or deleted). Right-click: Edit or Remove.\n" : ""}${sp.machine ?? "local"}:${sp.cwd}${repo?.branch ? ` (${repo.branch})` : ""}\nClick: switch · Drag: reorder · Right-click: pin & menu`;
             row.innerHTML = `
               <span class="space-swatch ${news?.stage ?? ""}"></span>
-              <span class="label">${escapeHtml(sp.name)}<span class="space-news${news ? "" : " quiet"}">${escapeHtml(news?.text ?? quiet)}</span></span>
+              <span class="label">${escapeHtml(sp.name)}</span>
               ${news && news.count > 1 ? `<span class="space-ahead" title="${news.count} agents are working, waiting or finished">${news.count}</span>` : ""}
               ${repo?.ahead ? `<span class="space-ahead" title="${repo.ahead} commit${repo.ahead === 1 ? "" : "s"} not pushed yet">↑${repo.ahead}</span>` : ""}
               ${sp.pinned ? `<span class="space-pin" title="Pinned">${uiIcon("pin", 10)}</span>` : ""}
