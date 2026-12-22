@@ -56,7 +56,10 @@ describe("sandbox", () => {
     openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
     await flush();
     expect(row().hidden).toBe(false);
-    [...document.querySelectorAll<HTMLElement>(".host-pill")].find((b) => b.textContent === "devbox")!.click();
+    document.querySelector<HTMLElement>(".space-host")!.click();
+    const items = [...document.querySelectorAll<HTMLElement>(".ctx-item")];
+    expect(items.map((b) => b.textContent!.trim())).toEqual(["This computer", "devbox"]);
+    items[1].click();
     await flush();
     expect(row().hidden).toBe(true);
   });

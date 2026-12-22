@@ -1,12 +1,14 @@
 // New Space / Edit Space dialog: pick a machine, walk to a folder, open it.
-// One path field (type to filter or jump), one folder list (click enters, double-click opens),
-// "+ New folder" as the last row, and one button that names the folder it will open.
+// One row with the machine and the path (type to filter or jump), one list (click enters, double-click
+// opens), and one button that names the folder it will open. Recent folders show until the user browses.
 import { api, basename, machineOf } from "../api";
+import { sandboxName } from "../sandbox";
 import { store, type SpaceModel } from "../store";
 import { escapeHtml } from "./html";
 import { fileTypeIcon, uiIcon } from "./icons";
 import { showToast } from "./dialogs";
 import { h } from "./dom";
+import { createMenu } from "./menu";
 import { openModal } from "./modal";
 
 export interface SpaceModalOpts {
@@ -31,47 +33,51 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   const { modal, close } = openModal("space-modal", edit ? `Edit Space · ${edit.name}` : "New Space", {
     onClose: () => {
       closed = true;
+      closeHostMenu();
     },
     capture: false,
   });
 
-  const hostsBar = h("div", "space-hosts");
+  const hostBtn = h("button", "space-host");
 
   const form = h("div", "space-form");
   // Only Edit has a name field; a new Space takes its folder's name.
   const nameInput = h("input", "", { type: "text", placeholder: "Space name", value: edit?.name ?? "" });
   const pathInput = h("input", "", { type: "text", placeholder: "/path/to/folder", spellcheck: false });
   const recentRow = h("div", "space-recent");
+  const where = h("div", "space-where");
+  where.append(hostBtn, pathInput);
   if (edit) form.append(nameInput);
-  form.append(pathInput);
+  form.append(where);
 
   const list = h("div", "modal-list");
+  const scroll = h("div", "space-scroll");
 
   const foot = h("div", "modal-foot");
   const footMsg = h("span", "space-foot-msg");
   const openBtn = h("button", "btn primary");
-  const tempBtn = h("button", "btn space-temp", {
-    textContent: "Temporary folder",
+  const tempBtn = h("button", "list-item space-temp", {
+    innerHTML: `<span class="tree-icon">${uiIcon("timer", 14)}</span><span class="label">Temporary folder</span>`,
     title: "Make a new empty folder in the machine's temporary directory and open it. The system may delete it, for example at a restart.",
   });
-  foot.append(footMsg);
-  if (!edit) foot.append(tempBtn);
-  foot.append(openBtn);
 
   // Only for a folder on this computer, and only when bwrap works.
   const sandboxInput = h("input", "", { type: "checkbox" });
   const sandboxRow = h("label", "space-sandbox", { hidden: true });
   sandboxRow.append(
     sandboxInput,
-    h("span", "", { textContent: "Only this folder" }),
-    h("span", "space-sandbox-note", { textContent: "Agents here cannot change the system or see your other files." }),
+    h("span", "space-sandbox-label", { textContent: "Only this folder" }),
+    h("span", "space-sandbox-note", { textContent: "Agents cannot change the system or your other files." }),
   );
+  foot.append(sandboxRow, openBtn);
   let canSandbox = false;
   const showSandboxRow = () => {
     sandboxRow.hidden = !canSandbox || machine !== null;
   };
 
-  modal.append(recentRow, hostsBar, form, list, sandboxRow, foot);
+  scroll.append(recentRow, list);
+  if (!edit) scroll.append(tempBtn);
+  modal.append(form, scroll, footMsg, foot);
 
   let machine: string | null = edit ? edit.machine : (opts.defaultMachine ?? null);
   let dir = "/"; // folder whose subfolders the list shows
@@ -84,6 +90,8 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     const live = store.state.terminals.find((t) => t.state === "live" && machineOf(t.address) === m && t.cwd);
     return live?.cwd || (m ? "~" : opts.homeDir);
   };
+
+  let startPath = normPath(edit ? edit.cwd : startDirFor(machine));
 
   /** The folder the button will open: the typed path. */
   const target = () => normPath(pathInput.value);
@@ -167,6 +175,12 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     footMsg.append(txt, yes);
   };
 
+  /** Recent and temporary folders belong to the first view; while browsing they are in the way. */
+  const showStart = () => {
+    const atStart = normPath(pathInput.value) === startPath;
+    recentRow.hidden = tempBtn.hidden = !atStart;
+  };
+
   // --- folder list ---------------------------------------------------------------------------
   const filterText = () => {
     const v = pathInput.value.trim();
@@ -239,7 +253,8 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     await loadDir(full);
   };
 
-  const loadDir = async (path: string) => {
+  /** `typed`: the user is still writing the path, so the field is left alone. */
+  const loadDir = async (path: string, typed = false) => {
     const my = ++loadGen;
     const reqMachine = machine;
     const norm = normPath(path);
@@ -252,9 +267,10 @@ export function openSpaceModal(opts: SpaceModalOpts) {
         .filter((e) => e.endsWith("/") && !e.startsWith("."))
         .map((e) => e.slice(0, -1))
         .sort((a, b) => a.localeCompare(b));
-      pathInput.value = norm;
+      if (!typed) pathInput.value = norm;
       updateButton();
       renderList();
+      showStart();
     } catch (err) {
       if (closed || my !== loadGen) return;
       if (folderMissing(String(err))) showCreatePrompt(norm);
@@ -294,7 +310,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     for (const c of shown) {
       // Same look as a folder row: name on the left, where it is on the right.
       const link = h("div", "list-item space-recent-item");
-      const where = `${c.machine ?? "local"} · ${shortPath(c.path, opts.homeDir)}`;
+      const where = [c.machine, shortPath(c.path, opts.homeDir)].filter(Boolean).join(" · ");
       link.innerHTML = `<span class="tree-icon">${fileTypeIcon(basename(c.path), true, false)}</span><span class="label">${escapeHtml(basename(c.path))}</span><span class="meta">${escapeHtml(where)}</span>`;
       link.title = `${c.machine ?? "local"}:${c.path}\nClick: open as Space`;
       link.onclick = () => {
@@ -308,23 +324,48 @@ export function openSpaceModal(opts: SpaceModalOpts) {
 
   // --- machines --------------------------------------------------------------------------------
   const hosts: Array<{ id: string | null; label: string }> = [
-    { id: null, label: "local" },
-    ...store.state.machines.map((m) => ({ id: m.name, label: m.name })),
+    { id: null, label: "This computer" },
+    // A sandbox shows one folder, which is already its Space.
+    ...store.state.machines.filter((m) => !sandboxName(m) || m.name === machine).map((m) => ({ id: m.name, label: m.name })),
   ];
+  let hostMenu: HTMLElement | null = null;
+  function closeHostMenu() {
+    hostMenu?.remove();
+    hostMenu = null;
+    window.removeEventListener("pointerdown", onOutside, true);
+  }
+  function onOutside(e: Event) {
+    if (!hostMenu?.contains(e.target as Node) && !hostBtn.contains(e.target as Node)) closeHostMenu();
+  }
   const renderHosts = () => {
     showSandboxRow();
-    hostsBar.innerHTML = "";
-    for (const host of hosts) {
-      const btn = h("button", `host-pill${machine === host.id ? " active" : ""}`, { textContent: host.label });
-      btn.onclick = () => {
-        if (machine === host.id) return;
-        machine = host.id;
-        creating = false;
-        renderHosts();
-        void loadDir(startDirFor(host.id));
-      };
-      hostsBar.appendChild(btn);
+    hostBtn.hidden = hosts.length < 2 && machine === null;
+    const label = hosts.find((x) => x.id === machine)?.label ?? machine ?? "";
+    hostBtn.innerHTML = `${uiIcon(machine ? "server" : "monitor", 13)}<span>${escapeHtml(label)}</span>${uiIcon("chevronDown", 11)}`;
+  };
+  const selectHost = (id: string | null) => {
+    if (machine === id) return;
+    machine = id;
+    creating = false;
+    renderHosts();
+    startPath = normPath(startDirFor(id));
+    void loadDir(startPath);
+  };
+  hostBtn.onclick = () => {
+    if (hostMenu) return closeHostMenu();
+    const r = hostBtn.getBoundingClientRect();
+    const { el, item } = createMenu(closeHostMenu, { left: r.left, top: r.bottom + 4 }, "over-modal space-host-menu");
+    for (const x of hosts) {
+      item(
+        {
+          innerHTML: `${uiIcon(x.id ? "server" : "monitor", 13)}<span>${escapeHtml(x.label)}</span>${x.id === machine ? uiIcon("check", 12) : ""}`,
+        },
+        () => selectHost(x.id),
+      );
     }
+    hostMenu = el;
+    document.body.append(el);
+    window.addEventListener("pointerdown", onOutside, true);
   };
 
   // --- keys ---
@@ -333,8 +374,9 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     updateButton();
     // Typing a new parent folder ("…/research/") jumps there; anything else filters.
     const v = pathInput.value.trim();
-    if (v.endsWith("/") && normPath(v) !== dir) void loadDir(v);
+    if (v.endsWith("/") && normPath(v) !== dir) void loadDir(v, true);
     else renderList();
+    showStart();
   });
   pathInput.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
@@ -362,8 +404,8 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     }
   };
 
-  const start = edit ? edit.cwd : startDirFor(machine);
-  pathInput.value = normPath(start);
+  const start = startPath;
+  pathInput.value = start;
   updateButton();
   renderHosts();
   if (!edit) {

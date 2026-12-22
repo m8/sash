@@ -98,6 +98,32 @@ describe("New Space dialog", () => {
     expect(document.querySelector(".space-modal")).toBeNull();
   });
 
+  it("hides recent and temporary folders while the user browses", async () => {
+    openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
+    await flush();
+    const hidden = () => [".space-recent", ".space-temp"].map((c) => document.querySelector<HTMLElement>(c)!.hidden);
+    expect(hidden()).toEqual([false, false]);
+    row("research").click();
+    await flush();
+    expect(hidden()).toEqual([true, true]);
+    row("..").click();
+    await flush();
+    expect(hidden()).toEqual([false, false]);
+  });
+
+  // Regression: the folder list arrived while the user typed on, and put the shorter path back.
+  it("does not change the path while the user types", async () => {
+    openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
+    await flush();
+    path().value = "/home/test/research/";
+    path().dispatchEvent(new Event("input"));
+    path().value = "/home/test/research/at";
+    path().dispatchEvent(new Event("input"));
+    await flush();
+    expect(path().value).toBe("/home/test/research/at");
+    expect(rows()).toEqual(["..", "atlas", "New folder"]);
+  });
+
   it("New folder refuses names with a path in them", async () => {
     openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
     await flush();
@@ -130,14 +156,13 @@ describe("New Space dialog", () => {
     const onSubmit = vi.fn();
     openSpaceModal({ homeDir: "/home/test", onSubmit });
     await flush();
-    const modal = document.querySelector(".space-modal")!;
-    expect(modal.children[1].className).toBe("space-recent");
+    expect(document.querySelector(".space-scroll")!.children[0].className).toBe("space-recent");
     const items = [...document.querySelectorAll<HTMLElement>(".space-recent-item")];
     const labels = items.map((b) => b.textContent!.trim());
-    expect(labels).toContain("birchlocal · ~/research");
+    expect(labels).toContain("birch~/research");
     expect(labels.some((l) => l!.startsWith("gone"))).toBe(false);
     expect(labels.some((l) => l!.startsWith("atlas"))).toBe(false);
-    items.find((b) => b.textContent!.trim() === "birchlocal · ~/research")!.click();
+    items.find((b) => b.textContent!.trim() === "birch~/research")!.click();
     await flush();
     expect(onSubmit).toHaveBeenCalledWith("birch", null, "/home/test/research/birch");
   });
