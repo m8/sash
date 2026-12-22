@@ -1,3 +1,4 @@
+import { openStarted } from "./open_timer";
 import { dailyUpdateCheck } from "./updates";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -148,6 +149,7 @@ async function main() {
     machine: string | null,
     opts: { line?: number; split?: boolean; preview?: boolean } = {},
   ) => {
+    openStarted(path);
     recordRecentFile(path, machine);
     const ext = path.split(".").pop()?.toLowerCase() ?? "";
     const sp = store.activeSpace();

@@ -1,5 +1,6 @@
 import { monaco } from "./monaco_slim";
 import { smoothDragSelect } from "./drag_select";
+import { openDone, openStep } from "../open_timer";
 import { coalesceWheel } from "./wheel_coalesce";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import { api } from "../api";
@@ -104,6 +105,7 @@ export function registerEditorPane() {
       const path = String(pane.props.path ?? "");
       const machine = (pane.props.machine as string | null) ?? null;
       const initialLine = Number(pane.props.line ?? 0);
+      openStep(path, "start");
       prefetchText(path, machine); // read while the editor is being built
 
       const wrap = h("div", "editor-pane");
@@ -200,10 +202,12 @@ export function registerEditorPane() {
         try {
           const text = await (loaded ? api.fileReadText(path, machine) : takeText(path, machine));
           if (disposed) return;
+          openStep(path, "read");
           diskText = text;
           filling = true;
           model.setValue(text);
           filling = false;
+          openDone(path);
           savedText = model.getValue();
           loaded = true;
           updateDirty();
@@ -358,6 +362,7 @@ export function registerEditorPane() {
       ro.observe(host);
 
       loadFile();
+      openStep(path, "editor");
 
       return {
         focus: () => editor.focus(),

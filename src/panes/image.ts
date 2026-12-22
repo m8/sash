@@ -1,3 +1,4 @@
+import { openDone } from "../open_timer";
 import { api, basename } from "../api";
 import { showToast } from "../ui/dialogs";
 import { escapeHtml } from "../ui/html";
@@ -268,6 +269,7 @@ export function registerImagePane() {
           img.draggable = false;
           img.style.borderRadius = "4px";
           img.onload = () => {
+            openDone(path);
             if (!disposed && img.naturalWidth > 0) {
               info.textContent = `${basename(path)} · ${img.naturalWidth} × ${img.naturalHeight}`;
             }

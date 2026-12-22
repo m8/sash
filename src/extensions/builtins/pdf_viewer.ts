@@ -1,3 +1,4 @@
+import { openDone, openStep } from "../../open_timer";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api } from "../../api";
@@ -71,6 +72,7 @@ export function registerPdfPane() {
       const path = String(pane.props.path ?? "");
       const machine = (pane.props.machine as string | null) ?? null;
       const memKey = `${machine ?? "local"}:${path}`;
+      openStep(path, "start");
 
       const root = h("div", "pdf-pane");
 
@@ -362,6 +364,7 @@ export function registerPdfPane() {
           if (!visCtx) return;
           visCtx.setTransform(1, 0, 0, 1, 0, 0);
           visCtx.drawImage(off, 0, 0);
+          openDone(path);
           off.width = 0;
           off.height = 0;
 
@@ -528,7 +531,9 @@ export function registerPdfPane() {
           ]);
           if (disposed || myLoadGen !== loadGen) return;
 
+          openStep(path, "read");
           const nextDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+          openStep(path, "parsed");
           if (disposed || myLoadGen !== loadGen) {
             nextDoc.destroy();
             return;
