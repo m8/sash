@@ -57,7 +57,6 @@ describe("XSS & HTML sanitization hardening", () => {
       onRemoveSpace: vi.fn(),
       onNewTerminal: vi.fn(),
       onNewAgent: vi.fn(),
-      onKillSession: vi.fn(),
       onOpenSettings: vi.fn(),
     });
     document.body.appendChild(sidebar.el);

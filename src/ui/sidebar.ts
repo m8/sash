@@ -6,14 +6,13 @@ import {
 } from "../api";
 import { store, type SpaceModel } from "../store";
 import { settings } from "../settings";
-import { choiceDialog, confirmDialog, promptDialog, showToast } from "./dialogs";
+import { choiceDialog, confirmDialog, showToast } from "./dialogs";
 import { escapeHtml } from "./html";
 import { uiIcon } from "./icons";
 import { pressGuard } from "./press_guard";
 import { listRailSections, subscribeRailSections, type RailSectionInstance } from "./rail_sections";
 import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
-import { keyLabel } from "./keymap";
 import { createMenu } from "./menu";
 
 const SEEN_TURNS_KEY = "workbench.seenTurns.v1";
@@ -59,9 +58,7 @@ export interface SidebarCallbacks {
   onRemoveSpace: (space: SpaceModel, killAddresses: string[]) => void;
   onNewTerminal: (space: SpaceModel, dir?: "row" | "col") => void;
   onNewAgent: (space: SpaceModel, cmd: string, label: string, dir?: "row" | "col") => void;
-  onKillSession: (term: HcTerminal) => void;
   onPeekAgent?: (term: HcTerminal) => void;
-  onOpenWorktrees?: (space: SpaceModel) => void;
   onReconnectMachine?: (machine: string) => void;
   onOpenSettings: (tab?: SettingsTab, opts?: { focusAddMachine?: boolean }) => void;
 }
@@ -278,49 +275,31 @@ export function createSidebar(cbs: SidebarCallbacks) {
       top: y,
     });
 
-    const head = h("div", "ctx-head", { textContent: space.machine ? `${space.name} · ${space.machine}` : space.name });
-    menu.appendChild(head);
-
-    // 1. Launch
     addItem("New Agent…", () => showAgentLauncher(anchor, space));
     addItem("New Shell", () => cbs.onNewTerminal(space));
 
-    // 2. The agents that run here
-    const running = (agentsOfSpace.get(space.id) ?? []).filter((t) => !t.offline);
-    const agentLabel = (t: HcTerminal) => {
+    // Agents without a pane have no other place here. The peek window can also stop them.
+    const inPane = new Set(store.state.views.flatMap((v) => Object.values(v.panes).map((p) => p.type === "terminal" && p.address)));
+    addSep();
+    for (const t of agentsOfSpace.get(space.id) ?? []) {
+      if (t.offline || inPane.has(t.address)) continue;
       const agent = agentShortName(t.agent);
-      const task = cleanAgentTitle(t.title || t.status_msg, agent);
-      const text = task ? `${agent}: ${task}` : agent;
-      return text.length > 32 ? `${text.slice(0, 31)}…` : text;
-    };
-    addSep();
-    for (const t of running) addItem(`Open ${agentLabel(t)}`, () => goToAgent(t));
-    for (const t of running) addItem(`Stop ${agentLabel(t)}`, () => cbs.onKillSession(t), "danger");
-
-    // 3. Customize Space
-    addSep();
-    addItem("Rename…", async () => {
-      const next = await promptDialog({
-        title: "Rename Space",
-        defaultValue: space.name,
-        confirmLabel: "Rename",
-      });
-      if (next?.trim()) store.renameSpace(space.id, next.trim());
-    }, "", keyLabel("space.rename"));
-    addItem("Edit Folder…", () => cbs.onEditSpace(space));
-    if (cbs.onOpenWorktrees) {
-      addItem("Worktrees…", () => cbs.onOpenWorktrees?.(space));
+      const text = `${agent}: ${cleanAgentTitle(t.title || t.status_msg, agent) || "in the background"}`;
+      addItem(text.length > 32 ? `${text.slice(0, 31)}…` : text, () => goToAgent(t));
     }
 
-    // 4. Pin, Visibility & Remove
+    // Name and folder are one dialog; Worktrees are in Ctrl+Shift+P.
+    addSep();
+    addItem("Edit…", () => cbs.onEditSpace(space));
+
     const visibleSpaceCount = store.state.spaces.filter((s) => !s.hidden).length;
     const canToggleHide = Boolean(space.hidden) || visibleSpaceCount > 1;
     const canRemove = store.state.spaces.length > 1;
     addSep();
     if (space.pinned) {
-      addItem("Unpin Space", () => store.setSpacePinned(space.id, false));
+      addItem("Unpin", () => store.setSpacePinned(space.id, false));
     } else {
-      addItem("Pin Space", () => store.setSpacePinned(space.id, true));
+      addItem("Pin", () => store.setSpacePinned(space.id, true));
     }
     if (space.hidden) {
       addItem("Restore", () => store.setSpaceHidden(space.id, false));

@@ -37,7 +37,6 @@ function callbacks() {
     onRemoveSpace: vi.fn(),
     onNewTerminal: vi.fn(),
     onNewAgent: vi.fn(),
-    onKillSession: vi.fn(),
     onOpenSettings: vi.fn(),
   };
 }

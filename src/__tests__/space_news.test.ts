@@ -47,15 +47,14 @@ describe("Space rows", () => {
     store.setHcData([], []);
   });
 
-  it("a click goes to the agent that waits, and the menu opens and stops agents", () => {
+  it("a click goes to the agent that waits, and the menu lists agents without a pane", () => {
     const sp = store.addSpace("cedar", null, "/home/dev/cedar");
     store.openTerminalPane({ spaceId: sp.id, title: "Claude", address: "c1", machine: null, cwd: "/home/dev/cedar", isAgent: true });
     const first = store.activeView()!.id;
     store.createView(sp.id, "View 2"); // now the View used last
     const second = store.activeView()!.id;
-    const onKillSession = vi.fn();
     const onPeekAgent = vi.fn();
-    const bar = createSidebar({ onKillSession, onPeekAgent } as unknown as Parameters<typeof createSidebar>[0]);
+    const bar = createSidebar({ onPeekAgent } as unknown as Parameters<typeof createSidebar>[0]);
     const row = () => bar.el.querySelector<HTMLElement>(`[data-space-id="${sp.id}"]`)!;
     const show = (...t: HcTerminal[]) => {
       store.setHcData(t, []);
@@ -75,16 +74,14 @@ describe("Space rows", () => {
     row().click();
     expect(onPeekAgent).toHaveBeenCalledWith(expect.objectContaining({ address: "c2" }));
 
-    show(agent("c1", "working", { title: "ask me" }));
-    const pick = (text: string) => {
-      row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-      [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === text)!.click();
-    };
-    store.selectView(second);
-    pick("Open claude: ask me");
-    expect(store.activeView()!.id).toBe(first);
-    pick("Stop claude: ask me");
-    expect(onKillSession).toHaveBeenCalledWith(expect.objectContaining({ address: "c1" }));
+    // The menu stays short: only an agent without a pane gets a row, however many run.
+    show(agent("c1", "working", { title: "in a pane" }), agent("c2", "working", { title: "loose", cwd: "/home/dev/cedar" }));
+    row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const items = [...document.querySelectorAll<HTMLElement>(".ctx-item")];
+    expect(items.map((i) => i.textContent)).toEqual(["New Agent…", "New Shell", "claude: loose", "Edit…", "Pin", "Archive", "Remove"]);
+    onPeekAgent.mockClear();
+    items[2].click();
+    expect(onPeekAgent).toHaveBeenCalledWith(expect.objectContaining({ address: "c2" }));
     store.setHcData([], []);
   });
 });

@@ -657,9 +657,7 @@ async function main() {
     onRemoveSpace: removeSpaceWithCleanup,
     onNewTerminal: (space, dir) => openNewTerminal(space, { dir }),
     onNewAgent: (space, cmd, label, dir) => openNewAgent(space, cmd, label, dir),
-    onKillSession: killSession,
     onPeekAgent: (term) => peekTerminal(term),
-    onOpenWorktrees: openWorktreesDialog,
     onReconnectMachine: (machine) => {
       void reconnectMachine(machine, true);
     },
