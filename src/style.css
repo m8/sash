@@ -1173,64 +1173,159 @@ body.is-dragging-space * {
   display: none;
 }
 
+/* All View tabs have one width and shrink together. The slot at the right holds the pane count, or on hover
+   the close button, so nothing moves. */
 .tab {
+  --tab-bg: var(--panel);
+  --tail: 0px;
+  position: relative;
+  container-type: inline-size;
+  flex: 0 1 180px;
+  width: 180px;
+  min-width: 64px;
   height: 28px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 9px;
   border-radius: 6px;
+  background: var(--tab-bg);
   cursor: pointer;
   color: var(--muted);
   font-size: 12.5px;
-  max-width: 240px;
-  flex-shrink: 0;
-  border: 1px solid transparent;
+}
+
+.tab.multi {
+  --tail: 16px;
+}
+
+.tab:has(.blocked, .done) {
+  color: var(--fg);
 }
 
 .tab:hover {
-  background: var(--hover);
+  --tab-bg: var(--hover);
+  --tail: 18px;
   color: var(--fg);
 }
 
 .tab.active {
-  background: var(--panel);
+  --tab-bg: var(--selected);
   color: var(--bright);
-  border-color: var(--border);
   font-weight: 500;
 }
 
-.tab .tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tab-icon {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg);
 }
 
-.tab-panes {
-  display: inline-flex;
+.tab-icon:is(.working, .blocked, .done)::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--tab-bg);
+}
+
+.tab-icon.working::after {
+  background: var(--yellow);
+}
+
+.tab-icon.blocked::after {
+  background: var(--red);
+}
+
+.tab-icon.done::after {
+  background: var(--accent);
+}
+
+.tab .tab-title {
+  flex: 1;
+  min-width: 0;
+  margin-right: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to left, transparent var(--tail), #000 calc(var(--tail) + 12px));
+}
+
+.tab-count,
+.tab-close {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  width: 18px;
+  height: 18px;
+  display: flex;
   align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  color: var(--dim);
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.tab-count {
+  color: var(--muted);
   font-size: 11px;
+  font-weight: 400;
 }
 
 .tab-close {
+  visibility: hidden;
   border: none;
+  padding: 0;
   background: transparent;
-  color: var(--dim);
-  width: 17px;
-  height: 17px;
-  border-radius: 4px;
+  color: var(--muted);
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .tab-close:hover {
-  background: var(--hover);
+  background: var(--border);
   color: var(--bright);
+}
+
+.tab:hover .tab-count {
+  visibility: hidden;
+}
+
+.tab:hover .tab-close {
+  visibility: visible;
+}
+
+.tab .tab-zoom-badge {
+  margin-right: 26px;
+}
+
+/* Many tabs: the name gets all the room. Only the active tab offers the close button; middle-click closes any. */
+@container (max-width: 110px) {
+  .tab-icon {
+    margin: 0 6px 0 7px;
+  }
+
+  .tab .tab-title {
+    margin-right: 4px;
+    font-size: 12px;
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 8px);
+  }
+
+  .tab-count,
+  .tab:not(.active) .tab-close {
+    display: none;
+  }
+
+  .tab.active:hover .tab-title {
+    -webkit-mask-image: linear-gradient(to left, transparent 18px, #000 26px);
+  }
+
+  .tab .tab-zoom-badge {
+    margin-right: 4px;
+  }
 }
 
 .tabbar-actions {

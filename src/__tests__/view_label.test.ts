@@ -3,7 +3,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channe
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcTerminal } from "../api";
 import type { LayoutNode, PaneModel, ViewModel } from "../store";
-import { viewIcons, viewName, viewStage } from "../ui/view_label";
+import { uiIcon } from "../ui/icons";
+import { viewIcon, viewName, viewStage } from "../ui/view_label";
 
 const term = (id: string, isAgent: boolean): PaneModel => ({
   id, type: "terminal", title: isAgent ? "Claude" : "atlas", address: id, machine: null, cwd: "/home/dev/atlas", isAgent, agent: isAgent ? "claude" : null,
@@ -34,8 +35,12 @@ describe("View tab", () => {
     expect(viewName(view("release", term("t1", true)), [live("t1", { title: "undo close" })])).toBe("release");
   });
 
-  it("shows one icon per pane, in layout order", () => {
-    expect(viewIcons(view("Main", docs, term("t1", true), term("t2", false)))).toEqual(["files", "agent", "terminal"]);
+  it("on the tab, leaves out the agent's name and shows one icon for the leading pane", () => {
+    const v = view("Main", docs, term("t2", false), term("t1", true));
+    expect(viewName(v, [live("t1", { title: "✳ undo close" })], true)).toBe("undo close");
+    expect(viewIcon(v)).toBe(uiIcon("agent", 16));
+    expect(viewIcon(view("Main", term("t2", false), docs))).toContain("--fi-blue"); // b.ts
+    expect(viewIcon(view("Main", term("t2", false)))).toBe(uiIcon("terminal", 16));
   });
 
   it("marks waiting before working before finished", () => {
