@@ -28,6 +28,9 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "category": "DeveloperTool",
+    "shortDescription": "A built-in editor beside all your coding agents",
+    "icon": ["icons/icon.png"]
   }
 }
