@@ -8,6 +8,7 @@ mod vcs;
 mod search;
 mod clipboard;
 mod machines;
+mod sandbox;
 mod config;
 mod herdr;
 mod app;
@@ -20,6 +21,7 @@ use vcs::*;
 use search::*;
 use clipboard::*;
 use machines::*;
+use sandbox::*;
 use config::*;
 use herdr::*;
 use app::*;
@@ -118,6 +120,9 @@ pub fn run() {
             file_write_text,
             file_create,
             temp_dir_create,
+            sandbox_available,
+            sandbox_create,
+            sandbox_remove,
             memory_sync,
             file_delete,
             file_rename,

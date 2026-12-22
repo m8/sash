@@ -6,6 +6,7 @@ import {
 } from "../api";
 import { store, type SpaceModel } from "../store";
 import { settings } from "../settings";
+import { SANDBOX_REMOVE_DETAIL, sandboxOf, sandboxRemovedWith } from "../sandbox";
 import { choiceDialog, confirmDialog, showToast } from "./dialogs";
 import { escapeHtml } from "./html";
 import { uiIcon } from "./icons";
@@ -301,6 +302,17 @@ export function createSidebar(cbs: SidebarCallbacks) {
       addItem(
         "Remove",
         async () => {
+          if (sandboxRemovedWith(space)) {
+            const ok = await confirmDialog({
+              title: "Remove Space",
+              message: `Remove "${space.name}" and its container?`,
+              detail: SANDBOX_REMOVE_DETAIL,
+              confirmLabel: "Remove",
+              danger: true,
+            });
+            if (ok) cbs.onRemoveSpace(space, []);
+            return;
+          }
           // Collect all live hc sessions belonging to this space (either in its views or matched by cwd)
           const addrSet = new Set<string>();
           for (const v of store.viewsInSpace(space.id)) {
@@ -411,7 +423,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
       item(
         {
           innerHTML: `
-        <span class="ctx-icon">${uiIcon(host.id ? "server" : "monitor", 13)}</span>
+        <span class="ctx-icon">${uiIcon(sandboxOf(host.id) ? "box" : host.id ? "server" : "monitor", 13)}</span>
         <span class="machine-menu-label">${escapeHtml(host.label)}</span>
         ${host.id && !host.connected ? `<span class="machine-dot" title="Offline"></span>` : ""}
         ${isAct ? `<span class="machine-menu-check">${uiIcon("check", 13)}</span>` : ""}
@@ -714,7 +726,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
       }
 
       const mLeft = h("span", "machine-left", {
-        innerHTML: `<span class="machine-ic">${uiIcon(host.id ? "server" : "monitor", 13)}</span><span class="machine-label">${escapeHtml(host.label)}</span>`,
+        innerHTML: `<span class="machine-ic">${uiIcon(sandboxOf(host.id) ? "box" : host.id ? "server" : "monitor", 13)}</span><span class="machine-label">${escapeHtml(host.label)}</span>`,
       });
       if (host.id && !host.connected) {
         // Sash probes an unreachable machine again every 10 s; one that needs a login waits for the user.
@@ -949,7 +961,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     const machRec = mach ? st.machines.find((m) => m.name === mach) : null;
     const isConnected = !mach || machRec?.state === "connected" || machRec?.state === "online";
     hostStatus.innerHTML = `
-      <span class="rail-host-ic">${uiIcon(mach ? "server" : "monitor", 13)}</span>
+      <span class="rail-host-ic">${uiIcon(sandboxOf(mach) ? "box" : mach ? "server" : "monitor", 13)}</span>
       <span class="rail-host-label">${escapeHtml(mach ?? "This computer")}</span>
       <span class="machine-dot${isConnected ? " online" : ""}"></span>
       <span class="rail-host-chev">${uiIcon("chevronDown", 11)}</span>

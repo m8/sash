@@ -6,6 +6,7 @@ import {
   type SpaceArchiveDays,
   type WorkbenchSettings,
 } from "../settings";
+import { SANDBOX_REMOVE_DETAIL, sandboxContainer } from "../sandbox";
 import { store } from "../store";
 import { FILE_ICON_THEMES, THEMES } from "../theme";
 import { availableUpdate, BUILD, checkForUpdate, updateCommand, updateState } from "../updates";
@@ -367,16 +368,17 @@ export function toggleSettingsModal(
     add(
       "Remove…",
       async () => {
+        const box = sandboxContainer(m);
         const ok = await confirmDialog({
           title: "Remove machine",
           message: `Remove "${m.name}" from the list?`,
-          detail: "Terminals on that machine keep running.",
+          detail: box ? SANDBOX_REMOVE_DETAIL : "Terminals on that machine keep running.",
           confirmLabel: "Remove",
           danger: true,
         });
         if (!ok) return;
         void run(null, "", async () => {
-          await api.hcMachineRemove(m.name);
+          await (box ? api.sandboxRemove(box, m.name) : api.hcMachineRemove(m.name));
           return `Removed ${m.name}`;
         });
       },

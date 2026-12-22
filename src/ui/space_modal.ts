@@ -5,6 +5,7 @@ import { api, basename, machineOf } from "../api";
 import { store, type SpaceModel } from "../store";
 import { escapeHtml } from "./html";
 import { fileTypeIcon, uiIcon } from "./icons";
+import { showToast } from "./dialogs";
 import { h } from "./dom";
 import { openModal } from "./modal";
 
@@ -12,7 +13,7 @@ export interface SpaceModalOpts {
   homeDir: string;
   defaultMachine?: string | null;
   editSpace?: SpaceModel;
-  onSubmit: (name: string, machine: string | null, cwd: string) => void;
+  onSubmit: (name: string, machine: string | null, cwd: string, inNewSandbox?: boolean) => void;
 }
 
 const MAX_RECENT = 4;
@@ -57,7 +58,20 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   if (!edit) foot.append(tempBtn);
   foot.append(openBtn);
 
-  modal.append(recentRow, hostsBar, form, list, foot);
+  // Only for a folder on this computer, and only when Docker runs.
+  const sandboxInput = h("input", "", { type: "checkbox" });
+  const sandboxRow = h("label", "space-sandbox", { hidden: true });
+  sandboxRow.append(
+    sandboxInput,
+    h("span", "", { textContent: "Run in a Docker container" }),
+    h("span", "space-sandbox-note", { textContent: "Agents here see only this folder. They can use the network." }),
+  );
+  let dockerRuns = false;
+  const showSandboxRow = () => {
+    sandboxRow.hidden = !dockerRuns || machine !== null;
+  };
+
+  modal.append(recentRow, hostsBar, form, list, sandboxRow, foot);
 
   let machine: string | null = edit ? edit.machine : (opts.defaultMachine ?? null);
   let dir = "/"; // folder whose subfolders the list shows
@@ -82,8 +96,33 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   const finish = (path: string) => {
     const norm = normPath(path);
     const name = (edit ? nameInput.value.trim() : "") || basename(norm) || "space";
+    if (!edit && machine === null && dockerRuns && sandboxInput.checked) {
+      void openInSandbox(name, norm);
+      return;
+    }
     close();
     opts.onSubmit(name, machine, norm);
+  };
+
+  // Closing the dialog does not stop this. The Space still appears, so no container is left without one.
+  let starting = false;
+  const openInSandbox = async (name: string, path: string) => {
+    if (starting) return;
+    starting = true;
+    openBtn.disabled = tempBtn.disabled = true;
+    clearError();
+    footMsg.textContent = "Starting the container. The first one takes a few minutes.";
+    try {
+      const box = await api.sandboxCreate(path);
+      close();
+      opts.onSubmit(name, box.machine, box.folder, true);
+    } catch (err) {
+      if (closed) showToast(`Could not start the container: ${String(err)}`, "error");
+      else showError(String(err));
+    } finally {
+      starting = false;
+      openBtn.disabled = tempBtn.disabled = false;
+    }
   };
 
   const showError = (text: string) => {
@@ -273,6 +312,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     ...store.state.machines.map((m) => ({ id: m.name, label: m.name })),
   ];
   const renderHosts = () => {
+    showSandboxRow();
     hostsBar.innerHTML = "";
     for (const host of hosts) {
       const btn = h("button", `host-pill${machine === host.id ? " active" : ""}`, { textContent: host.label });
@@ -326,6 +366,15 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   pathInput.value = normPath(start);
   updateButton();
   renderHosts();
+  if (!edit) {
+    void api.sandboxAvailable().then(
+      (ok) => {
+        dockerRuns = ok === true;
+        showSandboxRow();
+      },
+      () => {},
+    );
+  }
   void renderRecent();
   void loadDir(start);
   (edit ? nameInput : pathInput).focus();

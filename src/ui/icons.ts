@@ -44,6 +44,7 @@ export type UiIconName =
   | "more"
   | "monitor"
   | "server"
+  | "box"
   | "settings"
   | "puzzle"
   | "timer"
@@ -98,6 +99,7 @@ const UI_PATHS: Record<UiIconName, string> = {
   check: `<path d="M3.5 8.5L6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>`,
   monitor: `<rect x="2" y="2.6" width="12" height="8.2" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.5 13.4h5M8 10.8v2.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>`,
   server: `<rect x="2.5" y="2.4" width="11" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="8.8" width="11" height="4.8" rx="1.1" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="5" cy="4.8" r="0.7" fill="currentColor"/><circle cx="5" cy="11.2" r="0.7" fill="currentColor"/>`,
+  box: `<path d="M8 1.8l5.6 2.9v6.6L8 14.2l-5.6-2.9V4.7zM2.4 4.7L8 7.6l5.6-2.9M8 7.6v6.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>`,
   settings: `<path d="M6.40 3.37 L6.56 1.76 L9.44 1.76 L9.60 3.37 L10.15 3.60 L11.39 2.57 L13.43 4.61 L12.40 5.85 L12.63 6.40 L14.24 6.56 L14.24 9.44 L12.63 9.60 L12.40 10.15 L13.43 11.39 L11.39 13.43 L10.15 12.40 L9.60 12.63 L9.44 14.24 L6.56 14.24 L6.40 12.63 L5.85 12.40 L4.61 13.43 L2.57 11.39 L3.60 10.15 L3.37 9.60 L1.76 9.44 L1.76 6.56 L3.37 6.40 L3.60 5.85 L2.57 4.61 L4.61 2.57 L5.85 3.60Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.2"/>`,
   puzzle: `<path d="M6.2 3.2a1.4 1.4 0 1 1 2.6 0H12a1 1 0 0 1 1 1v2.9a1.4 1.4 0 1 1 0 2.6V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.7a1.4 1.4 0 1 0 0-2.6V4.2a1 1 0 0 1 1-1h3.2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>`,
   timer: `<circle cx="8" cy="9" r="5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M8 6.2V9l2 1.4M6.2 2h3.6M8 2v2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`,

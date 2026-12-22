@@ -2573,6 +2573,28 @@ body.is-dragging-space * {
   color: var(--muted);
 }
 
+.space-sandbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  cursor: pointer;
+}
+.space-sandbox[hidden] {
+  display: none;
+}
+.space-sandbox input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.space-sandbox-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dim);
+}
+
 .space-foot-msg {
   display: flex;
   align-items: center;

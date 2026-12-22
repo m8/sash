@@ -29,6 +29,7 @@ import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
+import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, paneRects, type PaneFrames } from "./ui/motion";
 import { viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
@@ -365,7 +366,17 @@ async function main() {
   };
 
   const removeSpaceWithCleanup = async (space: SpaceModel, killAddresses: string[]) => {
+    const box = sandboxRemovedWith(space);
     if (!(await guardUnsaved(store.docIds({ spaceId: space.id }), () => store.removeSpace(space.id)))) return;
+    if (box && space.machine) {
+      try {
+        await api.sandboxRemove(box, space.machine);
+      } catch (err) {
+        showToast(`Could not remove the container ${box}: ${String(err)}`, "error");
+      }
+      refreshHc();
+      return;
+    }
     if (killAddresses.length > 0) {
       await Promise.all(killAddresses.map((addr) => api.hcKill(addr).catch(() => {})));
       showToast(`Removed "${space.name}" and stopped ${killAddresses.length} session(s)`);
@@ -610,8 +621,9 @@ async function main() {
     openSpaceModal({
       homeDir,
       defaultMachine,
-      onSubmit: (name, machine, cwd) => {
-        store.addSpace(name, machine, cwd);
+      onSubmit: (name, machine, cwd, inNewSandbox) => {
+        const space = store.addSpace(name, machine, cwd);
+        if (inNewSandbox) void refreshHc().then(() => openNewTerminal(space));
         refreshAllSpaceRepos();
       },
     });

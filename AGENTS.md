@@ -9,7 +9,7 @@ Simplicity is the main feature. Keep one binary of about 9 MB and a small core. 
 - `src/main.ts` app shell and pane mounting; `src/store.ts` all state; `src/api.ts` one wrapper per Tauri command; `src/settings.ts` settings.
 - `src/panes/` terminal, editor and diff (Monaco, lazy), tab group, image; `src/ui/` sidebar, explorer, Ctrl+P, settings, shortcuts.
 - `src/extensions/sdk.ts` extension API; `builtins/` pdf, vim, quota, memory, tailscale.
-- `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
+- `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (Docker Spaces), `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
 
 Data flow: UI event → `store` mutation → `renderAll()`. Mounted terminals and editors are cached and moved, never rebuilt.
 

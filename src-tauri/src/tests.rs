@@ -1003,3 +1003,66 @@ git commit -q -m 'init'
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sandbox_names_fit_docker_and_hc() {
+    assert_eq!(sandbox_name("/home/dev/atlas"), "box-atlas");
+    assert_eq!(sandbox_name("/home/dev/My Project!"), "box-my-project");
+    assert_eq!(sandbox_name("/home/dev/日本"), "box-folder");
+    let long = sandbox_name(&format!("/home/dev/{}", "a".repeat(80)));
+    assert!(long.len() + "-12".len() <= 32 && is_sandbox_name(&long));
+    for bad in ["atlas", "box-", "box-a b", "box-a;rm", "--box", "box-A"] {
+        assert!(!is_sandbox_name(bad), "{bad}");
+    }
+}
+
+#[test]
+fn sandbox_never_gets_the_home_folder() {
+    for bad in ["/", "/home", "/home/dev", "/home/dev/a,b", "relative"] {
+        assert!(check_sandbox_folder(bad, "/home/dev").is_err(), "{bad}");
+    }
+    for ok in ["/home/dev/atlas", "/home/dev2", "/srv/x y"] {
+        assert!(check_sandbox_folder(ok, "/home/dev").is_ok(), "{ok}");
+    }
+}
+
+#[test]
+fn sandbox_mounts_one_folder_and_drops_rights() {
+    let args = sandbox_run_args("box-atlas", "/home/dev/atlas", "1000:1000");
+    let binds: Vec<_> = args.iter().filter(|a| a.contains("type=bind")).collect();
+    assert_eq!(binds, ["type=bind,source=/home/dev/atlas,target=/home/dev/atlas"]);
+    for pair in [["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["--user", "1000:1000"]] {
+        assert!(args.windows(2).any(|w| w == pair), "{pair:?}");
+    }
+    assert!(!args.iter().any(|a| a.contains("docker.sock") || a == "--privileged" || a == "-v"));
+}
+
+/// Needs Docker, the network at the first run, and a HOME of its own:
+/// `HOME=/tmp/x cargo test real_sandbox -- --ignored`
+#[test]
+#[ignore]
+fn real_sandbox_sees_one_folder_only() {
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let dir = home.join("Sandbox Check");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "inside").unwrap();
+    std::fs::write(home.join("secret.txt"), "outside").unwrap();
+    let path = dir.to_str().unwrap();
+
+    let sb = create_sandbox(path).unwrap();
+    assert_eq!(create_sandbox(path).unwrap().machine, sb.machine, "the same folder keeps its container");
+    let sh = |script: &str| {
+        run_cmd(&find_hc(), &["exec", "--on", &sb.machine, "--", "sh", "-lc", script, "sh", path].map(String::from))
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_eq!(sh(r#"cat "$1/a.txt""#).unwrap(), "inside");
+        assert!(sh(r#"cat "$1/../secret.txt""#).is_err());
+        assert!(sh("ls /var/run/docker.sock").is_err());
+        sh(r#"echo new > "$1/b.txt""#).unwrap();
+        assert!(sh("command -v claude && command -v codex && command -v git").is_ok());
+    }));
+    remove_sandbox(&sb.machine, &sb.machine).unwrap();
+    result.unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "new\n");
+    assert!(run_cmd("docker", &["container", "inspect", &sb.machine].map(String::from)).is_err());
+}
