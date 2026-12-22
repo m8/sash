@@ -243,17 +243,6 @@ pub(crate) async fn hc_update_cli() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn hc_terminal_label(
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
-    address: String,
-    labels: HashMap<String, String>,
-) -> Result<Value, String> {
-    validate_non_flag(&address, "terminal address")?;
-    hc_rpc(app, &hc_client, "terminal.label", serde_json::json!({ "terminal": address, "labels": labels }), 8).await
-}
-
-#[tauri::command]
 pub(crate) async fn hc_terminal_keep(
     app: AppHandle,
     hc_client: State<'_, HcClient>,

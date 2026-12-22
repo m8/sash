@@ -37,10 +37,56 @@ describe("Space rows", () => {
     show(agent("t1", "working", { title: "fix the count" }));
     expect(row().querySelector(".space-swatch.working")).not.toBeNull();
     expect(row().querySelector(".space-news")!.textContent).toBe("fix the count");
+    const cls = row().className;
     show(agent("t1", "done"));
     expect(row().querySelector(".space-news")!.textContent).toBe("Finished just now");
     store.selectSpace(a.id);
     bar.render();
-    expect(row().querySelector(".space-swatch.done, .space-news")).toBeNull(); // in the same draw, not the next one
+    expect(row().querySelector(".space-swatch.done")).toBeNull(); // in the same draw, not the next one
+    // The second line stays, so the row keeps its height.
+    expect(row().querySelector(".space-news.quiet")!.textContent).toBe("~/atlas");
+    expect(row().className).toBe(`${cls} active`);
+    store.setHcData([], []);
+  });
+
+  it("a click goes to the agent that waits, and the menu opens and stops agents", () => {
+    const sp = store.addSpace("cedar", null, "/home/dev/cedar");
+    store.openTerminalPane({ spaceId: sp.id, title: "Claude", address: "c1", machine: null, cwd: "/home/dev/cedar", isAgent: true });
+    const first = store.activeView()!.id;
+    store.createView(sp.id, "View 2"); // now the View used last
+    const second = store.activeView()!.id;
+    const onKillSession = vi.fn();
+    const onPeekAgent = vi.fn();
+    const bar = createSidebar({ onKillSession, onPeekAgent } as unknown as Parameters<typeof createSidebar>[0]);
+    const row = () => bar.el.querySelector<HTMLElement>(`[data-space-id="${sp.id}"]`)!;
+    const show = (...t: HcTerminal[]) => {
+      store.setHcData(t, []);
+      bar.render();
+    };
+    show(agent("c1", "working"));
+    row().click();
+    expect(store.activeView()!.id).toBe(second);
+    show(agent("c1", "blocked", { title: "ask me" }));
+    row().click();
+    expect(store.activeView()!.id).toBe(first);
+    expect(onPeekAgent).not.toHaveBeenCalled();
+
+    // One that no View shows opens in the peek window.
+    const loose = agent("c2", "blocked", { cwd: "/home/dev/cedar" });
+    show(loose);
+    row().click();
+    expect(onPeekAgent).toHaveBeenCalledWith(expect.objectContaining({ address: "c2" }));
+
+    show(agent("c1", "working", { title: "ask me" }));
+    const pick = (text: string) => {
+      row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === text)!.click();
+    };
+    store.selectView(second);
+    pick("Open claude: ask me");
+    expect(store.activeView()!.id).toBe(first);
+    pick("Stop claude: ask me");
+    expect(onKillSession).toHaveBeenCalledWith(expect.objectContaining({ address: "c1" }));
+    store.setHcData([], []);
   });
 });

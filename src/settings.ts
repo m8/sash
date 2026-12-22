@@ -24,7 +24,6 @@ export interface WorkbenchSettings {
   showHiddenDefault: boolean;
   explorerOverlay: boolean;
   explorerSort: ExplorerSort;
-  confirmKillWorkingAgent: boolean;
   autoReloadOnBuild: boolean;
   autoOpenAuthUrl: boolean;
   notifyOnAgentAttention: boolean;
@@ -55,7 +54,6 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   showHiddenDefault: false,
   explorerOverlay: false,
   explorerSort: "name",
-  confirmKillWorkingAgent: true,
   autoReloadOnBuild: true,
   autoOpenAuthUrl: false,
   notifyOnAgentAttention: true,

@@ -197,16 +197,8 @@ body.is-resizing .explorer-body {
   padding: 0;
 }
 
-.section-count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--dim);
-  margin-left: 5px;
-  margin-right: auto;
-}
-
 .rail-spaces {
-  flex: 1.25;
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 8px 6px;
@@ -417,7 +409,7 @@ body.is-dragging-space * {
   user-select: none !important;
 }
 
-/* The agents of a Space: the square takes the colors of the agent list, and one line of text is under the name. */
+/* The agents of a Space: the square shows their state, and one line of text is under the name. */
 .space-swatch {
   width: 9px;
   height: 9px;
@@ -450,7 +442,7 @@ body.is-dragging-space * {
   border-color: var(--accent);
 }
 
-.space-row.has-news {
+.space-row.two-line {
   height: 42px;
 }
 
@@ -462,6 +454,10 @@ body.is-dragging-space * {
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
+}
+
+.space-news.quiet {
+  color: var(--dim);
 }
 
 /* The buttons of a machine appear when they are needed. */
@@ -488,30 +484,11 @@ body.is-dragging-space * {
   flex-shrink: 0;
 }
 
-/* Global Agents monitor (bottom of left rail) */
-.rail-agents {
-  flex: 1;
-  min-height: 120px;
-  display: flex;
-  flex-direction: column;
-}
-
-.rail-agents.collapsed {
-  flex: 0 0 auto !important;
-  min-height: 0;
-  border-top: 1px solid var(--border);
-}
-
-.rail-agents.collapsed .rail-agents-list {
-  display: none;
-}
-
-.rail-agents-head,
 .rail-quota-head {
   cursor: pointer;
 }
 
-/* Memory section at the bottom of the rail (below Agents): the shared agent memory folder as a tree */
+/* Memory section at the bottom of the rail: the shared agent memory folder as a tree */
 .rail-memory {
   flex-shrink: 0;
   display: flex;
@@ -583,210 +560,10 @@ body.is-dragging-space * {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-/* Drag handle above Agents: the visible line is the old border-top. */
-.rail-split {
-  height: 5px;
-  margin-bottom: -4px;
-  flex-shrink: 0;
-  cursor: row-resize;
-  border-top: 1px solid var(--border);
-  position: relative;
-  z-index: 5;
-  transition: background 0.12s, border-color 0.12s;
-}
-
-.rail-split:hover,
-.rail-split.dragging {
-  background: rgba(74, 107, 138, 0.45);
-  border-top-color: var(--border-focus);
-}
-
-.rail-agents-head {
-  height: 32px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 8px 0 12px;
-}
-
-.rail-agents-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.agent-group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 6px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-  user-select: none;
-}
-
-.agent-group-head.clickable {
-  cursor: pointer;
-  border-radius: 5px;
-}
-
-.agent-group-head.clickable:hover {
-  color: var(--fg);
-}
-
-.agent-group-head.blocked .ag-title {
-  color: var(--red);
-}
-
-.agent-group-head.working .ag-title {
-  color: var(--yellow);
-}
-
-.agent-group-head.done .ag-title,
-.agent-group-head.finished .ag-title {
-  color: var(--muted);
-}
-
 .ag-count {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 500;
-  color: var(--dim);
-}
-
-.ag-chev {
-  margin-left: auto;
-  display: inline-flex;
-  color: var(--dim);
-}
-
-.agent-row {
-  height: 29px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 7px;
-  border-radius: 6px;
-  cursor: pointer;
-  min-width: 0;
-}
-
-/* Agent rows: the same light hover as Space rows; no color for the selected agent. */
-.agent-row.offline {
-  opacity: 0.6;
-}
-
-.agent-row:hover {
-  background: var(--hover);
-}
-
-.agent-brand {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  flex-shrink: 0;
-}
-
-.agent-inline {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  overflow: hidden;
-}
-
-.agent-name {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--bright);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex-shrink: 1;
-}
-
-.agent-sub {
-  font-size: 11px;
-  color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex-shrink: 2;
-}
-
-.agent-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.agent-age {
-  font-size: 11px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.agent-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.agent-dot.working {
-  background: var(--yellow);
-  box-shadow: 0 0 6px rgba(229, 192, 123, 0.55);
-}
-
-.agent-dot.blocked {
-  background: var(--red);
-  box-shadow: 0 0 6px rgba(224, 108, 117, 0.55);
-}
-
-.agent-dot.done {
-  background: var(--accent);
-  box-shadow: 0 0 6px rgba(88, 166, 255, 0.5);
-}
-
-.agent-dot.finished {
-  background: var(--muted);
-  opacity: 0.65;
-}
-
-.agent-dot.idle {
-  background: transparent;
-  border: 1.5px solid var(--dim);
-}
-
-.agent-kill {
-  display: none;
-  width: 18px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.agent-kill:hover {
-  color: var(--red);
-  background: rgba(224, 108, 117, 0.16);
-}
-
-.agent-row:hover .agent-kill {
-  display: inline-flex;
-}
-
-.rail-empty {
-  padding: 8px 8px;
-  font-size: 11.5px;
   color: var(--dim);
 }
 
@@ -3764,23 +3541,6 @@ body.is-dragging-pane * {
 
 .reload-banner-msg {
   font-weight: 500;
-}
-
-/* --- Per-View Agents robot icon + count pill --- */
-
-
-
-
-
-.agent-count-pill {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 9px;
-  background: var(--hover);
-  color: var(--muted);
-  border: 1px solid var(--border);
 }
 
 /* --- Multi-repo / submodule Source Control picker --- */

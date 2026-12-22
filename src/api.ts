@@ -281,8 +281,6 @@ export const api = {
   hcKill: (address: string) => invoke<void>("hc_kill", { address }),
   hcInterrupt: (address: string) => invoke<void>("hc_interrupt", { address }),
   hcLiveCwd: (address: string) => invoke<string>("hc_live_cwd", { address }),
-  hcTerminalLabel: (address: string, labels: Record<string, string>) =>
-    invoke<unknown>("hc_terminal_label", { address, labels }),
   hcTerminalKeep: (address: string, keep: boolean) =>
     invoke<unknown>("hc_terminal_keep", { address, keep }),
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),

@@ -54,12 +54,9 @@ describe("XSS & HTML sanitization hardening", () => {
       onNewSpace: vi.fn(),
       onEditSpace: vi.fn(),
       onRemoveSpace: vi.fn(),
-      onPinSessionSpace: vi.fn(),
       onNewTerminal: vi.fn(),
       onNewAgent: vi.fn(),
-      onOpenAgent: vi.fn(),
       onKillSession: vi.fn(),
-      onInterruptAgent: vi.fn(),
       onOpenSettings: vi.fn(),
     });
     document.body.appendChild(sidebar.el);
@@ -70,7 +67,7 @@ describe("XSS & HTML sanitization hardening", () => {
     expect(sidebar.el.innerHTML).not.toContain('onmouseover="window.__pwn');
     expect(sidebar.el.textContent).toContain(xss);
 
-    // Per-View Agents grouping: attach 2 agents to the same view -> renders 1 robot row for that view
+    // Two agents in one Space: the row shows the more urgent state
     const view = store.viewsInSpace(sp.id)[0];
     store.openTerminalPane({
       spaceId: sp.id,
@@ -98,11 +95,9 @@ describe("XSS & HTML sanitization hardening", () => {
       [{ name: "dev", state: "connected" }],
     );
     sidebar.render();
-    const agentRows = sidebar.el.querySelectorAll(".rail-agents-list .agent-row");
-    expect(agentRows.length).toBe(1);
-    expect(agentRows[0].querySelector(".agent-dot.working")).not.toBeNull(); // state dot, no robot icon
-    expect(sidebar.el.querySelector(".agent-group-head")).toBeNull(); // no Working/Finished/Idle headers
-    expect(agentRows[0].querySelector(".agent-count-pill")?.textContent).toBe("1/2");
+    const row = sidebar.el.querySelector(`[data-space-id="${sp.id}"]`)!;
+    expect(row.querySelector(".space-swatch.working")).not.toBeNull();
+    expect(sidebar.el.querySelectorAll("img, script").length).toBe(0);
 
     // Clean up test panes & restore baseline space state
     for (const pid of Object.keys(view.panes)) store.closePane(view.id, pid);

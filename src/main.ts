@@ -29,7 +29,7 @@ import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
 import { viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
-import { createExplorer, rootLoadMessage } from "./ui/explorer";
+import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
 import { guardUnsaved } from "./ui/unsaved_guard";
 import { unsavedDocs } from "./panes/unsaved";
@@ -625,20 +625,6 @@ async function main() {
     });
   };
 
-  const pinSessionAsSpace = (term: HcTerminal) => {
-    if (!term.cwd) return;
-    const host = machineOf(term.address);
-    const norm = term.cwd.replace(/\/+$/, "") || "/";
-    // A finished session's folder may be gone; a Space must point at a folder that exists.
-    void api.listDir(norm, host).then(
-      () => {
-        store.addSpace(basename(norm), host, norm);
-        refreshAllSpaceRepos();
-      },
-      (err) => showToast(`Cannot pin ${norm}: ${rootLoadMessage(String(err), norm, host)}`, "error"),
-    );
-  };
-
   const openSettings = (
     tab: Parameters<typeof toggleSettingsModal>[0] = "behavior",
     extra?: { focusAddMachine?: boolean },
@@ -663,18 +649,11 @@ async function main() {
     onNewSpace: openNewSpaceDialog,
     onEditSpace: openEditSpaceDialog,
     onRemoveSpace: removeSpaceWithCleanup,
-    onPinSessionSpace: pinSessionAsSpace,
     onNewTerminal: (space, dir) => openNewTerminal(space, { dir }),
     onNewAgent: (space, cmd, label, dir) => openNewAgent(space, cmd, label, dir),
-    onOpenAgent: openExistingAgent,
     onKillSession: killSession,
-    onInterruptAgent: interruptAgent,
     onPeekAgent: (term) => peekTerminal(term),
-    onParkPane: parkPane,
     onOpenWorktrees: openWorktreesDialog,
-    onRefreshHc: () => {
-      void refreshHc();
-    },
     onReconnectMachine: (machine) => {
       void reconnectMachine(machine, true);
     },

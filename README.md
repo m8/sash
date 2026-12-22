@@ -25,7 +25,7 @@ Simplicity is the main feature. Herdr keeps agents running. VS Code shows files 
 
 ## Agents that keep running
 
-The agent list comes from Herdr. It runs your agents in a background process on your own machines, so closing the window stops nothing. Each agent shows its state, on this computer and on every SSH machine.
+Herdr runs your agents in a background process on your own machines, so closing the window stops nothing. Each agent shows its state, on this computer and on every SSH machine.
 
 ```
 $ hc ls

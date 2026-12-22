@@ -13,16 +13,6 @@ describe("window chrome", () => {
   });
 });
 
-// Agent rows: hover like Space rows, but no color change when an agent is selected.
-describe("agent rows", () => {
-  it("hover like Space rows, have no selected background, and keep the state dot visible", () => {
-    const css = readFileSync(resolve(__dirname, "../style.css"), "utf8");
-    expect(css).toMatch(/\.agent-row:hover\s*\{\s*background: var\(--hover\);\s*\}/);
-    expect(css).not.toMatch(/\.agent-row\.active\s*\{/);
-    expect(css).not.toMatch(/\.agent-row:hover \.agent-dot\s*\{/);
-  });
-});
-
 describe("explorer root error", () => {
   // Regression: a deleted folder on a connected machine was reported as "devbox unreachable".
   it("says the folder is missing instead of unreachable", () => {

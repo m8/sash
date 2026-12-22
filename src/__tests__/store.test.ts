@@ -16,7 +16,7 @@ import { applyFileIconTheme, FILE_ICON_THEMES } from "../theme";
 import { createScrollStrip, revealOffset } from "../ui/scroll_strip";
 import { scoreFileCandidate, scoreNamedItem, WEAK_MAX, wordPrefixMatch } from "../ui/quick_open";
 import { isGlobalShortcut, smartNavigate, closeDocTabOnKey } from "../ui/shortcuts";
-import { classifyViewAgentStage, cleanAgentTitle } from "../ui/sidebar";
+import { cleanAgentTitle } from "../ui/sidebar";
 
 function makeHerdrPayload(
   spaces: Array<{ id: string; name: string; folder: string; machine?: string | null }>,
@@ -430,59 +430,6 @@ describe("Store state, layout invariants & Herdr sync race protection", () => {
     expect(wordPrefixMatch("quop", "quick_open.ts")).toEqual([0, 1, 6, 7]);
     expect(wordPrefixMatch("notes", "window_chrome.test.ts")).toBeNull();
     expect(scoreFileCandidate("wichr", "src/__tests__/window_chrome.test.ts")).toBeGreaterThan(WEAK_MAX);
-  });
-
-  it("classifyViewAgentStage groups agents into Working, Finished (0-60m or unread), and Idle (>60m)", () => {
-    const now = 10_000_000;
-    // Working takes top priority
-    expect(
-      classifyViewAgentStage({ workingCount: 1, hasUnreadDone: false, hasAnyFinished: true, latestTs: now, now }),
-    ).toBe("working");
-    // Unread finished stays in Finished even if older than 60m
-    expect(
-      classifyViewAgentStage({
-        workingCount: 0,
-        hasUnreadDone: true,
-        hasAnyFinished: true,
-        latestTs: now - 120 * 60_000,
-        now,
-      }),
-    ).toBe("finished");
-    // Seen finished within 0-60m stays in Finished
-    expect(
-      classifyViewAgentStage({
-        workingCount: 0,
-        hasUnreadDone: false,
-        hasAnyFinished: true,
-        latestTs: now - 25 * 60_000,
-        now,
-      }),
-    ).toBe("finished");
-    // Seen finished > 60m ages into Idle
-    expect(
-      classifyViewAgentStage({
-        workingCount: 0,
-        hasUnreadDone: false,
-        hasAnyFinished: true,
-        latestTs: now - 61 * 60_000,
-        now,
-      }),
-    ).toBe("idle");
-    // Fresh idle agent with no finished turns -> Idle
-    expect(
-      classifyViewAgentStage({ workingCount: 0, hasUnreadDone: false, hasAnyFinished: false, latestTs: now, now }),
-    ).toBe("idle");
-    // Blocked agent takes top priority above working
-    expect(
-      classifyViewAgentStage({
-        hasBlocked: true,
-        workingCount: 2,
-        hasUnreadDone: true,
-        hasAnyFinished: true,
-        latestTs: now,
-        now,
-      }),
-    ).toBe("blocked");
   });
 
   it("cleanAgentTitle strips spinners/status marks and ignores paths or redundant agent names", () => {

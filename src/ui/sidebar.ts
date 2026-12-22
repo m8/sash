@@ -1,12 +1,10 @@
 import {
   agentShortName,
   api,
-  basename,
   isAgentTerminal,
-  machineOf,
   type HcTerminal,
 } from "../api";
-import { store, type SpaceModel, type ViewModel } from "../store";
+import { store, type SpaceModel } from "../store";
 import { settings } from "../settings";
 import { choiceDialog, confirmDialog, promptDialog, showToast } from "./dialogs";
 import { escapeHtml } from "./html";
@@ -56,16 +54,11 @@ export interface SidebarCallbacks {
   onNewSpace: (defaultMachine: string | null) => void;
   onEditSpace: (space: SpaceModel) => void;
   onRemoveSpace: (space: SpaceModel, killAddresses: string[]) => void;
-  onPinSessionSpace: (term: HcTerminal) => void;
   onNewTerminal: (space: SpaceModel, dir?: "row" | "col") => void;
   onNewAgent: (space: SpaceModel, cmd: string, label: string, dir?: "row" | "col") => void;
-  onOpenAgent: (term: HcTerminal, dir?: "row" | "col") => void;
-  onKillSession: (term: HcTerminal, skipConfirm?: boolean) => void;
-  onInterruptAgent: (term: HcTerminal) => void;
+  onKillSession: (term: HcTerminal) => void;
   onPeekAgent?: (term: HcTerminal) => void;
-  onParkPane?: (viewId: string, paneId: string) => void;
   onOpenWorktrees?: (space: SpaceModel) => void;
-  onRefreshHc?: () => void;
   onReconnectMachine?: (machine: string) => void;
   onOpenSettings: (tab?: SettingsTab, opts?: { focusAddMachine?: boolean }) => void;
 }
@@ -78,26 +71,6 @@ const AGENT_PRESETS: Array<{ label: string; cmd: string }> = [
   { label: "OpenCode", cmd: "opencode" },
 ];
 
-const RECENT_FINISHED_WINDOW_MS = 60 * 60_000;
-
-export type AgentStage = "blocked" | "working" | "finished" | "idle";
-
-export function classifyViewAgentStage(opts: {
-  hasBlocked?: boolean;
-  workingCount: number;
-  hasUnreadDone: boolean;
-  hasAnyFinished: boolean;
-  latestTs: number;
-  now: number;
-}): AgentStage {
-  if (opts.hasBlocked) return "blocked";
-  if (opts.workingCount > 0) return "working";
-  if (opts.hasUnreadDone) return "finished";
-  if (opts.hasAnyFinished && opts.latestTs > 0 && opts.now - opts.latestTs < RECENT_FINISHED_WINDOW_MS) {
-    return "finished";
-  }
-  return "idle";
-}
 
 export interface SpaceNews {
   stage: "blocked" | "working" | "done";
@@ -178,7 +151,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
   let activeMenu: HTMLDivElement | null = null;
   const collapsedMachines = new Set<string>();
   let hiddenSpacesCollapsed = true;
-  let detachedCollapsed = true;
   let isDraggingSpace = false;
   let suppressSpaceClickUntil = 0;
   const seenTurns = loadJsonMap<number>(SEEN_TURNS_KEY);
@@ -199,6 +171,23 @@ export function createSidebar(cbs: SidebarCallbacks) {
     }
     if (dirty) saveJsonMap(SEEN_TURNS_KEY, seenTurns);
   };
+
+  /** Agents by Space, from the last draw. */
+  let agentsOfSpace = new Map<string, HcTerminal[]>();
+
+  /** Shows the agent in its View. One that is not open anywhere is shown in the peek window. */
+  const goToAgent = (term: HcTerminal) => {
+    markAgentsSeen([term]);
+    for (const view of store.state.views) {
+      const pane = Object.values(view.panes).find((p) => p.type === "terminal" && p.address === term.address);
+      if (!pane) continue;
+      store.selectView(view.id);
+      store.focusPane(view.id, pane.id);
+      return;
+    }
+    cbs.onPeekAgent?.(term);
+  };
+
   /** Sections added by extensions, by id. */
   const extSections = new Map<string, RailSectionInstance>();
   const closeMenu = () => {
@@ -293,7 +282,19 @@ export function createSidebar(cbs: SidebarCallbacks) {
     addItem("New Agent…", () => showAgentLauncher(anchor, space));
     addItem("New Shell", () => cbs.onNewTerminal(space));
 
-    // 2. Customize Space
+    // 2. The agents that run here
+    const running = (agentsOfSpace.get(space.id) ?? []).filter((t) => !t.offline);
+    const agentLabel = (t: HcTerminal) => {
+      const agent = agentShortName(t.agent);
+      const task = cleanAgentTitle(t.title || t.status_msg, agent);
+      const text = task ? `${agent}: ${task}` : agent;
+      return text.length > 32 ? `${text.slice(0, 31)}…` : text;
+    };
+    addSep();
+    for (const t of running) addItem(`Open ${agentLabel(t)}`, () => goToAgent(t));
+    for (const t of running) addItem(`Stop ${agentLabel(t)}`, () => cbs.onKillSession(t), "danger");
+
+    // 3. Customize Space
     addSep();
     addItem("Rename…", async () => {
       const next = await promptDialog({
@@ -308,7 +309,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
       addItem("Worktrees…", () => cbs.onOpenWorktrees?.(space));
     }
 
-    // 3. Pin, Visibility & Remove
+    // 4. Pin, Visibility & Remove
     const visibleSpaceCount = store.state.spaces.filter((s) => !s.hidden).length;
     const canToggleHide = Boolean(space.hidden) || visibleSpaceCount > 1;
     const canRemove = store.state.spaces.length > 1;
@@ -382,108 +383,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
     activeMenu = menu;
   };
 
-  const showViewAgentMenu = (
-    x: number,
-    y: number,
-    view: ViewModel,
-    items: Array<{ paneId: string; term: HcTerminal }>,
-  ) => {
-    closeMenu();
-    const { el: menu, item: addItem } = createMenu(closeMenu, {
-      left: Math.min(x, window.innerWidth - 215),
-      top: Math.min(y, window.innerHeight - 240),
-    });
-
-    addItem(`Open View "${view.name}"`, () => {
-      markAgentsSeen(items.map((i) => i.term));
-      store.selectView(view.id);
-    });
-
-    for (const { paneId, term } of items) {
-      const prov = agentShortName(term.agent);
-      const st = term.status === "working" ? "working" : term.status === "blocked" ? "blocked" : "idle";
-      addItem(`Focus ${prov} (${st})`, () => {
-        markAgentsSeen([term]);
-        store.selectView(view.id);
-        store.focusPane(view.id, paneId);
-      });
-    }
-
-    const workingItems = items.filter(
-      (i) => i.term.status === "working" || i.term.status === "blocked",
-    );
-    if (workingItems.length > 0) {
-      addItem(
-        workingItems.length === 1
-          ? `Interrupt ${agentShortName(workingItems[0].term.agent)}`
-          : `Interrupt ${workingItems.length} working agents`,
-        () => {
-          for (const i of workingItems) cbs.onInterruptAgent(i.term);
-        },
-      );
-    }
-
-    if (items.length === 1) {
-      const single = items[0];
-      const isPinned = Boolean(single.term.labels?.["herdr.pinned"]);
-      addItem(isPinned ? "Unpin Agent" : "Pin Agent", async () => {
-        await api
-          .hcTerminalLabel(single.term.address, { "herdr.pinned": isPinned ? "" : "1" })
-          .catch(() => {});
-        cbs.onRefreshHc?.();
-      });
-      if (cbs.onParkPane) {
-        addItem("Send to Background (Park)", () => cbs.onParkPane?.(view.id, single.paneId));
-      }
-      addItem("Copy Address", () => api.clipboardWrite(single.term.address));
-      addItem("Kill Agent", () => cbs.onKillSession(single.term), "danger");
-    } else if (items.length > 1) {
-      addItem(`Kill all ${items.length} agents in view`, async () => {
-        const ok = await confirmDialog({
-          title: `Kill ${items.length} Agents`,
-          message: `Stop all ${items.length} running agents in "${view.name}"?`,
-          confirmLabel: `Kill ${items.length}`,
-          danger: true,
-        });
-        if (!ok) return;
-        for (const i of items) cbs.onKillSession(i.term, true);
-      }, "danger");
-    }
-
-    document.body.appendChild(menu);
-    activeMenu = menu;
-  };
-
-  const showAgentMenu = (x: number, y: number, term: HcTerminal) => {
-    closeMenu();
-    const { el: menu, item: addItem } = createMenu(closeMenu, {
-      left: Math.min(x, window.innerWidth - 195),
-      top: Math.min(y, window.innerHeight - 210),
-    });
-
-    const isPinned = Boolean(term.labels?.["herdr.pinned"]);
-    if (cbs.onPeekAgent) {
-      addItem("Quick Peek", () => cbs.onPeekAgent?.(term));
-    }
-    addItem("Open in Split Right", () => cbs.onOpenAgent(term, "row"));
-    addItem("Open in Split Down", () => cbs.onOpenAgent(term, "col"));
-    addItem(isPinned ? "Unpin Agent" : "Pin Agent", async () => {
-      await api
-        .hcTerminalLabel(term.address, { "herdr.pinned": isPinned ? "" : "1" })
-        .catch(() => {});
-      cbs.onRefreshHc?.();
-    });
-    if (term.cwd && !store.matchSpaceForTerminal(term)) {
-      addItem("Pin Folder as Space", () => cbs.onPinSessionSpace(term));
-    }
-    addItem("Interrupt Agent", () => cbs.onInterruptAgent(term));
-    addItem("Copy Address", () => api.clipboardWrite(term.address));
-    addItem("Kill Agent", () => cbs.onKillSession(term), "danger");
-
-    document.body.appendChild(menu);
-    activeMenu = menu;
-  };
-
   // --- Top header (40px, aligned with top View bar, draggable) ---
   const topHead = h("div", "rail-top-head");
   topHead.setAttribute("data-tauri-drag-region", "");
@@ -497,28 +396,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
   // --- Spaces grouped by machine ---
   const spacesScroll = h("div", "rail-spaces");
-
-  // --- Global Agents section at bottom (Herdr-style: Working / Idle) ---
-  const agentsSec = h("div", "rail-agents");
-
-  const agentsHead = h("div", "rail-agents-head");
-  const agentsTitle = h("span", "rail-title", { textContent: "Agents" });
-  const agentsCount = h("span", "section-count");
-  const newAgentBtn = h("button", "icon-btn section-add", {
-    innerHTML: uiIcon("plus", 13),
-    title: "Launch AI agent in active space",
-  });
-  newAgentBtn.onclick = (e) => {
-    e.stopPropagation();
-    showAgentLauncher(newAgentBtn, store.activeSpace());
-  };
-  // Clicking the header collapses Agents to this header at the bottom (like Quotas).
-  const AGENTS_COLLAPSED_KEY = "workbench.agentsCollapsed";
-  const agentsChev = h("button", "icon-btn section-add", { type: "button" });
-  agentsHead.append(agentsTitle, agentsCount, newAgentBtn, agentsChev);
-
-  const agentsList = h("div", "rail-agents-list");
-  agentsSec.append(agentsHead, agentsList);
 
   // --- Footer ---
   const foot = h("div", "rail-bottom");
@@ -609,65 +486,11 @@ export function createSidebar(cbs: SidebarCallbacks) {
   footActions.append(settingsBtn, collapseBtn);
   foot.append(hostStatus, footActions);
 
-  // Drag handle between Spaces and Agents: sets the Agents height (double-click resets).
-  const AGENTS_H_KEY = "workbench.agentsHeight";
-  const agentsSplit = h("div", "rail-split", { title: "Drag to resize · double-click to reset" });
-  const applyAgentsHeight = (h: number | null) => {
-    agentsSec.style.flex = h === null ? "" : `0 0 ${h}px`;
-  };
-  const savedAgentsH = Number(localStorage.getItem(AGENTS_H_KEY));
-  if (savedAgentsH > 0) applyAgentsHeight(savedAgentsH);
+  el.append(topHead, spacesScroll, foot);
 
-  let agentsCollapsed = localStorage.getItem(AGENTS_COLLAPSED_KEY) === "1";
-  const applyAgentsCollapsed = () => {
-    agentsSec.classList.toggle("collapsed", agentsCollapsed);
-    agentsSplit.style.display = agentsCollapsed ? "none" : "";
-    agentsChev.innerHTML = uiIcon(agentsCollapsed ? "chevronRight" : "chevronDown", 11);
-    agentsChev.title = agentsCollapsed ? "Expand agents" : "Collapse agents";
-  };
-  agentsHead.onclick = () => {
-    agentsCollapsed = !agentsCollapsed;
-    localStorage.setItem(AGENTS_COLLAPSED_KEY, agentsCollapsed ? "1" : "0");
-    applyAgentsCollapsed();
-  };
-  applyAgentsCollapsed();
-  agentsSplit.addEventListener("mousedown", (ev) => {
-    if (ev.button !== 0) return;
-    ev.preventDefault();
-    const startY = ev.clientY;
-    const startH = agentsSec.getBoundingClientRect().height;
-    const maxH = Math.max(120, el.getBoundingClientRect().height - 160);
-    let latestH = startH;
-    agentsSplit.classList.add("dragging");
-    document.body.style.cursor = "row-resize";
-    const onMove = (m: MouseEvent) => {
-      latestH = Math.round(Math.min(maxH, Math.max(120, startH - (m.clientY - startY))));
-      applyAgentsHeight(latestH);
-    };
-    const onUp = () => {
-      agentsSplit.classList.remove("dragging");
-      document.body.style.cursor = "";
-      localStorage.setItem(AGENTS_H_KEY, String(latestH));
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-  });
-  agentsSplit.addEventListener("dblclick", () => {
-    localStorage.removeItem(AGENTS_H_KEY);
-    applyAgentsHeight(null);
-  });
-
-  el.append(topHead, spacesScroll, agentsSplit, agentsSec, foot);
-
-  // Bottom sections (Agents and those of extensions) are reordered by dragging their headers.
+  // Bottom sections (from extensions) are reordered by dragging their headers.
   const SECTION_ORDER_KEY = "workbench.railSectionOrder";
-  const sections = new Map<string, HTMLElement>([
-    ["agents", agentsSec],
-  ]);
+  const sections = new Map<string, HTMLElement>();
   const applySectionOrder = (order: string[]) => {
     const known = order.filter((id) => sections.has(id));
     for (const id of sections.keys()) if (!known.includes(id)) known.push(id);
@@ -753,7 +576,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
       window.addEventListener("blur", onBlur);
     });
   };
-  for (const [id, sec] of sections) wireSection(id, sec);
 
   // Extensions add and remove their sections while the app runs.
   const failedSections = new Set<string>();
@@ -797,9 +619,8 @@ export function createSidebar(cbs: SidebarCallbacks) {
     const live = st.terminals.filter((t) => t.state === "live");
     const agents = live.filter(isAgentTerminal);
 
-    // Which agents have news, before the Space rows and the agent list show it.
+    // Which agents have news, before the Space rows show it.
     const activeView = store.activeView();
-    const activeViewId = activeView?.id ?? null;
 
     let seenDirty = false;
     let actDirty = false;
@@ -870,7 +691,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     for (const v of st.views) {
       for (const p of Object.values(v.panes)) if (p.type === "terminal" && p.address) viewSpaceOf.set(p.address, v.spaceId);
     }
-    const agentsOfSpace = new Map<string, HcTerminal[]>();
+    agentsOfSpace = new Map();
     for (const a of agents) {
       const spaceId = viewSpaceOf.get(a.address) ?? store.matchSpaceForTerminal(a)?.id;
       if (spaceId) agentsOfSpace.set(spaceId, [...(agentsOfSpace.get(spaceId) ?? []), a]);
@@ -982,14 +803,16 @@ export function createSidebar(cbs: SidebarCallbacks) {
             const repo = st.spaceStatus[sp.id];
 
             const news = newsOf(sp);
-            const row = h("div", `space-row${news ? " has-news" : ""}${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
+            // The second line is always there, so a row keeps its height when an agent starts.
+            const quiet = repo?.missing ? "Folder missing" : repo?.branch || sp.cwd.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~");
+            const row = h("div", `space-row two-line${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
             row.dataset.spaceId = sp.id;
             row.dataset.hostKey = hostKey;
             if (sp.pinned) row.dataset.pinned = "1";
             row.title = `${repo?.missing ? "Folder missing (moved or deleted). Right-click: Edit or Remove.\n" : ""}${sp.machine ?? "local"}:${sp.cwd}${repo?.branch ? ` (${repo.branch})` : ""}\nClick: switch · Drag: reorder · Right-click: pin & menu`;
             row.innerHTML = `
               <span class="space-swatch ${news?.stage ?? ""}"></span>
-              <span class="label">${escapeHtml(sp.name)}${news ? `<span class="space-news">${escapeHtml(news.text)}</span>` : ""}</span>
+              <span class="label">${escapeHtml(sp.name)}<span class="space-news${news ? "" : " quiet"}">${escapeHtml(news?.text ?? quiet)}</span></span>
               ${news && news.count > 1 ? `<span class="space-ahead" title="${news.count} agents are working, waiting or finished">${news.count}</span>` : ""}
               ${repo?.ahead ? `<span class="space-ahead" title="${repo.ahead} commit${repo.ahead === 1 ? "" : "s"} not pushed yet">↑${repo.ahead}</span>` : ""}
               ${sp.pinned ? `<span class="space-pin" title="Pinned">${uiIcon("pin", 10)}</span>` : ""}
@@ -997,6 +820,10 @@ export function createSidebar(cbs: SidebarCallbacks) {
             row.onclick = () => {
               if (Date.now() < suppressSpaceClickUntil) return;
               store.selectSpace(sp.id);
+              const waiting = (agentsOfSpace.get(sp.id) ?? []).find(
+                (t) => !t.offline && (t.status === "blocked" || t.status === "error"),
+              );
+              if (waiting) goToAgent(waiting);
             };
             row.oncontextmenu = (e) => {
               e.preventDefault();
@@ -1146,336 +973,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     }
 
     // 2. Per-View Agents monitor grouped into Working / Done (unread) / Idle (+ Detached hc agents)
-    const agentByAddr = new Map<string, HcTerminal>();
-    for (const a of agents) agentByAddr.set(a.address, a);
-
-    const childrenByParent = new Map<string, HcTerminal[]>();
-    for (const t of live) {
-      if (!t.parent) continue;
-      const tHost = machineOf(t.address);
-      const parentAddr = t.parent.includes("/") || !tHost ? t.parent : `${tHost}/${t.parent}`;
-      const list = childrenByParent.get(parentAddr) ?? [];
-      list.push(t);
-      childrenByParent.set(parentAddr, list);
-    }
-
-    interface ViewAgentEntry {
-      view: ViewModel;
-      space: SpaceModel;
-      items: Array<{ paneId: string; term: HcTerminal }>;
-      kind: AgentStage;
-      isPinned: boolean;
-      hasBlocked: boolean;
-      hasUnreadDone: boolean;
-      workingCount: number;
-      subAgentCount: number;
-      liveTitle: string;
-      latestTs: number;
-    }
-
-    const spaceById = new Map<string, SpaceModel>();
-    for (const sp of st.spaces) spaceById.set(sp.id, sp);
-
-    const attachedAddrs = new Set<string>();
-    const viewEntries: ViewAgentEntry[] = [];
-
-    for (const view of st.views) {
-      const sp = spaceById.get(view.spaceId);
-      if (!sp) continue;
-      const items: Array<{ paneId: string; term: HcTerminal }> = [];
-      for (const pane of Object.values(view.panes)) {
-        if (pane.type === "terminal" && pane.address) {
-          const term = agentByAddr.get(pane.address);
-          if (term) {
-            items.push({ paneId: pane.id, term });
-            attachedAddrs.add(term.address);
-          }
-        }
-      }
-      if (items.length === 0) continue;
-
-      let workingCount = 0;
-      let hasBlocked = false;
-      let hasUnreadDone = false;
-      let hasAnyFinished = false;
-      let subAgentCount = 0;
-      let latestTs = 0;
-      let isPinned = false;
-      for (const { term } of items) {
-        if (term.labels?.["herdr.pinned"]) isPinned = true;
-        const ts = agentActivity[term.address]?.ts ?? 0;
-        if (ts > latestTs) latestTs = ts;
-        const kids = childrenByParent.get(term.address) ?? [];
-        subAgentCount += kids.length;
-        for (const kid of kids) {
-          if (kid.status === "blocked" || kid.status === "error") hasBlocked = true;
-        }
-        if (term.status === "blocked" || term.status === "error") {
-          hasBlocked = true;
-          workingCount++;
-        } else if (term.status === "working") {
-          workingCount++;
-        } else {
-          if (term.status === "done" || (term.turn ?? 0) > 0) hasAnyFinished = true;
-          if (isUnseen(term)) {
-            hasUnreadDone = true;
-          }
-        }
-      }
-      const lead =
-        items.find((i) => i.term.status === "blocked" || i.term.status === "error") ??
-        items.find((i) => i.term.status === "working") ??
-        items.find((i) => i.term.status === "done") ??
-        items[0];
-      const liveTitle = cleanAgentTitle(
-        lead?.term.title || lead?.term.status_msg,
-        agentShortName(lead?.term.agent),
-      );
-      const kind = classifyViewAgentStage({
-        hasBlocked,
-        workingCount,
-        hasUnreadDone,
-        hasAnyFinished,
-        latestTs,
-        now,
-      });
-      viewEntries.push({
-        view,
-        space: sp,
-        items,
-        kind,
-        isPinned,
-        hasBlocked,
-        hasUnreadDone,
-        workingCount,
-        subAgentCount,
-        liveTitle,
-        latestTs,
-      });
-    }
-
-    const byViewRecent = (a: ViewAgentEntry, b: ViewAgentEntry) => {
-      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-      if (a.hasUnreadDone !== b.hasUnreadDone) return a.hasUnreadDone ? -1 : 1;
-      return b.latestTs - a.latestTs;
-    };
-    const blockedViews = viewEntries.filter((e) => e.kind === "blocked").sort(byViewRecent);
-    const workingViews = viewEntries.filter((e) => e.kind === "working").sort(byViewRecent);
-    const finishedViews = viewEntries.filter((e) => e.kind === "finished").sort(byViewRecent);
-    const idleViews = viewEntries.filter((e) => e.kind === "idle").sort(byViewRecent);
-
-    const byRecent = (a: HcTerminal, b: HcTerminal) => {
-      const aPin = Boolean(a.labels?.["herdr.pinned"]);
-      const bPin = Boolean(b.labels?.["herdr.pinned"]);
-      if (aPin !== bPin) return aPin ? -1 : 1;
-      return (agentActivity[b.address]?.ts ?? 0) - (agentActivity[a.address]?.ts ?? 0);
-    };
-    const detachedAgents = agents.filter((a) => !attachedAddrs.has(a.address)).sort(byRecent);
-
-    agentsCount.textContent = String(viewEntries.length || agents.length);
-    agentsList.innerHTML = "";
-
-    const renderViewGroup = (kind: AgentStage, entries: ViewAgentEntry[]) => {
-      if (entries.length === 0) return;
-
-      // No group header: the dot shows the state, and groups keep their order.
-
-      for (const entry of entries) {
-        const {
-          view,
-          space,
-          items,
-          isPinned,
-          hasBlocked,
-          hasUnreadDone,
-          workingCount,
-          subAgentCount,
-          liveTitle,
-          latestTs,
-        } = entry;
-        const spaceViewCount = store.viewsInSpace(space.id).length;
-        const showViewName = spaceViewCount > 1 || view.name !== "Main";
-        const subText = showViewName ? view.name : "";
-        const offline = items.every((i) => i.term.offline);
-        const age = offline ? "offline" : formatShortAge(latestTs);
-        const isAct = activeViewId === view.id;
-        const dotCls = offline
-          ? "idle"
-          : hasBlocked
-            ? "blocked"
-            : kind === "working"
-              ? "working"
-              : hasUnreadDone
-                ? "done"
-                : kind === "finished"
-                  ? "finished"
-                  : "idle";
-        const countBadge =
-          items.length > 1
-            ? kind === "working" && workingCount < items.length
-              ? `${workingCount}/${items.length}`
-              : `${items.length}`
-            : subAgentCount > 0
-              ? `+${subAgentCount}`
-              : "";
-
-        const tipLines = items.map(
-          ({ term }) => `${agentShortName(term.agent)} (${term.offline ? "machine offline" : (term.status ?? "idle")}) · ${term.address}`,
-        );
-        const row = h("div", `agent-row${isAct ? " active" : ""}${offline ? " offline" : ""}`, {
-          title: `${space.name} / ${view.name}${liveTitle ? `\n${liveTitle}` : ""}\n${tipLines.join("\n")}\nClick: switch to view · Right-click: agents menu`,
-        });
-        row.innerHTML = `
-          <span class="agent-brand"><span class="agent-dot ${dotCls}"></span></span>
-          <span class="agent-inline">
-            <span class="agent-name">${escapeHtml(space.name)}</span>
-            ${subText ? `<span class="agent-sub">${escapeHtml(subText)}</span>` : ""}
-          </span>
-          <span class="agent-right">
-            ${isPinned ? `<span class="space-pin" title="Pinned">${uiIcon("pin", 10)}</span>` : ""}
-            ${countBadge ? `<span class="agent-count-pill">${escapeHtml(countBadge)}</span>` : ""}
-            ${age ? `<span class="agent-age">${escapeHtml(age)}</span>` : ""}
-          </span>
-        `;
-
-        const killBtn = h("button", "icon-btn agent-kill", { innerHTML: uiIcon("close", 11) });
-        killBtn.title =
-          items.length === 1
-            ? kind === "working"
-              ? "Kill running agent…"
-              : "Kill agent"
-            : `Kill ${items.length} agents in view…`;
-        killBtn.onclick = async (e) => {
-          e.stopPropagation();
-          if (items.length === 1) {
-            const skip = kind !== "working" || !settings.value.confirmKillWorkingAgent;
-            cbs.onKillSession(items[0].term, skip);
-          } else {
-            const ok = await confirmDialog({
-              title: `Kill ${items.length} Agents`,
-              message: `Stop all ${items.length} running agents in "${space.name} / ${view.name}"?`,
-              confirmLabel: `Kill ${items.length}`,
-              danger: true,
-            });
-            if (!ok) return;
-            for (const i of items) cbs.onKillSession(i.term, true);
-          }
-        };
-        row.querySelector(".agent-right")!.appendChild(killBtn);
-
-        row.onclick = () => {
-          markAgentsSeen(items.map((i) => i.term));
-          store.selectView(view.id);
-          // Focus highest-priority agent pane in this view (blocked/working -> done -> first)
-          const target =
-            items.find((i) => i.term.status === "blocked" || i.term.status === "working") ??
-            items.find((i) => i.term.status === "done") ??
-            items[0];
-          if (target) store.focusPane(view.id, target.paneId);
-        };
-        row.oncontextmenu = (e) => {
-          e.preventDefault();
-          showViewAgentMenu(e.clientX, e.clientY, view, items);
-        };
-        agentsList.appendChild(row);
-      }
-    };
-
-    const renderDetachedGroup = (items: HcTerminal[]) => {
-      if (items.length === 0) return;
-      const hasActive = items.some(
-        (t) =>
-          t.status === "working" ||
-          t.status === "blocked" ||
-          isUnseen(t),
-      );
-      const sub = h("div", `agent-group-head idle clickable`, {
-        innerHTML: `<span class="ag-title">${items.length} detached</span>`,
-      });
-      const chev = h("span", "ag-chev", {
-        innerHTML: uiIcon(detachedCollapsed && !hasActive ? "chevronRight" : "chevronDown", 11),
-      });
-      sub.appendChild(chev);
-      sub.onclick = () => {
-        detachedCollapsed = !detachedCollapsed;
-        render();
-      };
-      agentsList.appendChild(sub);
-
-      if (detachedCollapsed && !hasActive) return;
-
-      for (const term of items) {
-        const matched = store.matchSpaceForTerminal(term);
-        const host = machineOf(term.address);
-        const provider = agentShortName(term.agent);
-        const isPinned = Boolean(term.labels?.["herdr.pinned"]);
-        const label = matched?.name || term.name || (term.cwd ? basename(term.cwd) : term.address);
-        const liveTitle = cleanAgentTitle(term.title || term.status_msg, provider);
-        const age = term.offline ? "offline" : formatShortAge(agentActivity[term.address]?.ts);
-        const isDoneUnread =
-          isUnseen(term);
-        const dotCls = term.offline
-          ? "idle"
-          : term.status === "blocked" || term.status === "error"
-            ? "blocked"
-            : term.status === "working"
-              ? "working"
-              : isDoneUnread
-                ? "done"
-                : "idle";
-
-        const row = h("div", `agent-row${term.offline ? " offline" : ""}`, {
-          title: `Detached: ${term.address} (${provider}${host ? ` on ${host}` : ""}) · ${term.cwd ?? ""}${liveTitle ? `\n${liveTitle}` : ""}\nClick: Quick Peek · Shift+Click: split · Right-click: menu`,
-        });
-        row.innerHTML = `
-          <span class="agent-brand"><span class="agent-dot ${dotCls}"></span></span>
-          <span class="agent-inline">
-            <span class="agent-name">${escapeHtml(label)}</span>
-          </span>
-          <span class="agent-right">
-            ${isPinned ? `<span class="space-pin" title="Pinned">${uiIcon("pin", 10)}</span>` : ""}
-            ${age ? `<span class="agent-age">${escapeHtml(age)}</span>` : ""}
-          </span>
-        `;
-
-        const killBtn = h("button", "icon-btn agent-kill", {
-          innerHTML: uiIcon("close", 11),
-          title: term.status === "working" ? "Kill running agent…" : "Kill agent",
-        });
-        killBtn.onclick = (e) => {
-          e.stopPropagation();
-          const skip = term.status !== "working" || !settings.value.confirmKillWorkingAgent;
-          cbs.onKillSession(term, skip);
-        };
-        row.querySelector(".agent-right")!.appendChild(killBtn);
-
-        row.onclick = (e) => {
-          markAgentsSeen([term]);
-          if (cbs.onPeekAgent && !e.shiftKey) {
-            cbs.onPeekAgent(term);
-          } else {
-            cbs.onOpenAgent(term, e.shiftKey ? "row" : undefined);
-          }
-        };
-        row.oncontextmenu = (e) => {
-          e.preventDefault();
-          showAgentMenu(e.clientX, e.clientY, term);
-        };
-        agentsList.appendChild(row);
-      }
-    };
-
-    if (viewEntries.length === 0 && detachedAgents.length === 0) {
-      agentsList.innerHTML = `<div class="rail-empty">no running agents</div>`;
-    } else {
-      renderViewGroup("blocked", blockedViews);
-      renderViewGroup("working", workingViews);
-      renderViewGroup("finished", finishedViews);
-      renderViewGroup("idle", idleViews);
-      renderDetachedGroup(detachedAgents);
-    }
-
-    // 3. Footer connection summary
+    // 2. Footer connection summary
     const sp = store.activeSpace();
     const mach = sp.machine;
     const machRec = mach ? st.machines.find((m) => m.name === mach) : null;
