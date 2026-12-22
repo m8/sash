@@ -1,7 +1,26 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
+const git = (...args: string[]) => {
+  try {
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return ""; // not a git checkout
+  }
+};
+
 export default defineConfig({
+  // Shown in Settings, Sash (src/updates.ts).
+  define: {
+    __SASH_BUILD__: JSON.stringify({
+      version: JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).version,
+      commit: git("rev-parse", "--short", "HEAD"),
+      changed: git("status", "--porcelain", "--", "src", "src-tauri") !== "",
+      time: new Date().toISOString(),
+    }),
+  },
   clearScreen: false,
   resolve: {
     alias: [

@@ -421,6 +421,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("settings.appearance", "Settings: Appearance", "settings", () => actions.onOpenSettings("appearance")),
     cmd("settings.herdr", "Settings: Machines", "server", () => actions.onOpenSettings("herdr")),
     cmd("settings.extensions", "Settings: Extensions", "puzzle", () => actions.onOpenSettings("extensions")),
+    cmd("settings.sash", "Settings: Version and Updates", "settings", () => actions.onOpenSettings("sash")),
     cmd("settings.diagnostics", "Diagnostics: Performance and logs", "timer", () => actions.onOpenSettings("diagnostics")),
     cmd("log.show", "Log: Show errors and warnings", "timer", () =>
       window.setTimeout(() => window.dispatchEvent(new CustomEvent("sash:command", { detail: { id: "quickopen", arg: "?" } })), 0),

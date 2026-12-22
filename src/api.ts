@@ -337,6 +337,7 @@ export const api = {
   workbenchSaveFile: (name: "state.json" | "settings.json" | "keys.json" | "sash.log", content: string) =>
     invoke<void>("workbench_save_file", { name, content }),
   workbenchBinaryChanged: () => invoke<boolean>("workbench_binary_changed"),
+  sashExePath: () => invoke<string>("sash_exe_path"),
   workbenchRelaunch: () => invoke<void>("workbench_relaunch"),
   sashPerfStats: () => invoke<SashPerfStats>("sash_perf_stats"),
 

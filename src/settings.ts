@@ -27,6 +27,8 @@ export interface WorkbenchSettings {
   explorerOverlay: boolean;
   explorerSort: ExplorerSort;
   autoReloadOnBuild: boolean;
+  /** Ask GitHub once a day for a newer release. */
+  checkUpdates: boolean;
   autoOpenAuthUrl: boolean;
   notifyOnAgentAttention: boolean;
   soundOnAgentAttention: boolean;
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   explorerOverlay: false,
   explorerSort: "name",
   autoReloadOnBuild: true,
+  checkUpdates: true,
   autoOpenAuthUrl: false,
   notifyOnAgentAttention: true,
   soundOnAgentAttention: false,

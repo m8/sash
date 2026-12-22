@@ -106,6 +106,7 @@ pub fn run() {
             workbench_save_file,
             workbench_binary_changed,
             workbench_relaunch,
+            sash_exe_path,
             sash_perf_stats,
             pty_open,
             pty_write,

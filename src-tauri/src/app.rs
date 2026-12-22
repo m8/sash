@@ -65,6 +65,12 @@ pub(crate) fn workbench_binary_changed(watch: State<'_, BinaryWatchState>) -> bo
     now_ms.saturating_sub(mtime_ms) >= 1200
 }
 
+/// Where this Sash runs from; the update command depends on it.
+#[tauri::command]
+pub(crate) fn sash_exe_path(watch: State<'_, BinaryWatchState>) -> String {
+    watch.exe_path.to_string_lossy().into_owned()
+}
+
 #[tauri::command]
 pub(crate) fn workbench_relaunch(
     app: AppHandle,

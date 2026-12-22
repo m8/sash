@@ -8,6 +8,7 @@ import {
 } from "../settings";
 import { store } from "../store";
 import { FILE_ICON_THEMES, THEMES } from "../theme";
+import { availableUpdate, BUILD, checkForUpdate, updateCommand, updateState } from "../updates";
 import { confirmDialog, promptDialog, showToast } from "./dialogs";
 import { mountDiagnosticsTab } from "./diagnostics_tab";
 import { escapeHtml } from "./html";
@@ -30,7 +31,7 @@ import {
 } from "./keymap";
 
 /** "diagnostics" is not a settings page: it opens from the command palette, without the page list. */
-export type SettingsTab = "behavior" | "appearance" | "keys" | "herdr" | "extensions" | "diagnostics";
+export type SettingsTab = "behavior" | "appearance" | "keys" | "herdr" | "extensions" | "sash" | "diagnostics";
 
 let activeModal: HTMLDivElement | null = null;
 let activeClose: (() => void) | null = null;
@@ -60,6 +61,7 @@ const NAV: Array<[SettingsTab, string]> = [
   ["keys", "Keys"],
   ["herdr", "Machines"],
   ["extensions", "Extensions"],
+  ["sash", "Sash"],
 ];
 
 /** Settings whose value is true or false. */
@@ -682,6 +684,66 @@ export function toggleSettingsModal(
     );
   };
 
+  // --- Sash itself: which build runs, and is there a newer one ---
+
+  let exePath: string | null = null;
+  let checking = false;
+
+  const renderSash = () => {
+    const redraw = () => {
+      if (activeModal === backdrop && currentTab === "sash") renderAll();
+    };
+    if (exePath === null) {
+      exePath = "";
+      api.sashExePath().then((p) => {
+        exePath = p;
+        redraw();
+      }, () => {});
+    }
+    const when = (t: string | number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    const built = [
+      BUILD.commit && `Commit ${BUILD.commit}${BUILD.changed ? " with local changes" : ""}`,
+      BUILD.time && `built ${when(BUILD.time)}`,
+    ].filter(Boolean);
+
+    const check = button(checking ? "Checking…" : "Check now", async () => {
+      checking = true;
+      redraw();
+      try {
+        await checkForUpdate();
+      } catch (err) {
+        showToast(`Could not check for updates: ${err instanceof Error ? err.message : String(err)}`, "error");
+      } finally {
+        checking = false;
+        redraw();
+      }
+    });
+    check.disabled = checking;
+
+    const { checkedAt, latest } = updateState();
+    const newer = availableUpdate();
+    const command = newer && exePath ? updateCommand(exePath) : "";
+    const status = !checkedAt ? "Not checked yet" : `${latest ? "Up to date" : "No release yet"} · checked ${when(checkedAt)}`;
+    const updates = newer
+      ? row(`Sash ${newer} is available`, command && `Run this in a terminal: ${command}`)
+      : row("Updates", status);
+    if (command) {
+      updates.append(
+        button("Copy command", async () => {
+          await api.clipboardWrite(command);
+          showToast("Copied. Run it in a terminal.");
+        }),
+      );
+    }
+    updates.append(check);
+
+    content.append(
+      row(`Sash ${BUILD.version}`, built.join(" · ")),
+      updates,
+      toggleRow("checkUpdates", "Check once a day", "Asks GitHub for the newest release. Nothing is installed by itself."),
+    );
+  };
+
   const renderAll = () => {
     closeMenu();
     cleanupDiagnostics?.();
@@ -701,6 +763,7 @@ export function toggleSettingsModal(
     else if (currentTab === "herdr") renderMachines();
     else if (currentTab === "keys") renderKeys();
     else if (currentTab === "diagnostics") cleanupDiagnostics = mountDiagnosticsTab(content);
+    else if (currentTab === "sash") renderSash();
     else renderExtensions();
     content.scrollTop = top;
   };

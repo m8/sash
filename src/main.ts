@@ -1,3 +1,4 @@
+import { dailyUpdateCheck } from "./updates";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   agentShortName,
@@ -2395,6 +2396,11 @@ async function main() {
   // Live-reload for standalone release binary: watch own executable for fresh builds and relaunch cleanly
   // (all terminals & agents live inside `hc`, so nothing is ever lost on restart!).
   if (import.meta.env.PROD) {
+    const checkUpdates = () =>
+      void dailyUpdateCheck((v) => showToast(`Sash ${v} is available. See Settings, Sash.`));
+    window.setTimeout(checkUpdates, 10_000); // not during the start
+    window.setInterval(checkUpdates, 3_600_000);
+
     let reloadBanner: HTMLDivElement | null = null;
     let reloadTimer: number | null = null;
     let updateSeen = false;
