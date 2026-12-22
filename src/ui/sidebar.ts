@@ -278,17 +278,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     addItem("New Agent…", () => showAgentLauncher(anchor, space));
     addItem("New Shell", () => cbs.onNewTerminal(space));
 
-    // Agents without a pane have no other place here. The peek window can also stop them.
-    const inPane = new Set(store.state.views.flatMap((v) => Object.values(v.panes).map((p) => p.type === "terminal" && p.address)));
-    addSep();
-    for (const t of agentsOfSpace.get(space.id) ?? []) {
-      if (t.offline || inPane.has(t.address)) continue;
-      const agent = agentShortName(t.agent);
-      const text = `${agent}: ${cleanAgentTitle(t.title || t.status_msg, agent) || "in the background"}`;
-      addItem(text.length > 32 ? `${text.slice(0, 31)}…` : text, () => goToAgent(t));
-    }
-
-    // Name and folder are one dialog; Worktrees are in Ctrl+Shift+P.
+    // Name and folder are one dialog. Worktrees are in Ctrl+Shift+P, agents in Ctrl+P "!".
     addSep();
     addItem("Edit…", () => cbs.onEditSpace(space));
 

@@ -47,7 +47,7 @@ describe("Space rows", () => {
     store.setHcData([], []);
   });
 
-  it("a click goes to the agent that waits, and the menu lists agents without a pane", () => {
+  it("a click goes to the agent that waits, and the menu does not list agents", () => {
     const sp = store.addSpace("cedar", null, "/home/dev/cedar");
     store.openTerminalPane({ spaceId: sp.id, title: "Claude", address: "c1", machine: null, cwd: "/home/dev/cedar", isAgent: true });
     const first = store.activeView()!.id;
@@ -74,14 +74,11 @@ describe("Space rows", () => {
     row().click();
     expect(onPeekAgent).toHaveBeenCalledWith(expect.objectContaining({ address: "c2" }));
 
-    // The menu stays short: only an agent without a pane gets a row, however many run.
+    // The menu stays short: no rows for agents, however many run.
     show(agent("c1", "working", { title: "in a pane" }), agent("c2", "working", { title: "loose", cwd: "/home/dev/cedar" }));
     row().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     const items = [...document.querySelectorAll<HTMLElement>(".ctx-item")];
-    expect(items.map((i) => i.textContent)).toEqual(["New Agent…", "New Shell", "claude: loose", "Edit…", "Pin", "Archive", "Remove"]);
-    onPeekAgent.mockClear();
-    items[2].click();
-    expect(onPeekAgent).toHaveBeenCalledWith(expect.objectContaining({ address: "c2" }));
+    expect(items.map((i) => i.textContent)).toEqual(["New Agent…", "New Shell", "Edit…", "Pin", "Archive", "Remove"]);
     store.setHcData([], []);
   });
 });
