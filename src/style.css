@@ -417,11 +417,37 @@ body.is-dragging-space * {
   user-select: none !important;
 }
 
-/* The agents of a Space: a dot in the colors of the agent list, and one line of text under the name. */
-.space-state {
-  width: 7px;
-  display: inline-flex;
+/* The agents of a Space: the square takes the colors of the agent list, and one line of text is under the name. */
+.space-swatch {
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--dim);
+  border-radius: 2.5px;
   flex-shrink: 0;
+}
+
+.space-row.active .space-swatch {
+  background: var(--muted);
+  border-color: var(--muted);
+}
+
+.space-swatch.working,
+.space-row.active .space-swatch.working {
+  background: var(--yellow);
+  border-color: var(--yellow);
+}
+
+.space-swatch.blocked,
+.space-row.active .space-swatch.blocked {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.space-swatch.done,
+.space-row.active .space-swatch.done {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .space-row.has-news {

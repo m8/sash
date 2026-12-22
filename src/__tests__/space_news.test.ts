@@ -35,12 +35,12 @@ describe("Space rows", () => {
       bar.render();
     };
     show(agent("t1", "working", { title: "fix the count" }));
-    expect(row().querySelector(".agent-dot.working")).not.toBeNull();
+    expect(row().querySelector(".space-swatch.working")).not.toBeNull();
     expect(row().querySelector(".space-news")!.textContent).toBe("fix the count");
     show(agent("t1", "done"));
     expect(row().querySelector(".space-news")!.textContent).toBe("Finished just now");
     store.selectSpace(a.id);
     bar.render();
-    expect(row().querySelector(".agent-dot, .space-news")).toBeNull(); // in the same draw, not the next one
+    expect(row().querySelector(".space-swatch.done, .space-news")).toBeNull(); // in the same draw, not the next one
   });
 });

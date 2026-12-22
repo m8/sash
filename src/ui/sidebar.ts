@@ -917,7 +917,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         mHead.classList.add("collapsed");
         const stages = hostSpaces.map((sp) => newsOf(sp)?.stage);
         const top = (["blocked", "working", "done"] as const).find((x) => stages.includes(x));
-        if (top) mHead.append(h("span", `agent-dot ${top}`));
+        if (top) mHead.append(h("span", `space-swatch ${top}`));
       }
 
       const mLeft = h("span", "machine-left", {
@@ -988,7 +988,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
             if (sp.pinned) row.dataset.pinned = "1";
             row.title = `${repo?.missing ? "Folder missing (moved or deleted). Right-click: Edit or Remove.\n" : ""}${sp.machine ?? "local"}:${sp.cwd}${repo?.branch ? ` (${repo.branch})` : ""}\nClick: switch · Drag: reorder · Right-click: pin & menu`;
             row.innerHTML = `
-              <span class="space-state">${news ? `<span class="agent-dot ${news.stage}"></span>` : ""}</span>
+              <span class="space-swatch ${news?.stage ?? ""}"></span>
               <span class="label">${escapeHtml(sp.name)}${news ? `<span class="space-news">${escapeHtml(news.text)}</span>` : ""}</span>
               ${news && news.count > 1 ? `<span class="space-ahead" title="${news.count} agents are working, waiting or finished">${news.count}</span>` : ""}
               ${repo?.ahead ? `<span class="space-ahead" title="${repo.ahead} commit${repo.ahead === 1 ? "" : "s"} not pushed yet">↑${repo.ahead}</span>` : ""}
@@ -1128,7 +1128,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
               title: `Archived: ${sp.machine ?? "local"}:${sp.cwd}\nClick: restore & open · Right-click: menu`,
             });
             row.innerHTML = `
-              <span class="space-state"></span>
+              <span class="space-swatch"></span>
               <span class="label">${escapeHtml(sp.name)}</span>
               ${sp.machine ? `<span class="space-host-tag">${escapeHtml(sp.machine)}</span>` : ""}
               ${age ? `<span class="space-age-tag">${escapeHtml(age)}</span>` : ""}
