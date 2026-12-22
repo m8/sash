@@ -1,3 +1,4 @@
+import { fitDiff } from "./diff_layout";
 import { monaco } from "./monaco_slim";
 import { coalesceWheel } from "./wheel_coalesce";
 import { api } from "../api";
@@ -276,7 +277,7 @@ export function registerDiffPane() {
         if (disposed || document.body.classList.contains("is-resizing")) return;
         if (layoutTimer) window.clearTimeout(layoutTimer);
         layoutTimer = window.setTimeout(() => {
-          if (!disposed && !document.body.classList.contains("is-resizing")) diffEditor.layout();
+          if (!disposed && !document.body.classList.contains("is-resizing")) fitDiff(diffEditor, host);
         }, 40);
       });
       ro.observe(host);
@@ -285,7 +286,7 @@ export function registerDiffPane() {
 
       return {
         focus: () => diffEditor.getModifiedEditor().focus(),
-        resize: () => diffEditor.layout(),
+        resize: () => fitDiff(diffEditor, host),
         setVisible: (v) => disk?.setVisible(v),
         dispose: () => {
           disposed = true;

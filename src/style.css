@@ -556,18 +556,19 @@ body.is-dragging-space * {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 0 8px;
+  padding: 0 4px;
   border-top: 1px solid var(--border);
 }
 
+/* Tight on purpose: "This computer" must fit at the default sidebar width. */
 .rail-host-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   max-width: 168px;
   height: 28px;
-  padding: 0 9px;
+  padding: 0 4px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.03);

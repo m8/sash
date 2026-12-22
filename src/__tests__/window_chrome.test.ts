@@ -13,6 +13,27 @@ describe("window chrome", () => {
   });
 });
 
+describe("sidebar footer", () => {
+  // Regression: the footer's padding and gaps left 62px for the label, so it showed "This co…".
+  it("leaves room for \"This computer\" at the default width", () => {
+    const css = readFileSync(resolve(__dirname, "../style.css"), "utf8");
+    const px = (selector: string, prop: string) => {
+      const start = css.indexOf(`\n${selector} {`);
+      expect(start, selector).toBeGreaterThan(-1);
+      const rule = css.slice(start, css.indexOf("}", start));
+      const value = rule.match(new RegExp(`[\\s;]${prop}: (?:0 )?(\\d+)px`));
+      expect(value, `${selector} ${prop}`).not.toBeNull();
+      return Number(value![1]);
+    };
+    const actions = 2 * px(".icon-btn", "min-width") + px(".pane-actions", "gap");
+    const button = px(".sidebar", "width") - 2 * px(".rail-bottom", "padding") - px(".rail-bottom", "gap") - actions;
+    const icons = 13 + px(".machine-dot", "width") + 11; // monitor, dot, chevron
+    const inside = 2 * (px(".rail-host-btn", "padding") + px(".rail-host-btn", "border")) + 3 * px(".rail-host-btn", "gap");
+    const label = Math.min(button, px(".rail-host-btn", "max-width")) - inside - icons;
+    expect(label).toBeGreaterThanOrEqual(83); // the text in Inter Medium 12px
+  });
+});
+
 describe("explorer root error", () => {
   // Regression: a deleted folder on a connected machine was reported as "devbox unreachable".
   it("says the folder is missing instead of unreachable", () => {
