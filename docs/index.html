@@ -37,13 +37,14 @@
   h1 { margin: 0; font-size: clamp(30px, 4vw, 42px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance; color: var(--bright); }
   .sub { margin: 16px 0 0; font-size: 18px; line-height: 1.55; color: var(--fg); }
   .intro { padding-top: 40px; max-width: 700px; }
-  .intro .cmd { margin-top: 24px; }
+  .intro .cmd { margin-top: 24px; width: max-content; }
+  .cmd span { font-size: 12.5px; }
   @media (min-width: 1160px) { .shot.wide { width: min(1240px, 100vw - 64px); max-width: none; margin-left: 50%; transform: translateX(-50%); } }
   .more, .caption { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
   .cta { margin-top: 28px; display: flex; gap: 12px; flex-wrap: wrap; }
-  .cmd { display: inline-flex; align-items: center; gap: 12px; height: 42px; padding: 0 8px 0 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--deep); font: 13.5px var(--mono); color: var(--bright); max-width: 100%; }
+  .cmd { display: inline-flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--deep); font: 13.5px var(--mono); color: var(--bright); max-width: 100%; }
   .cmd b { color: var(--muted); font-weight: 400; }
-  .cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmd span { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.6; }
   .cmd button { all: unset; cursor: pointer; width: 28px; height: 28px; border-radius: 5px; display: grid; place-items: center; color: var(--muted); }
   .cmd button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .cmd button:hover { background: var(--line); color: var(--bright); }
@@ -125,8 +126,6 @@
   @media (max-width: 640px) {
     .w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .term pre { font-size: 11px; white-space: pre-wrap; padding-inline: 14px; }
-    .cmd { height: auto; padding-block: 9px; }
-    .cmd span { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
     .term pre.tbl { font-size: 10.5px; white-space: pre; padding-inline: 14px; }
     header { flex-wrap: wrap; gap: 10px 20px; padding: 20px 0; }
     header nav { flex-wrap: wrap; gap: 4px 16px; }
@@ -159,12 +158,13 @@
   <div class="intro">
     <h1>A built-in editor beside all your coding agents</h1>
     <p class="sub">Run several agents at once, such as Claude Code or Codex, and read and edit the code in the same window. Close the window, and the agents keep running. Sash is a small Linux app.</p>
-      <div class="cmd"><b>$</b><span id="cmd">git clone https://github.com/m8/sash.git &amp;&amp; sash/install.sh</span>
+      <div class="cmd"><b>$</b><span id="cmd">wget -O sash.deb https://github.com/m8/sash/releases/latest/download/sash_amd64.deb &amp;&amp;
+sudo apt install ./sash.deb</span>
         <button type="button" aria-label="Copy the command" onclick="var b=this; navigator.clipboard &amp;&amp; navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function(){ b.textContent='✓'; b.setAttribute('aria-label','Copied'); })">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
         </button>
       </div>
-    <p class="more">9 MB, MIT license, no account. Built on <a href="https://herdr.dev">Herdr</a>. <a href="https://github.com/m8/sash#readme">What the script does</a></p>
+    <p class="more">For Ubuntu 24.04 or newer. 9 MB, MIT license, no account. Built on <a href="https://herdr.dev">Herdr</a>. <a href="https://github.com/m8/sash#install">Other systems</a></p>
   </div>
   <picture><source media="(max-width: 640px)" srcset="screenshots/hero-phone.webp" width="930" height="1695"><img class="shot wide" src="screenshots/hero.png" width="2880" height="1800" alt="The file tree and the editor in the middle, two Claude Code agents at the right, and a third agent on another machine in the sidebar"></picture>
   <p class="caption">Claude Code agents review the code of Sash.</p>
@@ -286,12 +286,13 @@ Read-only file system</span></pre>
 
 <div class="close"><div class="page">
   <div class="cta">
-      <div class="cmd"><b>$</b><span id="cmd2">git clone https://github.com/m8/sash.git &amp;&amp; sash/install.sh</span>
+      <div class="cmd"><b>$</b><span id="cmd2">wget -O sash.deb https://github.com/m8/sash/releases/latest/download/sash_amd64.deb &amp;&amp;
+sudo apt install ./sash.deb</span>
         <button type="button" aria-label="Copy the command" onclick="var b=this; navigator.clipboard &amp;&amp; navigator.clipboard.writeText(document.getElementById('cmd2').textContent).then(function(){ b.textContent='✓'; b.setAttribute('aria-label','Copied'); })">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
         </button>
       </div>
-      <a class="btn" href="https://github.com/m8/sash#readme">What the script does →</a>
+      <a class="btn" href="https://github.com/m8/sash#install">Other systems</a>
     </div>
 </div></div>
 </main>

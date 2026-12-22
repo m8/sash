@@ -4,13 +4,26 @@
 
 Run several agents at once, such as Claude Code or Codex, and read and edit the code in the same window. Close the window, and the agents keep running. Sash is a small Linux app built on [Herdr](https://herdr.dev).
 
+![The editor in the middle, with three Claude Code agents](docs/screenshots/hero.png)
+
+## Install
+
+On Ubuntu 24.04 or newer (64-bit Intel or AMD), install the package:
+
+```bash
+wget -O sash.deb https://github.com/m8/sash/releases/latest/download/sash_amd64.deb &&
+sudo apt install ./sash.deb
+```
+
+`apt` also installs the system libraries that Sash needs. To remove Sash, run `sudo apt remove sash`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
+
+On other systems, build it from source:
+
 ```bash
 git clone https://github.com/m8/sash.git && sash/install.sh
 ```
 
-![The editor in the middle, with three Claude Code agents](docs/screenshots/hero.png)
-
-The script checks the build tools, builds Sash and links it as `~/.local/bin/sash`. It never calls `sudo`. The link points into the clone, so keep that folder. To update, run `git pull` and the script again. To remove Sash, delete the link, the clone and `~/.local/share/applications/sash.desktop`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
+If something is missing, the script prints one command that installs it and stops; it never calls `sudo` itself. It links the result as `~/.local/bin/sash` into the clone, so keep that folder. To update, run `git pull` and the script again.
 
 ## Why Sash
 
@@ -99,7 +112,7 @@ From their public pages and releases, December 2026.
 | | |
 |---|---|
 | System | Linux with WebKitGTK 4.1. Other systems are not tested. |
-| To build | Node 20+, Rust 1.92+ (through rustup), a C compiler, and the development packages of WebKitGTK 4.1, GTK 3 and librsvg. `install.sh` prints the package names for Debian, Fedora and Arch. |
+| To build | Node 20+, Rust 1.92+ (through rustup), a C compiler, and the development packages of WebKitGTK 4.1, GTK 3 and librsvg. `install.sh` prints the command for Debian, Fedora and Arch. |
 | At run time | `hc` on `PATH` (Sash can install it). Optional: `bwrap` for “Only this folder”. |
 
 ## Development
