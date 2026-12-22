@@ -43,6 +43,15 @@ describe("View tab", () => {
     expect(viewIcon(view("Main", term("t2", false)))).toBe(uiIcon("terminal", 16));
   });
 
+  it("sees an agent that the user started inside a shell", () => {
+    const v = view("Main", docs, term("t2", false));
+    const running = [live("t2", { agent: "claude-code", title: "✳ undo close" })];
+    expect(viewName(v, running)).toBe("Claude: undo close");
+    expect(viewIcon(v, running)).toBe(uiIcon("agent", 16));
+    const ended = [live("t2", { agent: "zsh" })]; // back at the shell prompt
+    expect(viewName(v, ended)).toBe("b.ts");
+  });
+
   it("marks waiting before working before finished", () => {
     const v = view("Main", term("t1", true), term("t2", true));
     const stage = (a: string, b: string, unseen = true) =>

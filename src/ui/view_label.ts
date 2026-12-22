@@ -1,4 +1,4 @@
-import { basename, type HcTerminal } from "../api";
+import { agentShortName, basename, isAgentTerminal, type HcTerminal } from "../api";
 import { collectLeafIds, store, type PaneModel, type ViewModel } from "../store";
 import { fileTypeIcon, uiIcon } from "./icons";
 import { cleanAgentTitle } from "./sidebar";
@@ -8,11 +8,23 @@ const AUTO_NAME = /^(Main|Shell|Claude|Antigravity|View \d+)$/;
 
 const panesOf = (v: ViewModel): PaneModel[] => collectLeafIds(v.root).map((id) => v.panes[id]).filter(Boolean);
 
+const termOf = (p: PaneModel, terminals: HcTerminal[]) =>
+  p.type === "terminal" && p.address ? terminals.find((t) => t.address === p.address) : undefined;
+
+/** An agent pane, or a shell in which the user started an agent: hc knows the program that runs now. */
+function isAgentPane(p: PaneModel, terminals: HcTerminal[]): boolean {
+  if (p.type !== "terminal") return false;
+  const t = termOf(p, terminals);
+  return p.isAgent || Boolean(t && isAgentTerminal(t));
+}
+
+const AGENT_LABELS: Record<string, string> = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
+
 /** The pane that stands for its View: the first agent, else the first open file, else the first pane. */
-function leadPane(v: ViewModel): PaneModel | undefined {
+function leadPane(v: ViewModel, terminals: HcTerminal[]): PaneModel | undefined {
   const panes = panesOf(v);
   return (
-    panes.find((p) => p.type === "terminal" && p.isAgent) ??
+    panes.find((p) => isAgentPane(p, terminals)) ??
     panes.find((p) => p.type === "docs" && p.docs.length > 0) ??
     panes[0]
   );
@@ -26,26 +38,28 @@ const openDoc = (p: PaneModel) =>
  * `short` leaves out the agent's name, for the tab, where an icon says that it is an agent.
  */
 export function viewName(v: ViewModel, terminals: HcTerminal[] = store.state.terminals, short = false): string {
-  const p = leadPane(v);
+  const p = leadPane(v, terminals);
   if (!p || !AUTO_NAME.test(v.name)) return v.name;
   if (p.type === "docs") return openDoc(p)?.title ?? v.name;
   if (p.type === "custom") return p.title;
-  const t = p.address ? terminals.find((x) => x.address === p.address) : undefined;
-  if (p.isAgent) {
-    const task = cleanAgentTitle(t?.title || t?.status_msg, p.agent);
-    return !task ? p.title : short ? task : `${p.title}: ${task}`;
+  const t = termOf(p, terminals);
+  if (isAgentPane(p, terminals)) {
+    const agent = agentShortName(t?.agent || p.agent);
+    const label = p.isAgent ? p.title : (AGENT_LABELS[agent] ?? agent);
+    const task = cleanAgentTitle(t?.title || t?.status_msg, agent);
+    return !task ? label : short ? task : `${label}: ${task}`;
   }
   const cwd = t?.foreground?.cwd || t?.cwd || p.cwd;
   return cwd ? basename(cwd) : v.name;
 }
 
 /** The icon on a View's tab, as SVG: a robot, a terminal, or the icon of the open file. */
-export function viewIcon(v: ViewModel): string {
-  const p = leadPane(v);
+export function viewIcon(v: ViewModel, terminals: HcTerminal[] = store.state.terminals): string {
+  const p = leadPane(v, terminals);
   const doc = p && openDoc(p);
   if (doc) return fileTypeIcon(doc.title, false);
   if (p?.type === "custom") return uiIcon("puzzle", 16);
-  return uiIcon(p?.type === "terminal" && p.isAgent ? "agent" : "terminal", 16);
+  return uiIcon(p && isAgentPane(p, terminals) ? "agent" : "terminal", 16);
 }
 
 /** The mark on a View's tab. "done": an agent finished while another View was open. */
