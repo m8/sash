@@ -18,6 +18,8 @@ export interface WorkbenchSettings {
   terminalScrollback: number;
   fontLigatures: boolean;
   cursorBlink: boolean;
+  /** Panes glide when the layout changes. null: not chosen yet, so the desktop decides. */
+  animations: boolean | null;
   wordWrapDocs: boolean;
   tabSize: 2 | 4;
   previewTabs: boolean;
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   terminalScrollback: 1000,
   fontLigatures: false,
   cursorBlink: true,
+  animations: null,
   wordWrapDocs: true,
   tabSize: 2,
   previewTabs: true,

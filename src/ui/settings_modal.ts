@@ -1,3 +1,4 @@
+import { animationsOn } from "./motion";
 import { api, type HcInfo } from "../api";
 import { extensions } from "../extensions/sdk";
 import {
@@ -324,6 +325,7 @@ export function toggleSettingsModal(
           settings.update({ zoom: Math.min(1.5, Math.max(0.75, +(s.zoom + d * 0.1).toFixed(2))) }),
         ),
       ),
+      row("Animations", "Panes glide when the layout changes.", toggle(animationsOn(), (v) => settings.update({ animations: v }))),
       row("Code font", "Used in the editor and in terminals.", textInput(s.monoFont, "", (v) => settings.update({ monoFont: v || s.monoFont }))),
       row(
         "Code font size",

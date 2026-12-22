@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { animatePanes, paneRects } from "../ui/motion";
+import { settings } from "../settings";
+import { animatePanes, animationsOn, paneRects } from "../ui/motion";
 
 const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height }) as DOMRect;
 function pane(r: DOMRect) {
@@ -29,6 +30,23 @@ describe("pane animation", () => {
     // The next change replaces a running animation.
     animatePanes(before, now);
     expect(a.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("the switch in Settings wins over the desktop, in both directions", () => {
+    const run = () => {
+      const a = pane(rect(0, 0, 100, 100));
+      animatePanes(new Map([["a", rect(5, 5, 50, 50)]]), new Map([["a", a.el]]));
+      return a.animate.mock.calls.length;
+    };
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    expect([animationsOn(), run()]).toEqual([false, 0]);
+    settings.update({ animations: true });
+    expect([animationsOn(), run()]).toEqual([true, 1]);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    settings.update({ animations: false });
+    expect([animationsOn(), run()]).toEqual([false, 0]);
+    settings.update({ animations: null });
+    expect([animationsOn(), run()]).toEqual([true, 1]);
   });
 
   it("does nothing without an earlier place, for a hidden pane, or with reduced motion", () => {

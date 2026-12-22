@@ -1,3 +1,5 @@
+import { settings } from "../settings";
+
 /**
  * Panes glide to their new place when the layout changes. The layout itself changes at once, so a terminal
  * resizes only once; only the finished picture is moved and scaled, which the compositor does without
@@ -6,7 +8,12 @@
 export type PaneFrames = Map<string, HTMLElement>;
 export type PaneRects = Map<string, DOMRect>;
 
-const TIMING: KeyframeAnimationOptions = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+const TIMING: KeyframeAnimationOptions = { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+/** The switch in Settings; until the user touches it, the desktop's "reduce animations" setting counts. */
+export function animationsOn(): boolean {
+  return settings.value.animations ?? !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
 const running = new WeakMap<HTMLElement, Animation>();
 
 /** Where the panes are on the screen now, also in the middle of an animation. */
@@ -21,8 +28,7 @@ export function paneRects(frames: PaneFrames): PaneRects {
 
 /** Call after the layout changed. A pane that was not in `before` is new and fades in. */
 export function animatePanes(before: PaneRects, frames: PaneFrames) {
-  // The desktop's "reduce animations" setting turns this off.
-  if (before.size === 0 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (before.size === 0 || !animationsOn()) return;
   for (const el of frames.values()) running.get(el)?.cancel();
   // Read all places first, then start: reading after a write would lay out the page again for each pane.
   const after = paneRects(frames);
