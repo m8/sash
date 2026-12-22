@@ -12,10 +12,10 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='2' width='12' height='12' rx='3' fill='none' stroke='%23ededee' stroke-width='2'/%3E%3C/svg%3E">
 <style>
-  /* The page uses the look of the app itself: its greys, its one accent, its small panel headers. */
+  /* The page uses the look of the app itself: its dark theme, its one accent, its small panel headers. */
   :root {
-    --bg: #1e1e1e; --panel: #252526; --line: #333336;
-    --fg: #c4c4c8; --bright: #ededee; --muted: #85858b; --accent: #569cd6;
+    --bg: #10141b; --panel: #1a202a; --line: #2a313c; --deep: #0d1117;
+    --fg: #bcc4ce; --bright: #eef2f6; --muted: #838d99; --accent: #58a6ff;
     --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
@@ -34,10 +34,15 @@
   header nav a { color: var(--muted); text-decoration: none; }
   header nav a:hover { color: var(--bright); }
 
-  h1 { margin: 72px 0 0; max-width: 720px; font-size: clamp(36px, 5.6vw, 60px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 700; text-wrap: balance; color: var(--bright); }
-  .sub { margin: 24px 0 0; font-size: 19px; line-height: 1.55; color: var(--fg); }
+  h1 { margin: 0; font-size: clamp(36px, 5vw, 54px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 700; text-wrap: balance; color: var(--bright); }
+  .sub { margin: 0; font-size: 18px; line-height: 1.55; color: var(--fg); }
+  .intro { display: grid; grid-template-columns: 1fr 506px; gap: 36px; align-items: end; padding-top: 56px; }
+  .intro > * { min-width: 0; }
+  .intro .cmd { width: 100%; justify-content: space-between; margin-top: 22px; }
+  .intro .cmd span { flex: 1; font-size: 12px; }
+  .more { margin: 12px 0 0; font-size: 14px; }
   .cta { margin-top: 28px; display: flex; gap: 12px; flex-wrap: wrap; }
-  .cmd { display: inline-flex; align-items: center; gap: 12px; height: 42px; padding: 0 8px 0 16px; border: 1px solid var(--line); border-radius: 7px; background: #181818; font: 13.5px var(--mono); color: var(--bright); max-width: 100%; }
+  .cmd { display: inline-flex; align-items: center; gap: 12px; height: 42px; padding: 0 8px 0 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--deep); font: 13.5px var(--mono); color: var(--bright); max-width: 100%; }
   .cmd b { color: var(--muted); font-weight: 400; }
   .cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmd button { all: unset; cursor: pointer; width: 28px; height: 28px; border-radius: 5px; display: grid; place-items: center; color: var(--muted); }
@@ -48,15 +53,15 @@
   .shot { display: block; width: 100%; height: auto; margin-top: 56px; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.7); }
 
   /* Flow: one background runs under the whole page. Sections are soft pools of tone, not bands with edges. */
-  html { background: #101112; }
+  html { background: #0b0e13; }
   .flow { position: relative; overflow: hidden;
     background:
-      radial-gradient(900px 520px at 12% 0, rgba(86, 156, 214, 0.17), transparent 68%),
-      linear-gradient(#1b1c1f 0, #1e1e1e 14%, #1b1b1c 50%, #151617 82%, #121314 100%); }
+      radial-gradient(900px 520px at 12% 0, rgba(88, 166, 255, 0.17), transparent 68%),
+      linear-gradient(#0e1219 0, #11161e 16%, #10141b 50%, #0d1117 82%, #0b0e13 100%); }
   .hero { position: relative; }
   .hero .shot { position: relative; }
   .hero-glow { position: relative; }
-  .hero-glow::before { content: ""; position: absolute; inset: 30% -6% -9%; background: radial-gradient(closest-side, rgba(86, 156, 214, 0.2), transparent); filter: blur(30px); }
+  .hero-glow::before { content: ""; position: absolute; inset: 30% -6% -9%; background: radial-gradient(closest-side, rgba(88, 166, 255, 0.2), transparent); filter: blur(30px); }
   .band { position: relative; padding: 104px 0; }
   .band.alt { background: linear-gradient(transparent, rgba(0, 0, 0, 0.26) 130px, rgba(0, 0, 0, 0.26) calc(100% - 130px), transparent); }
   #simple { padding-top: 120px; }
@@ -66,15 +71,15 @@
   #simple::before { background: linear-gradient(transparent, var(--line) 120px); }
   .band > .page, .close > .page { position: relative; }
   .label { display: flex; align-items: center; }
-  .label b { display: grid; place-items: center; width: 31px; height: 24px; border: 1px solid rgba(86, 156, 214, 0.45); border-radius: 6px; background: #19191b; }
+  .label b { display: grid; place-items: center; width: 31px; height: 24px; border: 1px solid rgba(88, 166, 255, 0.45); border-radius: 6px; background: var(--deep); }
   .close { position: relative; padding: 0 0 104px; }
   .close::before { bottom: auto; height: 21px; }
   .close .cta { margin-top: 0; }
   .end { position: absolute; left: -20px; top: 13px; width: 17px; height: 17px; border: 2px solid var(--bright); border-radius: 4px; }
-  .close-glow { position: absolute; left: 0; right: 0; bottom: 0; height: 420px; pointer-events: none; background: radial-gradient(800px 380px at 12% 100%, rgba(86, 156, 214, 0.11), transparent 70%); }
+  .close-glow { position: absolute; left: 0; right: 0; bottom: 0; height: 420px; pointer-events: none; background: radial-gradient(800px 380px at 12% 100%, rgba(88, 166, 255, 0.11), transparent 70%); }
   @media (min-width: 1160px) {
     .label b { position: absolute; left: -27px; margin: 0; }
-    .hero .shot { width: calc(100% + 64px); max-width: none; margin-inline: -32px; }
+    .hero .shot { width: min(1360px, 100vw - 64px); max-width: none; margin-left: 50%; transform: translateX(-50%); }
   }
   @media (max-width: 1159px) {
     .band::before, .close::before { left: max(43px, calc(50% - 477px)); top: 12px; bottom: auto; height: 80px; background: linear-gradient(transparent, var(--line)); }
@@ -91,7 +96,7 @@
 
   .split { display: grid; grid-template-columns: 1fr 1.1fr; gap: 56px; align-items: center; }
   .split > * { min-width: 0; }
-  .term { border: 1px solid var(--line); border-radius: 10px; background: #181818; font: 13px/1.75 var(--mono); }
+  .term { border: 1px solid var(--line); border-radius: 10px; background: var(--deep); font: 13px/1.75 var(--mono); }
   .term-bar { display: flex; align-items: center; gap: 6px; padding: 11px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
   .term pre { margin: 0; padding: 16px 20px 20px; font: inherit; color: var(--fg); overflow-x: auto; }
   .term .k { color: var(--bright); font-weight: 600; }
@@ -101,7 +106,7 @@
   .rail { font-family: var(--ui); }
   .rail .term-bar { padding-inline: 18px; }
   .bot { flex: none; width: 16px; height: 16px; color: var(--muted); fill: none; }
-  .feats { margin-top: 38px; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; background: #181818; }
+  .feats { margin-top: 38px; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 10px; background: var(--deep); }
   .feats > label { padding: 22px 24px 24px; border-left: 1px solid var(--line); border-top: 2px solid transparent; cursor: pointer; }
   .feats > label:hover { background: rgba(255, 255, 255, 0.025); }
   .gallery { position: relative; }
@@ -123,8 +128,8 @@
   .tog { flex: none; margin-left: auto; position: relative; width: 30px; height: 17px; border: 1px solid var(--muted); border-radius: 9px; }
   .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); }
   .tog.on { border-color: var(--accent); background: var(--accent); }
-  .tog.on::after { left: 15px; background: #181818; }
-  .box { margin-top: 34px; border: 1px solid var(--line); border-radius: 10px; background: #181818; overflow: hidden; }
+  .tog.on::after { left: 15px; background: var(--deep); }
+  .box { margin-top: 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--deep); overflow: hidden; }
   table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
   th, td { text-align: left; padding: 15px 24px; border-bottom: 1px solid var(--line); }
   th { font-size: 13.5px; font-weight: 600; color: var(--muted); }
@@ -141,7 +146,7 @@
 
   code { font: 0.9em var(--mono); color: var(--bright); }
 
-  footer { padding: 28px 0 56px; border-top: 1px solid #232325; background: #101112; font-size: 13.5px; color: var(--muted); }
+  footer { padding: 28px 0 56px; border-top: 1px solid #1c222b; background: #0b0e13; font-size: 13.5px; color: var(--muted); }
   footer p { margin: 0 0 4px; font-size: inherit; }
 
   /* Small text is set in the terminal font, in lower case: labels, links, table heads, notes. */
@@ -153,8 +158,9 @@
   .box-note, .ext-row div, footer { font-size: 12.5px; }
   .ext-row b { font-family: var(--ui); }
   .feats h3 { font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: lowercase; }
-  ::selection { background: rgba(86, 156, 214, 0.35); }
+  ::selection { background: rgba(88, 166, 255, 0.35); }
 
+  @media (max-width: 1000px) { .intro { grid-template-columns: minmax(0, 1fr); gap: 22px; } .intro .cmd { max-width: 520px; } }
   @media (max-width: 640px) {
     .w { display: none; }
     .term pre { font-size: 11px; white-space: pre-wrap; padding-inline: 14px; }
@@ -162,7 +168,8 @@
     .cmd span { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
     .term pre.tbl { font-size: 10.5px; white-space: pre; padding-inline: 14px; }
     header nav a:not(:last-child) { display: none; }
-    h1 { margin-top: 40px; }
+    .intro { padding-top: 32px; }
+    .hero .shot { margin-top: 40px; }
     .split { grid-template-columns: 1fr; gap: 28px; }
     .band { padding: 96px 0 40px; }
     #simple { padding-top: 104px; }
@@ -191,19 +198,19 @@
     </nav>
   </header>
 
-  <div class="text">
-    <h1>Herdr with the parts of VS Code you use.</h1>
-    <p class="sub">A small Linux app on <a href="https://herdr.dev">Herdr</a>. Your agents keep running, with files, an editor and diffs beside them.</p>
-  </div>
-  <div class="cta">
+  <div class="intro">
+    <h1>Herdr with the parts of VS&nbsp;Code you use.</h1>
+    <div>
+      <p class="sub">A small Linux app on <a href="https://herdr.dev">Herdr</a>. Your agents keep running, with files, an editor and diffs beside them.</p>
       <div class="cmd"><b>$</b><span id="cmd">git clone https://github.com/m8/sash.git &amp;&amp; sash/install.sh</span>
         <button type="button" aria-label="Copy the command" onclick="var b=this; navigator.clipboard &amp;&amp; navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(function(){ b.textContent='✓'; b.setAttribute('aria-label','Copied'); })">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
         </button>
       </div>
-      <a class="btn" href="https://github.com/m8/sash#readme">What the script does →</a>
+      <p class="more"><a href="https://github.com/m8/sash#readme">What the script does →</a></p>
     </div>
-  <div class="hero-glow"><img class="shot" src="screenshots/hero.png" width="2400" height="1500" alt="Sash with an editor, an agent and a shell in one View"></div>
+  </div>
+  <div class="hero-glow"><picture><source media="(max-width: 640px)" srcset="screenshots/hero-phone.webp" width="1200" height="1422"><img class="shot" src="screenshots/hero.png" width="2880" height="1800" alt="A Claude Code session at the left, its diff and a passing test run at the right"></picture></div>
 
 </div>
 </div>
@@ -268,10 +275,10 @@
         <label for="g4"><h3>Ctrl+P</h3><p>Open a file by name. Start with <code>#</code> to search text, <code>!</code> for agents or <code>&gt;</code> for commands.</p></label>
       </div>
       <div class="shots">
-        <img class="shot" src="screenshots/editor.png" width="1700" height="1046" decoding="async" alt="The file explorer, the editor and an agent in one window">
-        <img class="shot" src="screenshots/diff.png" width="1700" height="1046" decoding="async" alt="A side-by-side diff beside the agent that made the change">
-        <img class="shot" src="screenshots/git.png" width="1700" height="1046" decoding="async" alt="The source control panel with changes and new files">
-        <img class="shot" src="screenshots/palette.png" width="1700" height="1046" decoding="async" alt="Text search in Ctrl+P">
+        <img class="shot" src="screenshots/editor.webp" width="2400" height="1500" decoding="async" alt="The file explorer, the editor and an agent in one window">
+        <img class="shot" src="screenshots/diff.webp" width="2400" height="1500" loading="lazy" decoding="async" alt="A side-by-side diff of a style sheet">
+        <img class="shot" src="screenshots/git.webp" width="2400" height="1500" loading="lazy" decoding="async" alt="The source control panel, the diff of a new test and a shell">
+        <img class="shot" src="screenshots/palette.webp" width="2400" height="1500" loading="lazy" decoding="async" alt="Text search in Ctrl+P">
       </div>
     </div>
 </div></section>
@@ -324,7 +331,7 @@
 </div>
 <footer><div class="page">
     <p>Sash · MIT license · <a href="https://github.com/m8/sash">github.com/m8/sash</a></p>
-    <p>An independent project, not affiliated with Herdr or VS Code. The agent output in the screenshots is staged.</p>
+    <p>An independent project, not affiliated with Herdr or VS Code. The screenshots show a real Claude Code session on the code of Sash.</p>
     <p>Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.</p>
 </div></footer>
 </body>

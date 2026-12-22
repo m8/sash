@@ -8,7 +8,7 @@ A small Linux app on [Herdr](https://herdr.dev). Your agents keep running, with 
 git clone https://github.com/m8/sash.git && sash/install.sh
 ```
 
-![Sash with an editor, an agent and a shell in one View](docs/screenshots/hero.png)
+![A Claude Code session at the left, its diff and a passing test run at the right](docs/screenshots/hero.png)
 
 The script checks the build tools, builds Sash and links it as `~/.local/bin/sash`. It never calls `sudo`. The link points into the clone, so keep that folder. To update, run `git pull` and the script again. To remove Sash, delete the link, the clone and `~/.local/share/applications/sash.desktop`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
 
@@ -48,7 +48,11 @@ The parts of VS Code that are used every day, beside the agent that writes the c
 | Git workflow | Stage, commit, push and switch branches. Changed files and new files are listed separately. jj works for commit and push. |
 | Ctrl+P | Open a file by name. Start with `#` to search text, `!` for agents or `>` for commands. |
 
-![Source control, a side-by-side diff and the agent in one window](docs/screenshots/diff.png)
+| Editor and agent | Diff |
+|---|---|
+| ![The file explorer, the editor and an agent](docs/screenshots/editor.webp) | ![A side-by-side diff](docs/screenshots/diff.webp) |
+| Source control | Text search with `Ctrl+P` and `#` |
+| ![Source control, the diff of a new test and a shell](docs/screenshots/git.webp) | ![Text search](docs/screenshots/palette.webp) |
 
 ## Extensions, and your own in one file
 
@@ -61,6 +65,8 @@ Optional parts are extensions, and you switch each one on or off in Settings.
 | Vim mode | off | Vim keys in the editor, with surround and Space-leader keys. |
 | Quota display | off | Shows the usage limits of Claude and Codex. It reads their login files and asks their servers. |
 | Agent memory | off | A sidebar row for a notes folder that your agents share through git. |
+
+![The Extensions page in Settings](docs/screenshots/extensions.webp)
 
 Your own extension is one JavaScript file in `~/.config/sash/extensions/`, with no build step. Sash is built from plain web page elements (the DOM), without a framework, so an extension is ordinary web code. An extension file runs with the full rights of the app, so install only files you trust.
 
@@ -98,7 +104,7 @@ npm run tauri build     # release binary
 
 Press `Alt+,` in the app for the shortcuts. Change any of them in Settings, Keys; they are saved in `~/.config/sash/keys.json`. Notes for contributors are in [AGENTS.md](AGENTS.md).
 
-The screenshots show a demo project, and the agent output in them is staged. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
+The screenshots show a real Claude Code session on the code of Sash. Sash is an independent project, not affiliated with Herdr or VS Code. Visual Studio Code and VS Code are trademarks of Microsoft. Herdr is a trademark of its owner.
 
 ## License
 
