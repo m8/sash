@@ -11,6 +11,7 @@ use std::path::Path;
 
 /// Tools and shell setup in the home folder that programs in a sandbox may read, not change.
 /// No folder here is a place for logins or keys: `.npmrc`, `.config/gh`, `.ssh` stay hidden.
+/// The logins of agents are the exception, see AGENT_SHARED.
 const READABLE: &[&str] = &[
     ".local/bin", ".local/lib", ".local/opt", ".local/share/claude", ".local/share/uv", ".local/share/pnpm",
     ".local/share/fnm", ".local/share/mise", ".codex/packages", ".opencode/bin", ".pi/agent/bin",
@@ -18,6 +19,25 @@ const READABLE: &[&str] = &[
     ".asdf", ".sdkman", ".dotnet", ".venv", ".gitconfig", ".config/git/config", ".config/git/ignore",
     ".bashrc", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".oh-my-zsh", ".shell", ".dotfiles",
 ];
+/// Folders of the agents, shared with the outside, so that one login serves both. A login file alone
+/// cannot be shared: agents replace it when they renew the login, and a mounted file refuses that.
+/// Antigravity is not here: its login is in the desktop keyring, so it asks once in the sandbox.
+const AGENT_SHARED: &[&str] = &[".claude", ".codex", ".local/share/opencode"];
+/// Parts of them that the sandbox has for itself: chats of other projects, and sockets of programs
+/// that run outside and would obey.
+const AGENT_OWN: &[&str] =
+    &[".claude/projects", ".claude/sessions", ".codex/ipc", ".codex/app-server-control", ".codex/app-server-daemon"];
+/// Parts that decide what agents run or obey outside too: readable, not changeable.
+const AGENT_READABLE: &[&str] = &[
+    ".claude/settings.json", ".claude/CLAUDE.md", ".claude/skills", ".claude/commands", ".claude/agents",
+    ".claude/hooks", ".claude/plugins",
+    ".codex/config.toml", ".codex/hooks.json", ".codex/AGENTS.md", ".codex/skills", ".codex/plugins", ".codex/rules",
+    ".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/config", ".gemini/antigravity-cli/settings.json",
+    ".config/opencode",
+];
+/// From ~/.claude.json: enough to start without the first-start questions. The rest names other projects.
+const CLAUDE_START_KEYS: &[&str] = &["hasCompletedOnboarding", "lastOnboardingVersion", "oauthAccount", "theme"];
+
 const KEPT_ENV: &[&str] = &[
     "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "COLORTERM",
     "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
@@ -59,6 +79,47 @@ pub(crate) fn check_sandbox_folder(folder: &Path, home: &Path) -> Result<(), Str
     Ok(())
 }
 
+/// The name Claude Code gives the chat folder of a project: "/home/dev/a.b" -> "-home-dev-a-b".
+fn claude_project_dir(folder: &Path) -> String {
+    folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// A free port and a password for the OpenCode server of this sandbox.
+fn prepare_opencode(dir: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(dir.join("opencode")).map_err(err)?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(err)?.port();
+    let mut key = [0u8; 24];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut key)).map_err(err)?;
+    let text = serde_json::json!({ "port": port, "password": B64.encode(key) }).to_string();
+    let file = dir.join("opencode-service.json");
+    std::fs::write(&file, text).map_err(err)?;
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(err)
+}
+
+/// Makes the sandbox's own home folder ready for a start.
+pub(crate) fn prepare_sandbox_home(home: &Path) -> Result<(), String> {
+    let own = sandbox_root(home).join("home");
+    for rel in AGENT_OWN.iter().chain(&[".local/state/herdr-core"]) {
+        std::fs::create_dir_all(own.join(rel)).map_err(|e| e.to_string())?;
+    }
+    let read = |p: PathBuf| -> Option<serde_json::Map<String, Value>> {
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    };
+    let Some(outside) = read(home.join(".claude.json")) else { return Ok(()) };
+    let mut inside = read(own.join(".claude.json")).unwrap_or_default();
+    for key in CLAUDE_START_KEYS {
+        if let Some(v) = outside.get(*key) {
+            inside.insert(key.to_string(), v.clone());
+        }
+    }
+    let text = serde_json::to_vec_pretty(&inside).map_err(|e| e.to_string())?;
+    // Swapped in whole: Claude may run in another sandbox and read it now.
+    let tmp = own.join(".claude.json.sash");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, own.join(".claude.json")).map_err(|e| e.to_string())
+}
+
 /// What a sandbox sees: the system read-only, an own home folder, and the project folder.
 /// /run is empty, so sockets of Docker, the desktop and the SSH agent are out of reach.
 pub(crate) fn sandbox_bwrap_args(home: &Path, name: &str, folder: &Path) -> Vec<std::ffi::OsString> {
@@ -79,14 +140,39 @@ pub(crate) fn sandbox_bwrap_args(home: &Path, name: &str, folder: &Path) -> Vec<
         add(&[s("--ro-bind-try"), s(dir), s(dir)]);
     }
     add(&[s("--bind"), root.join("home").as_os_str(), home.as_os_str()]);
-    for rel in READABLE {
+    for rel in AGENT_SHARED {
         let path = home.join(rel);
-        if path.exists() {
-            add(&[s("--ro-bind"), path.as_os_str(), path.as_os_str()]);
+        if path.is_dir() {
+            add(&[s("--bind"), path.as_os_str(), path.as_os_str()]);
         }
     }
-    let state = root.join("boxes").join(name).join("state");
-    add(&[s("--bind"), state.as_os_str(), home.join(".local/state/herdr-core").as_os_str()]);
+    for rel in AGENT_OWN {
+        let path = home.join(rel);
+        if path.is_dir() {
+            add(&[s("--bind"), root.join("home").join(rel).as_os_str(), path.as_os_str()]);
+        }
+    }
+    let chats = home.join(".claude/projects").join(claude_project_dir(folder));
+    if chats.is_dir() {
+        add(&[s("--bind"), chats.as_os_str(), chats.as_os_str()]);
+    }
+    for rel in AGENT_READABLE.iter().chain(READABLE) {
+        let path = home.join(rel);
+        // In a shared folder a link stays a link, so its target is what must be there.
+        let is_link = AGENT_SHARED.iter().any(|d| Path::new(rel).starts_with(d)) && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        let shown = if is_link { std::fs::canonicalize(&path).unwrap_or_default() } else { path };
+        if shown.starts_with(home) && shown.exists() {
+            add(&[s("--ro-bind"), shown.as_os_str(), shown.as_os_str()]);
+        }
+    }
+    let own = root.join("boxes").join(name);
+    add(&[s("--bind"), own.join("state").as_os_str(), home.join(".local/state/herdr-core").as_os_str()]);
+    // OpenCode works through one server. With the outside port and password, it would use the outside one.
+    add(&[s("--bind"), own.join("opencode").as_os_str(), home.join(".local/state/opencode").as_os_str()]);
+    let service = home.join(".config/opencode/service.json");
+    if service.exists() {
+        add(&[s("--ro-bind"), own.join("opencode-service.json").as_os_str(), service.as_os_str()]);
+    }
     add(&[s("--bind"), folder.as_os_str(), folder.as_os_str(), s("--chdir"), folder.as_os_str()]);
 
     add(&[s("--clearenv"), s("--setenv"), s("HOME"), home.as_os_str()]);
@@ -135,6 +221,8 @@ impl SandboxBox {
     fn start_holder(&self, folder: &Path) -> Result<(), String> {
         let ready = self.dir.join("state/ready");
         let _ = std::fs::remove_file(&ready);
+        prepare_sandbox_home(&self.home)?;
+        prepare_opencode(&self.dir)?;
         let file = |name: &str| std::fs::File::create(self.dir.join(name)).map_err(|e| e.to_string());
         let start = r#"hc=$(command -v herdr-core || command -v hc) || { echo "hc is not installed" >&2; exit 127; }
 "$hc" server start >/dev/null && : > "$HOME/.local/state/herdr-core/ready" && exec sleep infinity"#;
@@ -241,7 +329,6 @@ pub(crate) fn create_sandbox(path: &str, exe: &str) -> Result<Sandbox, String> {
             return Ok(Sandbox { machine: b.name, folder: text });
         }
     }
-    std::fs::create_dir_all(sandbox_root(&home).join("home/.local/state/herdr-core")).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(b.dir.join("state")).map_err(|e| e.to_string())?;
     std::fs::write(b.dir.join("folder"), &text).map_err(|e| e.to_string())?;
     let add = ["machine", "add", "--temp", "--name", &b.name, "--via", &via].map(String::from);

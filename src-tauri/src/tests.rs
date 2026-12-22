@@ -1046,10 +1046,54 @@ fn sandbox_can_write_only_its_own_folders() {
     let after = |flag: &str| -> Vec<String> {
         args.windows(3).filter(|w| w[0] == flag).map(|w| w[2].replace(home.to_str().unwrap(), "~")).collect()
     };
-    assert_eq!(after("--bind"), ["~", "~/.local/state/herdr-core", "~/atlas"]);
+    assert_eq!(after("--bind"), ["~", "~/.local/state/herdr-core", "~/.local/state/opencode", "~/atlas"]);
     assert_eq!(after("--ro-bind"), ["/", "~/.cargo/bin"]);
     assert!(args.windows(2).any(|w| w == ["--tmpfs", "/run"]), "the Docker socket is hidden");
     assert!(args.iter().any(|a| a == "--clearenv"));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn sandbox_shares_agent_logins_but_not_their_settings() {
+    let home = scratch("box-agents");
+    let project = home.join("a.b");
+    let slug = project.to_string_lossy().replace(['/', '.'], "-");
+    let slug: String = slug.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    for d in [".claude/projects/other", ".claude/skills", ".codex/ipc", "dots", "a.b", ".config/opencode"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::create_dir_all(home.join(".claude/projects").join(&slug)).unwrap();
+    std::fs::write(home.join(".claude/settings.json"), "{}").unwrap();
+    std::fs::write(home.join("dots/rules.md"), "").unwrap();
+    std::fs::write(home.join(".config/opencode/service.json"), "outside password").unwrap();
+    std::os::unix::fs::symlink(home.join("dots/rules.md"), home.join(".claude/CLAUDE.md")).unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"hasCompletedOnboarding":true,"oauthAccount":{"id":1},"projects":{"/secret":{}},"mcpServers":{"x":"key"}}"#,
+    )
+    .unwrap();
+    prepare_sandbox_home(&home).unwrap();
+    let own = home.join(".local/share/sash/sandbox/home");
+    let seeded: Value = serde_json::from_slice(&std::fs::read(own.join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(seeded, serde_json::json!({"hasCompletedOnboarding": true, "oauthAccount": {"id": 1}}));
+
+    let h = home.to_str().unwrap();
+    let args: Vec<String> = sandbox_bwrap_args(&home, "box-a", &project)
+        .into_iter()
+        .map(|a| a.into_string().unwrap().replace(h, "~"))
+        .collect();
+    let at = |flag: &str, from: &str, to: &str| args.windows(3).position(|w| w == [flag, from, to]);
+    let shared = at("--bind", "~/.claude", "~/.claude").unwrap();
+    let own_chats = at("--bind", "~/.local/share/sash/sandbox/home/.claude/projects", "~/.claude/projects").unwrap();
+    let this_chat = format!("~/.claude/projects/{slug}");
+    assert!(shared < own_chats && own_chats < at("--bind", &this_chat, &this_chat).unwrap());
+    assert!(at("--bind", "~/.local/share/sash/sandbox/home/.codex/ipc", "~/.codex/ipc").is_some());
+    let service = "~/.config/opencode/service.json";
+    let own_service = "~/.local/share/sash/sandbox/boxes/box-a/opencode-service.json";
+    assert!(at("--ro-bind", own_service, service).unwrap() > at("--ro-bind", "~/.config/opencode", "~/.config/opencode").unwrap());
+    for ro in ["~/.claude/settings.json", "~/.claude/skills", "~/dots/rules.md"] {
+        assert!(at("--ro-bind", ro, ro).unwrap() > shared, "{ro}");
+    }
     std::fs::remove_dir_all(home).unwrap();
 }
 
