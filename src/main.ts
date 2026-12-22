@@ -84,7 +84,6 @@ interface MountedCustom {
 
 interface MountedTerm extends MountedCustom {
   subEl: HTMLSpanElement;
-  promoteBtn: HTMLButtonElement;
 }
 
 const mountedTerms = new Map<string, MountedTerm>();
@@ -1354,13 +1353,6 @@ async function main() {
       onClose: () => closePaneSmart(viewId, pane.id),
     });
     header.title = "Drag to snap pane · Double-click to zoom · Right-click for menu";
-    const promoteBtn = h("button", "promote-space-btn", { innerHTML: `${uiIcon("plus", 11)}<span>Space</span>` });
-    promoteBtn.style.display = "none";
-    promoteBtn.onclick = (e) => {
-      e.stopPropagation();
-      convertViewToSpace(viewId, pane.id);
-    };
-    actions.prepend(promoteBtn);
     header.oncontextmenu = (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1386,6 +1378,12 @@ async function main() {
           },
         );
         add("Copy Address", () => api.clipboardWrite(pane.address!));
+      }
+      // Only when the shell works in another folder than its Space.
+      const space = store.state.spaces.find((sp) => sp.id === store.state.views.find((v) => v.id === viewId)?.spaceId);
+      const { cwd } = resolveLivePaneCwd(pane, space);
+      if (cwd !== "/" && cwd !== (space?.cwd || "").replace(/\/+$/, "")) {
+        add(`Convert View to Space "${basename(cwd)}"`, () => convertViewToSpace(viewId, pane.id));
       }
       add("Toggle Zoom", zoom, "", keyLabel("pane.zoom"));
       add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger", keyLabel("pane.close"));
@@ -1437,7 +1435,7 @@ async function main() {
         )
       : { dispose: () => {} };
 
-    const rec: MountedTerm = { frame, titleEl, subEl, promoteBtn, zoomPill, zoomBtn, instance };
+    const rec: MountedTerm = { frame, titleEl, subEl, zoomPill, zoomBtn, instance };
     mountedTerms.set(pane.id, rec);
     return rec;
   };
@@ -1533,15 +1531,13 @@ async function main() {
     zoomBtn.title = isZoomed ? "Show all panes (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)";
     if (pane.type !== "terminal") return;
 
-    const { subEl, promoteBtn } = mounted as MountedTerm;
+    const { subEl } = mounted as MountedTerm;
     const sp = store.state.spaces.find((s) => s.id === view.spaceId);
     const branch = sp && store.state.spaceStatus[sp.id]?.branch;
     const { cwd: liveCwd } = resolveLivePaneCwd(pane, sp);
     const shortCwd = liveCwd.replace(/^\/home\/[^/]+/, "~");
     const sameRoot = liveCwd === (sp?.cwd || "").replace(/\/+$/, "");
     subEl.textContent = sameRoot && branch ? `${shortCwd} · ${branch}` : shortCwd;
-    promoteBtn.style.display = !sameRoot && liveCwd !== "/" ? "inline-flex" : "none";
-    promoteBtn.title = `Convert "${basename(liveCwd)}" (${shortCwd}) into a Space`;
   };
 
   const syncDocPane = (view: ViewModel, pane: Extract<PaneModel, { type: "docs" }>, handle: DocGroupHandle) => {

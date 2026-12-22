@@ -1830,29 +1830,6 @@ body.is-dragging-space * {
   padding: 0;
 }
 
-.promote-space-btn {
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--accent);
-  height: 20px;
-  padding: 0 7px;
-  margin-right: 4px;
-  border-radius: 5px;
-  cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.promote-space-btn:hover {
-  background: var(--selected);
-  border-color: var(--accent);
-  color: var(--bright);
-}
-
 .pane-body {
   flex: 1;
   min-height: 0;

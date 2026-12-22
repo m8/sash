@@ -54,3 +54,11 @@ describe("new Space folder checks", () => {
     for (const bad of ["", ".", "..", "a/b", "../x", "a b"]) expect(isPlainFolderName(bad)).toBe(false);
   });
 });
+
+describe("terminal title bar", () => {
+  it("offers a new Space for the shell's folder in its menu, not as a button", () => {
+    const src = readFileSync(resolve(__dirname, "../main.ts"), "utf8");
+    expect(src).not.toContain("promote-space-btn");
+    expect(src).toMatch(/add\(`Convert View to Space "\$\{basename\(cwd\)\}"`, \(\) => convertViewToSpace\(viewId, pane\.id\)\)/);
+  });
+});
