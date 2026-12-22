@@ -1,31 +1,35 @@
-//! Sandbox: a Docker container that sees one folder of this computer. hc reaches it as a machine.
+//! Sandbox: programs that may change one folder of this computer (Linux, bubblewrap).
+//!
+//! hc reaches a sandbox as a machine, with `sash --sandbox <name> sh -c ...` as its connect command.
+//! One long-lived bwrap, the holder, keeps the sandbox's hc and its programs alive. Every connection
+//! is a short bwrap with the same view, which finds that hc through its socket.
 
 use super::*;
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 
-const IMAGE: &str = "sash-sandbox";
-/// The home folder of all sandboxes: agents, their logins and settings. Never the user's own home.
-const HOME_VOLUME: &str = "sash-sandbox-home";
-const FOLDER_LABEL: &str = "sash.folder";
+/// Tools and shell setup in the home folder that programs in a sandbox may read, not change.
+/// No folder here is a place for logins or keys: `.npmrc`, `.config/gh`, `.ssh` stay hidden.
+const READABLE: &[&str] = &[
+    ".local/bin", ".local/lib", ".local/opt", ".local/share/claude", ".local/share/uv", ".local/share/pnpm",
+    ".local/share/fnm", ".local/share/mise", ".codex/packages", ".opencode/bin", ".pi/agent/bin",
+    ".nvm", ".volta", ".bun", ".deno/bin", ".npm-global", ".cargo/bin", ".rustup", "go/bin", ".pyenv",
+    ".asdf", ".sdkman", ".dotnet", ".venv", ".gitconfig", ".config/git/config", ".config/git/ignore",
+    ".bashrc", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".oh-my-zsh", ".shell", ".dotfiles",
+];
+const KEPT_ENV: &[&str] = &[
+    "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TZ", "COLORTERM",
+    "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+];
 
-/// Built once. A user who needs other tools builds their own image with the name `sash-sandbox`.
-/// hc keeps its state in /state, because the home folder is shared between containers.
-const DOCKERFILE: &str = r#"FROM node:22-bookworm-slim
-ARG UID=1000
-ARG GID=1000
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential ca-certificates curl git less openssh-client procps python3 ripgrep \
- && rm -rf /var/lib/apt/lists/*
-RUN userdel -r node; groupadd -o -g "$GID" agent \
- && useradd -o -m -u "$UID" -g "$GID" -s /bin/bash agent \
- && mkdir /state && chown "$UID:$GID" /state
-USER agent
-ENV HOME=/home/agent XDG_STATE_HOME=/state NPM_CONFIG_PREFIX=/home/agent/.local PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin
-RUN mkdir -p ~/.local/bin && npm install -g @anthropic-ai/claude-code @openai/codex && npm cache clean --force
-CMD ["sleep", "infinity"]
-"#;
+fn home_dir() -> Result<PathBuf, String> {
+    let home = std::env::var("HOME").map_err(|e| e.to_string())?;
+    std::fs::canonicalize(home).map_err(|e| e.to_string())
+}
 
-fn docker(args: &[&str]) -> Result<String, String> {
-    run_cmd("docker", &args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+fn sandbox_root(home: &Path) -> PathBuf {
+    home.join(".local/share/sash/sandbox")
 }
 
 /// "My Project" -> "box-my-project". hc allows 32 characters; the rest is room for "-12".
@@ -41,50 +45,169 @@ pub(crate) fn is_sandbox_name(name: &str) -> bool {
         .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
-/// A folder that holds the home folder would give away everything the sandbox should hide.
-pub(crate) fn check_sandbox_folder(folder: &str, home: &str) -> Result<(), String> {
-    if !folder.starts_with('/') || folder.chars().any(|c| c.is_control() || c == ',' || c == '"') {
-        return Err("This folder name does not work with Docker.".into());
-    }
-    if std::path::Path::new(home).starts_with(folder) {
+pub(crate) fn check_sandbox_folder(folder: &Path, home: &Path) -> Result<(), String> {
+    let root = sandbox_root(home);
+    if home.starts_with(folder) {
         return Err("Choose a project folder. This one contains your home folder.".into());
+    }
+    if root.starts_with(folder) || folder.starts_with(&root) {
+        return Err("Sash keeps its sandboxes in this folder. Choose another one.".into());
+    }
+    if folder.join(".git").is_file() {
+        return Err("This is a git worktree. Its git data is in another folder, so git would not work here.".into());
     }
     Ok(())
 }
 
-pub(crate) fn sandbox_run_args(name: &str, folder: &str, uid_gid: &str) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "run", "-d", "--init", "--restart", "unless-stopped",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "4096",
-    ]
-    .map(String::from)
-    .to_vec();
-    args.extend([
-        "--name".into(), name.into(),
-        "--hostname".into(), name.into(),
-        "--user".into(), uid_gid.into(),
-        "--label".into(), format!("{FOLDER_LABEL}={folder}"),
-        "--mount".into(), format!("type=volume,source={HOME_VOLUME},target=/home/agent"),
-        "--mount".into(), format!("type=bind,source={folder},target={folder}"),
-        "--workdir".into(), folder.into(),
-        IMAGE.into(),
-    ]);
-    args
+/// What a sandbox sees: the system read-only, an own home folder, and the project folder.
+/// /run is empty, so sockets of Docker, the desktop and the SSH agent are out of reach.
+pub(crate) fn sandbox_bwrap_args(home: &Path, name: &str, folder: &Path) -> Vec<std::ffi::OsString> {
+    let root = sandbox_root(home);
+    let mut a: Vec<std::ffi::OsString> = ["--unshare-pid", "--unshare-ipc", "--unshare-uts", "--hostname", name]
+        .map(Into::into)
+        .to_vec();
+    let mut add = |parts: &[&std::ffi::OsStr]| a.extend(parts.iter().map(|p| p.to_os_string()));
+    let s = std::ffi::OsStr::new;
+    add(&[s("--ro-bind"), s("/"), s("/"), s("--dev"), s("/dev"), s("--proc"), s("/proc")]);
+    for dir in ["/tmp", "/var/tmp", "/run", "/home", "/mnt", "/media"] {
+        if std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+            add(&[s("--tmpfs"), s(dir)]);
+        }
+    }
+    // /etc/resolv.conf is often a link into /run.
+    for dir in ["/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf"] {
+        add(&[s("--ro-bind-try"), s(dir), s(dir)]);
+    }
+    add(&[s("--bind"), root.join("home").as_os_str(), home.as_os_str()]);
+    for rel in READABLE {
+        let path = home.join(rel);
+        if path.exists() {
+            add(&[s("--ro-bind"), path.as_os_str(), path.as_os_str()]);
+        }
+    }
+    let state = root.join("boxes").join(name).join("state");
+    add(&[s("--bind"), state.as_os_str(), home.join(".local/state/herdr-core").as_os_str()]);
+    add(&[s("--bind"), folder.as_os_str(), folder.as_os_str(), s("--chdir"), folder.as_os_str()]);
+
+    add(&[s("--clearenv"), s("--setenv"), s("HOME"), home.as_os_str()]);
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    add(&[s("--setenv"), s("PATH"), s(&format!("{}:{path}", home.join(".local/bin").display()))]);
+    for key in KEPT_ENV {
+        if let Some(v) = std::env::var_os(key) {
+            add(&[s("--setenv"), s(key), &v]);
+        }
+    }
+    a
 }
 
-/// The folder of a sandbox made by Sash; None for a free name or somebody else's container.
-fn sandbox_folder(name: &str) -> Option<String> {
-    let format = format!("{{{{index .Config.Labels \"{FOLDER_LABEL}\"}}}}");
-    let out = docker(&["container", "inspect", "--format", &format, "--", name]).ok()?;
-    Some(out.trim().to_string()).filter(|s| !s.is_empty())
+struct SandboxBox {
+    home: PathBuf,
+    name: String,
+    dir: PathBuf,
 }
 
-fn container_exists(name: &str) -> bool {
-    docker(&["container", "inspect", "--format", "ok", "--", name]).is_ok()
+impl SandboxBox {
+    fn new(name: &str) -> Result<Self, String> {
+        if !is_sandbox_name(name) {
+            return Err("not a sandbox".into());
+        }
+        let home = home_dir()?;
+        let dir = sandbox_root(&home).join("boxes").join(name);
+        Ok(Self { home, name: name.into(), dir })
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt;
+        std::fs::read(self.dir.join("folder")).ok().map(|b| std::ffi::OsString::from_vec(b).into())
+    }
+
+    /// The first process inside the holder, seen from outside. The command line is compared,
+    /// because after a restart of the computer the number can belong to another program.
+    fn holder_pid(&self) -> Option<i32> {
+        let info: Value = serde_json::from_slice(&std::fs::read(self.dir.join("holder.json")).ok()?).ok()?;
+        let pid = i32::try_from(info.get("child-pid")?.as_i64()?).ok().filter(|p| *p > 1)?;
+        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let state = self.dir.join("state");
+        let mut args = cmd.split(|b| *b == 0);
+        args.any(|a| a == state.as_os_str().as_encoded_bytes()).then_some(pid)
+    }
+
+    fn start_holder(&self, folder: &Path) -> Result<(), String> {
+        let ready = self.dir.join("state/ready");
+        let _ = std::fs::remove_file(&ready);
+        let file = |name: &str| std::fs::File::create(self.dir.join(name)).map_err(|e| e.to_string());
+        let start = r#"hc=$(command -v herdr-core || command -v hc) || { echo "hc is not installed" >&2; exit 127; }
+"$hc" server start >/dev/null && : > "$HOME/.local/state/herdr-core/ready" && exec sleep infinity"#;
+        Command::new("bwrap")
+            .args(["--info-fd", "1"])
+            .args(sandbox_bwrap_args(&self.home, &self.name, folder))
+            .args(["sh", "-c", start])
+            .stdin(Stdio::null())
+            .stdout(file("holder.json")?)
+            .stderr(file("holder.log")?)
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("failed to run bwrap: {e}"))?;
+        for _ in 0..200 {
+            if ready.exists() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.stop_holder();
+        let log = std::fs::read_to_string(self.dir.join("holder.log")).unwrap_or_default();
+        Err(format!("The sandbox did not start. {}", log.trim()))
+    }
+
+    /// Ends every program in the sandbox: the kernel stops them with the first process.
+    fn stop_holder(&self) {
+        let Some(pid) = self.holder_pid() else { return };
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        for _ in 0..40 {
+            if self.holder_pid().is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Replaces this process with `cmd` inside the sandbox. Returns only on failure.
+    fn enter(&self, cmd: &[std::ffi::OsString]) -> Result<(), String> {
+        let folder = self.folder().ok_or("This sandbox was removed.")?;
+        if !folder.is_dir() {
+            return Err(format!("{} does not exist.", folder.display()));
+        }
+        {
+            // Two connections at once must not start two holders.
+            let lock = std::fs::File::create(self.dir.join("lock")).map_err(|e| e.to_string())?;
+            if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            if self.holder_pid().is_none() {
+                self.start_holder(&folder)?;
+            }
+        }
+        let err = Command::new("bwrap")
+            .arg("--die-with-parent")
+            .args(sandbox_bwrap_args(&self.home, &self.name, &folder))
+            .args(cmd)
+            .exec();
+        Err(format!("failed to run bwrap: {err}"))
+    }
 }
 
-fn via(name: &str) -> String {
-    format!("docker exec -i {name} sh -c")
+/// `sash --sandbox <name> <command>...`: runs before the window starts and never returns to it.
+pub(crate) fn run_sandbox_argument() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some("--sandbox".as_ref()) {
+        return;
+    }
+    let name = args.next().unwrap_or_default().to_string_lossy().into_owned();
+    let cmd: Vec<_> = args.collect();
+    if let Err(e) = SandboxBox::new(&name).and_then(|b| b.enter(&cmd)) {
+        eprintln!("sash: {e}");
+    }
+    std::process::exit(127);
 }
 
 #[derive(Serialize)]
@@ -93,81 +216,72 @@ pub(crate) struct Sandbox {
     pub(crate) folder: String,
 }
 
-pub(crate) fn create_sandbox(path: &str) -> Result<Sandbox, String> {
-    use std::os::unix::fs::MetadataExt;
+/// `exe` is the Sash program that hc runs to reach the sandbox.
+pub(crate) fn create_sandbox(path: &str, exe: &str) -> Result<Sandbox, String> {
     let folder = std::fs::canonicalize(expand_local_path(path)).map_err(|e| format!("{path}: {e}"))?;
-    let home = std::env::var("HOME").map_err(|e| e.to_string())?;
-    let home_meta = std::fs::metadata(&home).map_err(|e| e.to_string())?;
-    let home = std::fs::canonicalize(&home).map_err(|e| e.to_string())?;
-    let folder = folder.to_str().ok_or("This folder name does not work with Docker.")?;
-    check_sandbox_folder(folder, &home.to_string_lossy())?;
-    let (uid, gid) = (home_meta.uid(), home_meta.gid());
+    let home = home_dir()?;
+    check_sandbox_folder(&folder, &home)?;
+    let text = folder.to_str().ok_or("This folder name is not valid text.")?.to_string();
 
-    let base = sandbox_name(folder);
-    let name = (1..100)
-        .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
-        .find(|n| !container_exists(n) || sandbox_folder(n).as_deref() == Some(folder))
-        .ok_or("Too many sandboxes with this name.")?;
-
-    let is_new = !container_exists(&name);
-    if is_new {
-        if docker(&["image", "inspect", "--format", "ok", IMAGE]).is_err() {
-            let args = [
-                "build".into(), "-t".into(), IMAGE.into(),
-                "--build-arg".into(), format!("UID={uid}"),
-                "--build-arg".into(), format!("GID={gid}"),
-                "-".into(),
-            ];
-            run_cmd_stdin("docker", &args, DOCKERFILE.as_bytes()).map_err(|e| {
-                let tail: Vec<&str> = e.trim().lines().rev().take(3).collect();
-                format!("Docker could not build the image: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" "))
-            })?;
-        }
-        if let Err(e) = run_cmd("docker", &sandbox_run_args(&name, folder, &format!("{uid}:{gid}"))) {
-            let _ = docker(&["rm", "-f", "--", &name]); // created but not started
-            return Err(e);
-        }
-    } else {
-        docker(&["start", "--", &name])?;
-        let known = run_cmd(&find_hc(), &["machine".into(), "ls".into(), "--json".into()])?;
-        if known.contains(&format!("\"{}\"", via(&name))) {
-            return Ok(Sandbox { machine: name, folder: folder.into() });
+    let base = sandbox_name(&text);
+    let mut found = None;
+    for n in 1..100 {
+        let b = SandboxBox::new(&if n == 1 { base.clone() } else { format!("{base}-{n}") })?;
+        if !b.dir.exists() || b.folder().as_deref() == Some(&folder) {
+            found = Some(b);
+            break;
         }
     }
-    let add = ["machine", "add", "--temp", "--install", "--name", &name, "--via", &via(&name)].map(String::from);
+    let b = found.ok_or("Too many sandboxes with this name.")?;
+    let is_new = !b.dir.exists();
+    let via = format!("{} --sandbox {} sh -c", shell_quote_path(exe), b.name);
+    if !is_new {
+        let known = run_cmd(&find_hc(), &["machine".into(), "ls".into(), "--json".into()])?;
+        if known.contains(&format!("--sandbox {} sh -c\"", b.name)) {
+            return Ok(Sandbox { machine: b.name, folder: text });
+        }
+    }
+    std::fs::create_dir_all(sandbox_root(&home).join("home/.local/state/herdr-core")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(b.dir.join("state")).map_err(|e| e.to_string())?;
+    std::fs::write(b.dir.join("folder"), &text).map_err(|e| e.to_string())?;
+    let add = ["machine", "add", "--temp", "--name", &b.name, "--via", &via].map(String::from);
     if let Err(e) = run_cmd(&find_hc(), &add) {
         if is_new {
-            let _ = docker(&["rm", "-f", "--", &name]);
+            b.stop_holder();
+            let _ = std::fs::remove_dir_all(&b.dir);
         }
         return Err(e);
     }
-    Ok(Sandbox { machine: name, folder: folder.into() })
+    Ok(Sandbox { machine: b.name, folder: text })
 }
 
-/// Deletes the container and forgets the machine. The folder and the shared home volume stay.
+/// Stops the programs and forgets the machine. The project folder and the shared home folder stay.
 pub(crate) fn remove_sandbox(name: &str, machine: &str) -> Result<(), String> {
-    if !is_sandbox_name(name) {
-        return Err("not a sandbox".into());
-    }
+    let b = SandboxBox::new(name)?;
     validate_non_flag(machine, "machine name")?;
-    if container_exists(name) {
-        if sandbox_folder(name).is_none() {
-            return Err(format!("{name} was not made by Sash"));
-        }
-        docker(&["rm", "-f", "--", name])?;
+    // First the machine: while hc knows it, hc connects again and starts a new holder.
+    let forgotten = run_cmd(&find_hc(), &["machine".into(), "rm".into(), "--".into(), machine.into()]);
+    b.stop_holder();
+    if b.dir.exists() {
+        std::fs::remove_dir_all(&b.dir).map_err(|e| e.to_string())?;
     }
-    run_cmd(&find_hc(), &["machine".into(), "rm".into(), "--".into(), machine.into()]).map(|_| ())
+    forgotten.map(|_| ())
 }
 
-/// True when Docker runs and this user may use it.
+/// True when bwrap is installed and the system lets it work.
 #[tauri::command]
 pub(crate) async fn sandbox_available() -> Result<bool, String> {
-    blocking(|| Ok(docker(&["version", "--format", "{{.Server.Version}}"]).is_ok())).await
+    blocking(|| {
+        let args = ["--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"];
+        Ok(run_cmd("bwrap", &args.map(String::from)).is_ok())
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) async fn sandbox_create(path: String) -> Result<Sandbox, String> {
-    blocking(move || create_sandbox(&path)).await
+pub(crate) async fn sandbox_create(path: String, watch: State<'_, BinaryWatchState>) -> Result<Sandbox, String> {
+    let exe = watch.exe_path.to_string_lossy().into_owned();
+    blocking(move || create_sandbox(&path, &exe)).await
 }
 
 #[tauri::command]

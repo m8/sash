@@ -417,7 +417,7 @@ export const api = {
     invoke<void>("file_create", { path, isDir, machine: machine ?? null }),
   /** New empty folder in the temporary directory of the machine. Returns its path. */
   sandboxAvailable: () => invoke<boolean>("sandbox_available"),
-  /** Starts a container that sees only this folder. `folder` is the path without links. */
+  /** Starts a sandbox that can change only this folder. `folder` is the path without links. */
   sandboxCreate: (path: string) => invoke<{ machine: string; folder: string }>("sandbox_create", { path }),
   sandboxRemove: (name: string, machine: string) => invoke<void>("sandbox_remove", { name, machine }),
   tempDirCreate: (machine?: string | null) => invoke<string>("temp_dir_create", { machine: machine ?? null }),

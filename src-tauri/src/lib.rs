@@ -57,6 +57,7 @@ const PTY_FLUSH_BYTES: usize = 65536;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    run_sandbox_argument();
     let raw_exe = std::env::current_exe().unwrap_or_default();
     let exe_str = raw_exe.to_string_lossy();
     let exe_path = PathBuf::from(exe_str.strip_suffix(" (deleted)").unwrap_or(&exe_str));

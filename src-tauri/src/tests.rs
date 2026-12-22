@@ -1018,51 +1018,76 @@ fn sandbox_names_fit_docker_and_hc() {
 
 #[test]
 fn sandbox_never_gets_the_home_folder() {
-    for bad in ["/", "/home", "/home/dev", "/home/dev/a,b", "relative"] {
-        assert!(check_sandbox_folder(bad, "/home/dev").is_err(), "{bad}");
+    let home = scratch("box-home");
+    let atlas = home.join("atlas");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&atlas).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join(".git"), "gitdir: /elsewhere").unwrap();
+    let boxes = home.join(".local/share/sash/sandbox/boxes");
+    for bad in [std::path::Path::new("/"), home.parent().unwrap(), &home, &home.join(".local"), &boxes, &tree] {
+        assert!(check_sandbox_folder(bad, &home).is_err(), "{bad:?}");
     }
-    for ok in ["/home/dev/atlas", "/home/dev2", "/srv/x y"] {
-        assert!(check_sandbox_folder(ok, "/home/dev").is_ok(), "{ok}");
-    }
+    assert!(check_sandbox_folder(&atlas, &home).is_ok());
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
-fn sandbox_mounts_one_folder_and_drops_rights() {
-    let args = sandbox_run_args("box-atlas", "/home/dev/atlas", "1000:1000");
-    let binds: Vec<_> = args.iter().filter(|a| a.contains("type=bind")).collect();
-    assert_eq!(binds, ["type=bind,source=/home/dev/atlas,target=/home/dev/atlas"]);
-    for pair in [["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["--user", "1000:1000"]] {
-        assert!(args.windows(2).any(|w| w == pair), "{pair:?}");
+fn sandbox_can_write_only_its_own_folders() {
+    let home = scratch("box-args");
+    for d in [".ssh", ".cargo/bin", ".config/gh", "atlas"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
     }
-    assert!(!args.iter().any(|a| a.contains("docker.sock") || a == "--privileged" || a == "-v"));
+    std::fs::write(home.join(".npmrc"), "token").unwrap();
+    let args: Vec<String> = sandbox_bwrap_args(&home, "box-atlas", &home.join("atlas"))
+        .into_iter()
+        .map(|a| a.into_string().unwrap())
+        .collect();
+    let after = |flag: &str| -> Vec<String> {
+        args.windows(3).filter(|w| w[0] == flag).map(|w| w[2].replace(home.to_str().unwrap(), "~")).collect()
+    };
+    assert_eq!(after("--bind"), ["~", "~/.local/state/herdr-core", "~/atlas"]);
+    assert_eq!(after("--ro-bind"), ["/", "~/.cargo/bin"]);
+    assert!(args.windows(2).any(|w| w == ["--tmpfs", "/run"]), "the Docker socket is hidden");
+    assert!(args.iter().any(|a| a == "--clearenv"));
+    std::fs::remove_dir_all(home).unwrap();
 }
 
-/// Needs Docker, the network at the first run, and a HOME of its own:
-/// `HOME=/tmp/x cargo test real_sandbox -- --ignored`
+/// Needs bwrap, a built Sash and a HOME of its own that has hc in `.local/bin`:
+/// `HOME=/tmp/x SASH_EXE=.../sash cargo test real_sandbox -- --ignored`
 #[test]
 #[ignore]
-fn real_sandbox_sees_one_folder_only() {
+fn real_sandbox_changes_one_folder_only() {
     let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let exe = std::env::var("SASH_EXE").unwrap();
     let dir = home.join("Sandbox Check");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), "inside").unwrap();
     std::fs::write(home.join("secret.txt"), "outside").unwrap();
     let path = dir.to_str().unwrap();
 
-    let sb = create_sandbox(path).unwrap();
-    assert_eq!(create_sandbox(path).unwrap().machine, sb.machine, "the same folder keeps its container");
+    let sb = create_sandbox(path, &exe).unwrap();
+    assert_eq!(create_sandbox(path, &exe).unwrap().machine, sb.machine, "the same folder keeps its sandbox");
     let sh = |script: &str| {
-        run_cmd(&find_hc(), &["exec", "--on", &sb.machine, "--", "sh", "-lc", script, "sh", path].map(String::from))
+        run_cmd(&find_hc(), &["exec", "--on", &sb.machine, "--", "sh", "-c", script, "sh", path].map(String::from))
     };
+    let mut outside = Command::new("sleep").arg("4321").spawn().unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_eq!(sh(r#"cat "$1/a.txt""#).unwrap(), "inside");
-        assert!(sh(r#"cat "$1/../secret.txt""#).is_err());
-        assert!(sh("ls /var/run/docker.sock").is_err());
+        assert!(sh("cat ~/secret.txt").is_err());
+        assert!(sh("touch /etc/x || touch /usr/x || touch ~/.local/bin/x").is_err());
+        assert!(sh("ls /run/docker.sock").is_err());
+        assert!(sh("pgrep -x sleep -a | grep 4321").is_err(), "it sees no outside programs");
+        // The wrong command an agent may run some day. "outside" must survive it.
+        let _ = sh("rm -rf ~/* ; pkill -x sleep -f 4321; true");
         sh(r#"echo new > "$1/b.txt""#).unwrap();
-        assert!(sh("command -v claude && command -v codex && command -v git").is_ok());
     }));
     remove_sandbox(&sb.machine, &sb.machine).unwrap();
+    assert!(outside.try_wait().unwrap().is_none(), "the outside program still runs");
+    outside.kill().unwrap();
+    let _ = outside.wait();
     result.unwrap();
+    assert_eq!(std::fs::read_to_string(home.join("secret.txt")).unwrap(), "outside");
     assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "new\n");
-    assert!(run_cmd("docker", &["container", "inspect", &sb.machine].map(String::from)).is_err());
+    assert!(!home.join(".local/share/sash/sandbox/boxes").join(&sb.machine).exists());
 }

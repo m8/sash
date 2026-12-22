@@ -372,7 +372,7 @@ async function main() {
       try {
         await api.sandboxRemove(box, space.machine);
       } catch (err) {
-        showToast(`Could not remove the container ${box}: ${String(err)}`, "error");
+        showToast(`Could not remove the sandbox ${box}: ${String(err)}`, "error");
       }
       refreshHc();
       return;

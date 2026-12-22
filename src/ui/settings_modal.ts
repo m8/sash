@@ -6,7 +6,7 @@ import {
   type SpaceArchiveDays,
   type WorkbenchSettings,
 } from "../settings";
-import { SANDBOX_REMOVE_DETAIL, sandboxContainer } from "../sandbox";
+import { SANDBOX_REMOVE_DETAIL, sandboxName } from "../sandbox";
 import { store } from "../store";
 import { FILE_ICON_THEMES, THEMES } from "../theme";
 import { availableUpdate, BUILD, checkForUpdate, updateCommand, updateState } from "../updates";
@@ -368,7 +368,7 @@ export function toggleSettingsModal(
     add(
       "Remove…",
       async () => {
-        const box = sandboxContainer(m);
+        const box = sandboxName(m);
         const ok = await confirmDialog({
           title: "Remove machine",
           message: `Remove "${m.name}" from the list?`,

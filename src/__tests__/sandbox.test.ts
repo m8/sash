@@ -4,14 +4,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue([]) }
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
 
 import { api } from "../api";
-import { sandboxContainer, sandboxRemovedWith } from "../sandbox";
+import { sandboxName, sandboxRemovedWith } from "../sandbox";
 import { store } from "../store";
 import { openSpaceModal } from "../ui/space_modal";
 
 const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
-const box = { name: "box-atlas", state: "connected", target: "docker exec -i box-atlas sh -c" };
+const box = { name: "box-atlas", state: "connected", target: "/usr/bin/sash --sandbox box-atlas sh -c" };
 const devbox = { name: "devbox", state: "connected", target: "dev@devbox" };
 
 describe("sandbox", () => {
@@ -30,13 +30,13 @@ describe("sandbox", () => {
   const check = () => row().querySelector("input")!;
   const openBtn = () => document.querySelector<HTMLButtonElement>(".modal-foot .btn.primary")!;
 
-  it("knows its own containers only", () => {
-    expect(sandboxContainer(box)).toBe("box-atlas");
-    expect(sandboxContainer(devbox)).toBeNull();
-    expect(sandboxContainer({ target: "docker exec -i postgres sh -c" })).toBeNull();
+  it("knows its own sandboxes only", () => {
+    expect(sandboxName(box)).toBe("box-atlas");
+    expect(sandboxName(devbox)).toBeNull();
+    expect(sandboxName({ target: "docker exec -i box-x sh -c" })).toBeNull();
   });
 
-  it("deletes the container only with the last Space on it", () => {
+  it("deletes the sandbox only with the last Space on it", () => {
     const before = store.state.spaces;
     const sp = { id: "a", name: "a", machine: "box-atlas", cwd: "/a" };
     store.state.spaces = [sp, { ...sp, id: "b" }];
@@ -47,7 +47,7 @@ describe("sandbox", () => {
     store.state.spaces = before;
   });
 
-  it("offers the switch only with Docker and only for this computer", async () => {
+  it("offers the switch only when bwrap works and only for this computer", async () => {
     vi.spyOn(api, "sandboxAvailable").mockResolvedValueOnce(false).mockResolvedValue(true);
     openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
     await flush();
@@ -61,7 +61,7 @@ describe("sandbox", () => {
     expect(row().hidden).toBe(true);
   });
 
-  it("opens the Space on the container, and stays open with the reason when Docker fails", async () => {
+  it("opens the Space in the sandbox, and stays open with the reason when that fails", async () => {
     vi.spyOn(api, "sandboxAvailable").mockResolvedValue(true);
     const create = vi
       .spyOn(api, "sandboxCreate")

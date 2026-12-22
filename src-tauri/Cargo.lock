@@ -2375,6 +2375,7 @@ dependencies = [
  "gdk",
  "gdk-pixbuf",
  "gtk",
+ "libc",
  "portable-pty",
  "serde",
  "serde_json",

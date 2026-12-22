@@ -305,7 +305,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
           if (sandboxRemovedWith(space)) {
             const ok = await confirmDialog({
               title: "Remove Space",
-              message: `Remove "${space.name}" and its container?`,
+              message: `Remove "${space.name}" and its sandbox?`,
               detail: SANDBOX_REMOVE_DETAIL,
               confirmLabel: "Remove",
               danger: true,

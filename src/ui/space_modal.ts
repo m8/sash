@@ -58,17 +58,17 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   if (!edit) foot.append(tempBtn);
   foot.append(openBtn);
 
-  // Only for a folder on this computer, and only when Docker runs.
+  // Only for a folder on this computer, and only when bwrap works.
   const sandboxInput = h("input", "", { type: "checkbox" });
   const sandboxRow = h("label", "space-sandbox", { hidden: true });
   sandboxRow.append(
     sandboxInput,
-    h("span", "", { textContent: "Run in a Docker container" }),
-    h("span", "space-sandbox-note", { textContent: "Agents here see only this folder. They can use the network." }),
+    h("span", "", { textContent: "Only this folder" }),
+    h("span", "space-sandbox-note", { textContent: "Agents here cannot change the system or see your other files." }),
   );
-  let dockerRuns = false;
+  let canSandbox = false;
   const showSandboxRow = () => {
-    sandboxRow.hidden = !dockerRuns || machine !== null;
+    sandboxRow.hidden = !canSandbox || machine !== null;
   };
 
   modal.append(recentRow, hostsBar, form, list, sandboxRow, foot);
@@ -96,7 +96,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   const finish = (path: string) => {
     const norm = normPath(path);
     const name = (edit ? nameInput.value.trim() : "") || basename(norm) || "space";
-    if (!edit && machine === null && dockerRuns && sandboxInput.checked) {
+    if (!edit && machine === null && canSandbox && sandboxInput.checked) {
       void openInSandbox(name, norm);
       return;
     }
@@ -104,20 +104,20 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     opts.onSubmit(name, machine, norm);
   };
 
-  // Closing the dialog does not stop this. The Space still appears, so no container is left without one.
+  // Closing the dialog does not stop this. The Space still appears, so no sandbox is left without one.
   let starting = false;
   const openInSandbox = async (name: string, path: string) => {
     if (starting) return;
     starting = true;
     openBtn.disabled = tempBtn.disabled = true;
     clearError();
-    footMsg.textContent = "Starting the container. The first one takes a few minutes.";
+    footMsg.textContent = "Starting the sandbox…";
     try {
       const box = await api.sandboxCreate(path);
       close();
       opts.onSubmit(name, box.machine, box.folder, true);
     } catch (err) {
-      if (closed) showToast(`Could not start the container: ${String(err)}`, "error");
+      if (closed) showToast(`Could not start the sandbox: ${String(err)}`, "error");
       else showError(String(err));
     } finally {
       starting = false;
@@ -369,7 +369,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   if (!edit) {
     void api.sandboxAvailable().then(
       (ok) => {
-        dockerRuns = ok === true;
+        canSandbox = ok === true;
         showSandboxRow();
       },
       () => {},
