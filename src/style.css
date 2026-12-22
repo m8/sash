@@ -1474,6 +1474,15 @@ body.is-dragging-space * {
 .tree-row.ignored .tree-name {
   color: var(--dim);
 }
+/* Seti glyphs are drawn at 150 % of the text, as VS Code draws its icon font, and may overflow the 16 px box. */
+.seti-icon {
+  flex-shrink: 0;
+}
+
+.tree-icon.no-icon {
+  display: none;
+}
+
 .tree-row.ignored .tree-icon {
   opacity: 0.6;
 }
@@ -2795,20 +2804,6 @@ body.is-dragging-space * {
 
 .vcs-msg.err {
   color: var(--red);
-}
-
-/* In the change lists colour means git status only, so the file icons are grey in every icon theme. */
-.vcs-changes-scroll,
-.vcs-graph-pane {
-  --fi-folder: var(--muted);
-  --fi-file: var(--muted);
-  --fi-blue: var(--muted);
-  --fi-cyan: var(--muted);
-  --fi-green: var(--muted);
-  --fi-yellow: var(--muted);
-  --fi-orange: var(--muted);
-  --fi-red: var(--muted);
-  --fi-purple: var(--muted);
 }
 
 .vcs-changes-scroll {

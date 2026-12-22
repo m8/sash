@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { applyFileIconTheme, applyThemePalette } from "./theme";
+import { applyFileIconTheme, applyThemePalette, FILE_ICON_THEMES } from "./theme";
 
 export type ExplorerSort = "name" | "modified" | "type";
 export type SpaceArchiveDays = 0 | 7 | 14 | 30;
@@ -71,6 +71,17 @@ const STORAGE_KEY = "workbench.settings.v1";
 
 type SettingsListener = (s: WorkbenchSettings) => void;
 
+/** Saved settings over the defaults. An icon theme that no longer exists (such as "vscode") falls back to the default. */
+export function withDefaults(parsed: Partial<WorkbenchSettings>): WorkbenchSettings {
+  const v: WorkbenchSettings = {
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    enabledExtensions: { ...DEFAULT_SETTINGS.enabledExtensions, ...(parsed.enabledExtensions ?? {}) },
+  };
+  if (!(v.fileIcons in FILE_ICON_THEMES)) v.fileIcons = DEFAULT_SETTINGS.fileIcons;
+  return v;
+}
+
 class SettingsStore {
   value: WorkbenchSettings;
   private listeners = new Set<SettingsListener>();
@@ -87,14 +98,7 @@ class SettingsStore {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        return {
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          enabledExtensions: {
-            ...DEFAULT_SETTINGS.enabledExtensions,
-            ...(parsed.enabledExtensions ?? {}),
-          },
-        };
+        return withDefaults(parsed);
       }
     } catch {}
     return { ...DEFAULT_SETTINGS, enabledExtensions: {} };
@@ -107,14 +111,7 @@ class SettingsStore {
       const raw = await api.workbenchLoadFile("settings.json");
       if (raw) {
         const parsed = JSON.parse(raw);
-        this.value = {
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          enabledExtensions: {
-            ...DEFAULT_SETTINGS.enabledExtensions,
-            ...(parsed.enabledExtensions ?? {}),
-          },
-        };
+        this.value = withDefaults(parsed);
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(this.value));
         } catch {}

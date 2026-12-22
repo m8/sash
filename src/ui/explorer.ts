@@ -796,7 +796,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
 
       const chev = h("span", "tree-chevron");
 
-      const ic = h("span", "tree-icon", { innerHTML: fileTypeIcon(isDir ? "folder" : "file", isDir, false) });
+      // As in VS Code: a folder has its arrow and no icon.
+      const ic = h("span", isDir ? "tree-icon no-icon" : "tree-icon", { innerHTML: isDir ? "" : fileTypeIcon("file", false) });
 
       const input = inlineNameInput(
         "",
@@ -872,7 +873,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           chev.innerHTML = uiIcon(isOpen ? "chevronDown" : "chevronRight", 12);
         }
 
-        const ic = h("span", "tree-icon", { innerHTML: fileTypeIcon(name, isDir, isOpen) });
+        const ic = h("span", isDir ? "tree-icon no-icon" : "tree-icon", { innerHTML: isDir ? "" : fileTypeIcon(name, false) });
 
         if (inlineEdit?.kind === "rename" && inlineEdit.fullPath === full) {
           const input = inlineNameInput(

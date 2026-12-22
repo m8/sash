@@ -152,35 +152,34 @@ export function applyThemePalette(themeId: string): ThemePalette {
   return next;
 }
 
-const FILE_ICON_ROLES = ["folder", "file", "blue", "cyan", "green", "yellow", "orange", "red", "purple"] as const;
+const FILE_ICON_ROLES = ["folder", "blue", "grey", "green", "yellow", "orange", "red", "purple", "pink", "white", "ignore"] as const;
 
 /** Colors of the file icons, in the order of FILE_ICON_ROLES. A single color is used for every role. */
 export const FILE_ICON_THEMES: Record<string, { label: string; colors: string[] }> = {
+  // VS Code's Seti colors (extensions/theme-seti). Folders have no icon in the explorer, as in VS Code.
   sash: {
-    label: "Grey folders",
-    colors: ["#90949c", "#8b949e", "#569cd6", "#51afef", "#73c991", "#e5c07b", "#dea584", "#e06c75", "#b392f0"],
+    label: "Seti, as in VS Code",
+    colors: ["#90949c", "#519aba", "#6d8086", "#8dc149", "#cbcb41", "#e37933", "#cc3e44", "#a074c4", "#f55385", "#d4d7d6", "#4d5a5e"],
   },
   simple: { label: "Simple (all grey)", colors: ["var(--muted)"] },
-  vscode: {
-    label: "VS Code",
-    colors: ["#dcb67a", "#6d8086", "#519aba", "#519aba", "#8dc149", "#cbcb41", "#e37933", "#cc3e44", "#a074c4"],
-  },
   material: {
     label: "Material",
-    colors: ["#90a4ae", "#90a4ae", "#42a5f5", "#26c6da", "#8bc34a", "#ffca28", "#ff7043", "#ef5350", "#ab47bc"],
+    colors: ["#90a4ae", "#42a5f5", "#90a4ae", "#8bc34a", "#ffca28", "#ff7043", "#ef5350", "#ab47bc", "#ec407a", "#cfd8dc", "#607d8b"],
   },
   match: {
     label: "Same as the theme",
     colors: [
-      "var(--accent)",
       "var(--muted)",
       "var(--accent)",
-      "var(--cyan)",
+      "var(--muted)",
       "var(--green)",
       "var(--yellow)",
       "var(--yellow)",
       "var(--red)",
       "var(--purple)",
+      "var(--red)",
+      "var(--fg)",
+      "var(--dim)",
     ],
   },
 };

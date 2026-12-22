@@ -1,5 +1,6 @@
 // Consistent VS Code Codicon-style UI icons + Seti/Material-style file-type SVGs.
 // Licences of these icon sets: see THIRD-PARTY-NOTICES.md.
+import { SETI_DEFAULT, SETI_EXTENSIONS, SETI_GLYPHS, SETI_NAMES } from "./file_icons_seti";
 // Every icon uses a crisp 16x16 coordinate grid so stroke weights and vertical alignment match everywhere.
 
 export type UiIconName =
@@ -114,14 +115,6 @@ export function uiIcon(name: UiIconName, size = 15): string {
   return `<svg class="svg-icon" width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${UI_PATHS[name]}</svg>`;
 }
 
-function docBadge(color: string, label: string, fontSize = 4.9): string {
-  return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3.4 1.8h6.2L13 5.2v9a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V2.7a.9.9 0 0 1 .9-.9z" fill="${color}" fill-opacity="0.15" stroke="${color}" stroke-width="1.15" stroke-linejoin="round"/>
-    <path d="M9.4 1.9v3.2h3.2" fill="none" stroke="${color}" stroke-width="1.15"/>
-    <text x="7.8" y="11.9" text-anchor="middle" font-size="${fontSize}" font-weight="700" font-family="Inter,system-ui,sans-serif" fill="${color}">${label}</text>
-  </svg>`;
-}
-
 function folderSvg(color: string, open: boolean): string {
   if (open) {
     return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
@@ -134,131 +127,24 @@ function folderSvg(color: string, open: boolean): string {
   </svg>`;
 }
 
-// SVG icons for folders and files. The --fi-* colors come from the icon theme (FILE_ICON_THEMES in theme.ts).
-export function fileTypeIcon(name: string, isDir: boolean, open = false): string {
+// Folders and files. File icons are VS Code's Seti icons, chosen by the same rules as in VS Code: the file
+// name first, then the longest extension ("test.ts" before "ts"). The --fi-* colors come from the icon
+// theme (FILE_ICON_THEMES in theme.ts).
+export function setiIconOf(name: string): [string, string] {
   const lower = name.toLowerCase();
+  const byName = SETI_NAMES[lower];
+  if (byName) return byName;
+  const parts = lower.split(".");
+  for (let i = 1; i < parts.length; i++) {
+    const hit = SETI_EXTENSIONS[parts.slice(i).join(".")];
+    if (hit) return hit;
+  }
+  return SETI_DEFAULT;
+}
 
-  // One color for all folders: coloring by directory name adds noise (calm UI rule).
+export function fileTypeIcon(name: string, isDir: boolean, open = false): string {
   if (isDir) return folderSvg("var(--fi-folder)", open);
-
-  // Exact filename matches
-  if (lower === ".gitignore" || lower === ".gitmodules" || lower === ".gitattributes") {
-    return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 1.6L14.4 8 8 14.4 1.6 8 8 1.6z" fill="var(--fi-red)" fill-opacity="0.22" stroke="var(--fi-red)" stroke-width="1.2" stroke-linejoin="round"/>
-      <circle cx="8" cy="6" r="1.2" fill="var(--fi-red)"/><circle cx="8" cy="10.4" r="1.2" fill="var(--fi-red)"/><circle cx="10.5" cy="8.2" r="1.1" fill="var(--fi-red)"/>
-      <path d="M8 6v4.4M8 6.8l2.2 1.2" stroke="var(--fi-red)" stroke-width="1.1"/>
-    </svg>`;
-  }
-
-  if (lower === "cargo.toml" || lower === "cargo.lock" || lower === "package.json" || lower === "package-lock.json") {
-    const c = lower.startsWith("cargo") ? "var(--fi-orange)" : "var(--fi-green)";
-    return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 1.8l5.2 2.8v6.8L8 14.2l-5.2-2.8V4.6L8 1.8z" fill="${c}" fill-opacity="0.2" stroke="${c}" stroke-width="1.2" stroke-linejoin="round"/>
-      <path d="M2.8 4.6L8 7.5l5.2-2.9M8 7.5v6.7" fill="none" stroke="${c}" stroke-width="1.15"/>
-    </svg>`;
-  }
-
-  if (lower === "makefile" || lower === "cmakelists.txt" || lower === "dockerfile") {
-    return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.6" fill="var(--fi-green)" fill-opacity="0.16" stroke="var(--fi-green)" stroke-width="1.2"/>
-      <path d="M4.8 6.4L7 8.2 4.8 10M8.2 10h3" fill="none" stroke="var(--fi-green)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>`;
-  }
-
-  const ext = lower.includes(".") ? (lower.split(".").pop() ?? "") : "";
-
-  switch (ext) {
-    case "rs":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.3" fill="var(--fi-orange)" fill-opacity="0.18" stroke="var(--fi-orange)" stroke-width="1.25"/>
-        <text x="8" y="10.4" text-anchor="middle" font-size="6.8" font-weight="700" font-family="Inter,system-ui,sans-serif" fill="var(--fi-orange)">R</text>
-      </svg>`;
-    case "ts":
-    case "mts":
-      return docBadge("var(--fi-blue)", "TS");
-    case "tsx":
-    case "jsx":
-      return docBadge("var(--fi-cyan)", "TX");
-    case "js":
-    case "mjs":
-    case "cjs":
-      return docBadge("var(--fi-yellow)", "JS");
-    case "py":
-      return docBadge("var(--fi-cyan)", "PY");
-    case "c":
-      return docBadge("var(--fi-blue)", "C", 5.5);
-    case "h":
-    case "hpp":
-      return docBadge("var(--fi-purple)", "H", 5.5);
-    case "cpp":
-    case "cc":
-    case "cxx":
-      return docBadge("var(--fi-blue)", "C+", 4.7);
-    case "go":
-      return docBadge("var(--fi-cyan)", "GO");
-    case "lua":
-      return docBadge("var(--fi-cyan)", "LU");
-    case "md":
-    case "mdx":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2" y="3.2" width="12" height="9.6" rx="1.4" fill="var(--fi-blue)" fill-opacity="0.18" stroke="var(--fi-blue)" stroke-width="1.2"/>
-        <path d="M4.2 10.3V5.8l2 2.2 2-2.2v4.5M11.3 5.8v4.3M9.8 8.7l1.5 1.5 1.5-1.5" fill="none" stroke="var(--fi-blue)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>`;
-    case "tex":
-    case "sty":
-    case "cls":
-      return docBadge("var(--fi-green)", "TX");
-    case "bib":
-      return docBadge("var(--fi-yellow)", "BI");
-    case "pdf":
-      return uiIcon("filePdf", 15);
-    case "json":
-    case "jsonc":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M6.2 3c-1.1 0-1.6.6-1.6 1.6v1.6c0 .8-.5 1.3-1.2 1.8.7.5 1.2 1 1.2 1.8v1.6c0 1 .5 1.6 1.6 1.6M9.8 3c1.1 0 1.6.6 1.6 1.6v1.6c0 .8.5 1.3 1.2 1.8-.7.5-1.2 1-1.2 1.8v1.6c0 1-.5 1.6-1.6 1.6" fill="none" stroke="var(--fi-yellow)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>`;
-    case "toml":
-    case "yaml":
-    case "yml":
-    case "ini":
-    case "conf":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="2.3" fill="none" stroke="var(--fi-file)" stroke-width="1.25"/>
-        <path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1" stroke="var(--fi-file)" stroke-width="1.25" stroke-linecap="round"/>
-      </svg>`;
-    case "sh":
-    case "bash":
-    case "zsh":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2" y="3" width="12" height="10" rx="1.5" fill="var(--fi-green)" fill-opacity="0.16" stroke="var(--fi-green)" stroke-width="1.2"/>
-        <path d="M4.8 6.4L7 8.1 4.8 9.8M8.3 9.8h2.8" fill="none" stroke="var(--fi-green)" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>`;
-    case "css":
-    case "scss":
-    case "less":
-      return docBadge("var(--fi-purple)", "CS");
-    case "html":
-    case "htm":
-    case "xml":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M5.5 4.5L2.2 8l3.3 3.5M10.5 4.5L13.8 8l-3.3 3.5M8.8 3.5L7.2 12.5" fill="none" stroke="var(--fi-red)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>`;
-    case "png":
-    case "jpg":
-    case "jpeg":
-    case "gif":
-    case "webp":
-    case "svg":
-    case "bmp":
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2" y="2.8" width="12" height="10.4" rx="1.4" fill="var(--fi-green)" fill-opacity="0.16" stroke="var(--fi-green)" stroke-width="1.2"/>
-        <circle cx="5.6" cy="6" r="1.1" fill="var(--fi-yellow)"/>
-        <path d="M2.6 11.4l3.1-3.1 2.2 2.1 2-2.2 3.5 3.2" fill="none" stroke="var(--fi-green)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>`;
-    default:
-      return `<svg class="svg-icon" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <path d="M3.5 1.9h6.1L12.8 5.1v9a.9.9 0 0 1-.9.9H3.5a.9.9 0 0 1-.9-.9V2.8a.9.9 0 0 1 .9-.9z" fill="var(--fi-file)" fill-opacity="0.1" stroke="var(--fi-file)" stroke-width="1.15" stroke-linejoin="round"/>
-        <path d="M9.4 2v3.2h3.2" fill="none" stroke="var(--fi-file)" stroke-width="1.15"/>
-      </svg>`;
-  }
+  const [glyph, role] = setiIconOf(name);
+  const [box, shapes] = SETI_GLYPHS[glyph] ?? SETI_GLYPHS[SETI_DEFAULT[0]];
+  return `<svg class="svg-icon seti-icon" width="20" height="20" viewBox="${box}" fill="var(--fi-${role})" aria-hidden="true">${shapes}</svg>`;
 }
