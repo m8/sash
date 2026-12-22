@@ -1,5 +1,6 @@
 import { fitDiff } from "./diff_layout";
 import { monaco } from "./monaco_slim";
+import { smoothDragSelect } from "./drag_select";
 import { coalesceWheel } from "./wheel_coalesce";
 import { api } from "../api";
 import { ensureMonaco, langForPath } from "./editor";
@@ -82,13 +83,14 @@ export function registerDiffPane() {
         automaticLayout: false,
         minimap: { enabled: false },
         smoothScrolling: false, // as in the editor
+        dragAndDrop: false, // Sash does not load Monaco's drag and drop: a drag inside a selection would do nothing
         scrollBeyondLastLine: false,
         readOnly: true, // the working copy becomes editable once it is loaded
         originalEditable: false,
       });
       diffEditor.setModel({ original: origModel, modified: modModel });
 
-      const stopWheel = [coalesceWheel(diffEditor.getOriginalEditor()), coalesceWheel(diffEditor.getModifiedEditor())];
+      const stopMouse = [diffEditor.getOriginalEditor(), diffEditor.getModifiedEditor()].flatMap((e) => [coalesceWheel(e), smoothDragSelect(e)]);
       const unsubSettings = settings.subscribe((s) => {
         diffEditor.updateOptions({
           fontFamily: s.monoFont,
@@ -294,7 +296,7 @@ export function registerDiffPane() {
           untrack();
           removeSaveKey();
           unsubSettings();
-          for (const stop of stopWheel) stop();
+          for (const stop of stopMouse) stop();
           unsubLangs();
           if (layoutTimer) window.clearTimeout(layoutTimer);
           ro.disconnect();

@@ -1,4 +1,5 @@
 import { monaco } from "./monaco_slim";
+import { smoothDragSelect } from "./drag_select";
 import { coalesceWheel } from "./wheel_coalesce";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import { api } from "../api";
@@ -146,6 +147,7 @@ export function registerEditorPane() {
         // Off, as in VS Code: on a wheel Monaco would animate each step for 125 ms, and the text trails the hand.
         smoothScrolling: false,
         scrollBeyondLastLine: false,
+        dragAndDrop: false, // Sash does not load Monaco's drag and drop: a drag inside a selection would do nothing
         automaticLayout: false,
         readOnly: true, // until the file is loaded: text typed over a failed load would replace the file
         renderWhitespace: "none",
@@ -155,6 +157,7 @@ export function registerEditorPane() {
       });
 
       const stopWheel = coalesceWheel(editor);
+      const stopDrag = smoothDragSelect(editor);
       const unsubSettings = settings.subscribe((s) => {
         editor.updateOptions({
           fontFamily: s.monoFont,
@@ -379,6 +382,7 @@ export function registerEditorPane() {
           detachAddons();
           unsubSettings();
           stopWheel();
+          stopDrag();
           unsubLangs();
           if (layoutTimer) window.clearTimeout(layoutTimer);
           ro.disconnect();
