@@ -1386,8 +1386,9 @@ body.is-dragging-space * {
   flex-shrink: 0;
 }
 
-.tree-icon.no-icon {
-  display: none;
+/* The arrow of a folder is as wide as the icon of a file, so their names line up. */
+.tree-list .tree-chevron {
+  width: 16px;
 }
 
 .tree-row.ignored .tree-icon {

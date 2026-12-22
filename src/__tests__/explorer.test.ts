@@ -293,9 +293,13 @@ describe("Explorer inline New File / New Folder interactions", () => {
     expect(shown).toContain("/g/node_modules"); // shown, as in VS Code
     expect(shown).not.toContain("/g/.git");
     // As in VS Code's Seti theme: folders have only their arrow, files a coloured icon.
-    const iconOf = (path: string) => rows.find((r) => r.dataset.path === path)!.querySelector(".tree-icon:not(.no-icon) svg");
+    const iconOf = (path: string) => rows.find((r) => r.dataset.path === path)!.querySelector(".tree-icon svg");
     expect(iconOf("/g/src")).toBeNull();
     expect(iconOf("/g/main.ts")?.getAttribute("fill")).toBe("var(--fi-blue)");
+    // Arrow and file icon share one column: nothing else may stand before the name.
+    const beforeName = (path: string) => [...rows.find((r) => r.dataset.path === path)!.children].map((c) => c.className).slice(0, 2);
+    expect(beforeName("/g/src")).toEqual(["tree-chevron", "tree-name"]);
+    expect(beforeName("/g/main.ts")).toEqual(["tree-icon", "tree-name"]);
     ignoredPaths = [];
     explorer.el.remove();
   });

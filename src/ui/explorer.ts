@@ -794,10 +794,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       const row = h("div", "tree-row inline-edit-row");
       row.style.paddingLeft = `${6 + depth * 14}px`;
 
-      const chev = h("span", "tree-chevron");
-
-      // As in VS Code: a folder has its arrow and no icon.
-      const ic = h("span", isDir ? "tree-icon no-icon" : "tree-icon", { innerHTML: isDir ? "" : fileTypeIcon("file", false) });
+      // As in VS Code: a folder has its arrow and a file its icon, in the same column, so all names line up.
+      const ic = isDir ? h("span", "tree-chevron") : h("span", "tree-icon", { innerHTML: fileTypeIcon("file", false) });
 
       const input = inlineNameInput(
         "",
@@ -825,7 +823,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         if (!isDir) ic.innerHTML = fileTypeIcon(input.value.trim() || "file", false, false);
       };
 
-      row.append(chev, ic, input);
+      row.append(ic, input);
       list.appendChild(row);
       input.focus();
       requestAnimationFrame(() => {
@@ -868,12 +866,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         row.style.paddingLeft = `${6 + depth * 14}px`;
         row.title = full;
 
-        const chev = h("span", "tree-chevron");
-        if (isDir) {
-          chev.innerHTML = uiIcon(isOpen ? "chevronDown" : "chevronRight", 12);
-        }
-
-        const ic = h("span", isDir ? "tree-icon no-icon" : "tree-icon", { innerHTML: isDir ? "" : fileTypeIcon(name, false) });
+        const ic = isDir
+          ? h("span", "tree-chevron", { innerHTML: uiIcon(isOpen ? "chevronDown" : "chevronRight", 12) })
+          : h("span", "tree-icon", { innerHTML: fileTypeIcon(name, false) });
 
         if (inlineEdit?.kind === "rename" && inlineEdit.fullPath === full) {
           const input = inlineNameInput(
@@ -894,7 +889,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
             ({ commit }) => commit(),
           );
 
-          row.append(chev, ic, input);
+          row.append(ic, input);
           list.appendChild(row);
           requestAnimationFrame(() => {
             input.focus();
@@ -909,7 +904,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         if (st && st !== "•") lbl.style.color = statusColor(st);
         else if (isDir && st === "•") lbl.style.color = THEME.yellow;
 
-        row.append(chev, ic, lbl);
+        row.append(ic, lbl);
 
         if (currentMachine && !isDir) {
           const dlBtn = h("button", "tree-dl-btn", {
