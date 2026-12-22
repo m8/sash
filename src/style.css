@@ -417,18 +417,35 @@ body.is-dragging-space * {
   user-select: none !important;
 }
 
-.space-swatch {
-  width: 9px;
-  height: 9px;
-  box-sizing: border-box;
-  border: 1.25px solid var(--dim);
-  border-radius: 2.5px;
+/* The agents of a Space: a dot in the colors of the agent list, and one line of text under the name. */
+.space-state {
+  width: 7px;
+  display: inline-flex;
   flex-shrink: 0;
 }
 
-.space-row.active .space-swatch {
-  background: var(--muted);
-  border-color: var(--muted);
+.space-row.has-news {
+  height: 42px;
+}
+
+.space-news {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* The buttons of a machine appear when they are needed. */
+.machine-head :is(.section-add, .machine-chev) {
+  opacity: 0;
+}
+
+.machine-head:is(:hover, :focus-within) :is(.section-add, .machine-chev),
+.machine-head.collapsed .machine-chev {
+  opacity: 1;
 }
 
 .space-row .label {

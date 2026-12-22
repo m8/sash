@@ -99,6 +99,36 @@ export function classifyViewAgentStage(opts: {
   return "idle";
 }
 
+export interface SpaceNews {
+  stage: "blocked" | "working" | "done";
+  text: string;
+  /** Agents with news. */
+  count: number;
+}
+
+/** What a Space's row says about its agents: the most urgent state. Null when nothing happens there. */
+export function spaceNews(
+  agents: HcTerminal[],
+  isUnseen: (t: HcTerminal) => boolean,
+  age: (t: HcTerminal) => string,
+): SpaceNews | null {
+  const on = agents.filter((t) => !t.offline);
+  const blocked = on.filter((t) => t.status === "blocked" || t.status === "error");
+  const working = on.filter((t) => t.status === "working");
+  const done = on.filter(isUnseen);
+  const count = blocked.length + working.length + done.length;
+  if (blocked.length) return { stage: "blocked", text: "Waiting for you", count };
+  if (working.length) {
+    const t = working[0];
+    return { stage: "working", text: cleanAgentTitle(t.title || t.status_msg, agentShortName(t.agent)) || "Working", count };
+  }
+  if (done.length) {
+    const ago = age(done[0]);
+    return { stage: "done", text: !ago || ago === "<1m" ? "Finished just now" : `Finished ${ago} ago`, count };
+  }
+  return null;
+}
+
 export function cleanAgentTitle(raw?: string | null, agentName?: string | null): string {
   const cleaned = (raw ?? "")
     .replace(/^(?:\[[.! ]+\]\s*|[\u2800-\u28FF]\s*|[✦✳✢✶✻✽✋⏳●○·\-–—]+\s*)+/u, "")
@@ -767,6 +797,87 @@ export function createSidebar(cbs: SidebarCallbacks) {
     const live = st.terminals.filter((t) => t.state === "live");
     const agents = live.filter(isAgentTerminal);
 
+    // Which agents have news, before the Space rows and the agent list show it.
+    const activeView = store.activeView();
+    const activeViewId = activeView?.id ?? null;
+
+    let seenDirty = false;
+    let actDirty = false;
+    const now = Date.now();
+    const activeViewAddrs = new Set<string>();
+    if (activeView) {
+      for (const p of Object.values(activeView.panes)) {
+        if (p.type === "terminal" && p.address) activeViewAddrs.add(p.address);
+      }
+    }
+
+    for (const term of agents) {
+      const turn = term.turn ?? 0;
+      const curSt = term.status === "error" ? "blocked" : (term.status ?? "idle");
+      const prevSt = prevAgentStatus[term.address];
+      const sig = `${curSt}:${turn}`;
+      if (!agentActivity[term.address]) {
+        agentActivity[term.address] = { sig, ts: now };
+        actDirty = true;
+      } else if (agentActivity[term.address].sig !== sig) {
+        agentActivity[term.address] = { sig, ts: now };
+        actDirty = true;
+      }
+
+      if (curSt === "working") {
+        // Ensure once this working turn completes, it pops into Done!
+        const want = Math.max(0, turn - 1);
+        if (seenTurns[term.address] === undefined || seenTurns[term.address] >= turn) {
+          seenTurns[term.address] = want;
+          seenDirty = true;
+        }
+      } else if (activeViewAddrs.has(term.address)) {
+        if (seenTurns[term.address] !== turn) {
+          seenTurns[term.address] = turn;
+          seenDirty = true;
+        }
+      } else if (seenTurns[term.address] === undefined) {
+        // Seed pre-existing non-working sessions as already seen so only newly finished turns surface in Done
+        seenTurns[term.address] = turn;
+        seenDirty = true;
+      }
+
+      if (prevSt !== undefined && prevSt !== curSt && !document.hasFocus()) {
+        const spName = store.matchSpaceForTerminal(term)?.name ?? term.name ?? term.address;
+        if (curSt === "blocked") {
+          if (settings.value.notifyOnAgentAttention) {
+            api
+              .notifyDesktop(`Agent needs you (${spName})`, cleanAgentTitle(term.title, agentShortName(term.agent)) || term.address)
+              .catch(() => {});
+          }
+          if (settings.value.soundOnAgentAttention) playAttentionChime("blocked");
+        } else if (curSt === "done" && !activeViewAddrs.has(term.address)) {
+          if (settings.value.notifyOnAgentAttention) {
+            api
+              .notifyDesktop(`Agent finished (${spName})`, cleanAgentTitle(term.title, agentShortName(term.agent)) || term.address)
+              .catch(() => {});
+          }
+          if (settings.value.soundOnAgentAttention) playAttentionChime("done");
+        }
+      }
+      prevAgentStatus[term.address] = curSt;
+    }
+    if (seenDirty) saveJsonMap(SEEN_TURNS_KEY, seenTurns);
+    if (actDirty) saveJsonMap(ACTIVITY_KEY, agentActivity);
+
+    // An agent belongs to the Space of the View that shows it, else to the Space of its folder.
+    const viewSpaceOf = new Map<string, string>();
+    for (const v of st.views) {
+      for (const p of Object.values(v.panes)) if (p.type === "terminal" && p.address) viewSpaceOf.set(p.address, v.spaceId);
+    }
+    const agentsOfSpace = new Map<string, HcTerminal[]>();
+    for (const a of agents) {
+      const spaceId = viewSpaceOf.get(a.address) ?? store.matchSpaceForTerminal(a)?.id;
+      if (spaceId) agentsOfSpace.set(spaceId, [...(agentsOfSpace.get(spaceId) ?? []), a]);
+    }
+    const newsOf = (sp: SpaceModel) =>
+      spaceNews(agentsOfSpace.get(sp.id) ?? [], isUnseen, (t) => formatShortAge(agentActivity[t.address]?.ts));
+
     // 1. Group Spaces by machine: null ("This computer") first, then remote hc machines
     const machineOrder: Array<{ id: string | null; label: string; connected: boolean; why?: string | null; retrying?: boolean }> = [
       { id: null, label: "This computer", connected: true },
@@ -801,6 +912,14 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
       const mHead = h("div", "machine-head");
 
+      if (isCollapsed) {
+        // A folded machine still shows that one of its agents has news.
+        mHead.classList.add("collapsed");
+        const stages = hostSpaces.map((sp) => newsOf(sp)?.stage);
+        const top = (["blocked", "working", "done"] as const).find((x) => stages.includes(x));
+        if (top) mHead.append(h("span", `agent-dot ${top}`));
+      }
+
       const mLeft = h("span", "machine-left", {
         innerHTML: `<span class="machine-ic">${uiIcon(host.id ? "server" : "monitor", 13)}</span><span class="machine-label">${escapeHtml(host.label)}</span>`,
       });
@@ -818,10 +937,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
         e.stopPropagation();
         cbs.onNewSpace(host.id);
       };
-
-      const mDot = h("span", `machine-dot${host.connected ? " online" : ""}`, {
-        title: host.connected ? "Connected" : (host.why || "Disconnected"),
-      });
 
       const mChev = h("span", "machine-chev", { innerHTML: uiIcon(isCollapsed ? "chevronRight" : "chevronDown", 11) });
 
@@ -842,9 +957,9 @@ export function createSidebar(cbs: SidebarCallbacks) {
           e.stopPropagation();
           cbs.onReconnectMachine?.(hostId);
         };
-        mHead.append(mLeft, mAct, mAdd, mDot, mChev);
+        mHead.append(mLeft, mAct, mAdd, mChev);
       } else {
-        mHead.append(mLeft, mAdd, mDot, mChev);
+        mHead.append(mLeft, mAdd, mChev);
       }
       mHead.onclick = () => {
         if (collapsedMachines.has(hostKey)) collapsedMachines.delete(hostKey);
@@ -866,14 +981,16 @@ export function createSidebar(cbs: SidebarCallbacks) {
             const isActive = sp.id === st.activeSpaceId;
             const repo = st.spaceStatus[sp.id];
 
-            const row = h("div", `space-row${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
+            const news = newsOf(sp);
+            const row = h("div", `space-row${news ? " has-news" : ""}${isActive ? " active" : ""}${repo?.missing ? " missing" : ""}`);
             row.dataset.spaceId = sp.id;
             row.dataset.hostKey = hostKey;
             if (sp.pinned) row.dataset.pinned = "1";
             row.title = `${repo?.missing ? "Folder missing (moved or deleted). Right-click: Edit or Remove.\n" : ""}${sp.machine ?? "local"}:${sp.cwd}${repo?.branch ? ` (${repo.branch})` : ""}\nClick: switch · Drag: reorder · Right-click: pin & menu`;
             row.innerHTML = `
-              <span class="space-swatch"></span>
-              <span class="label">${escapeHtml(sp.name)}</span>
+              <span class="space-state">${news ? `<span class="agent-dot ${news.stage}"></span>` : ""}</span>
+              <span class="label">${escapeHtml(sp.name)}${news ? `<span class="space-news">${escapeHtml(news.text)}</span>` : ""}</span>
+              ${news && news.count > 1 ? `<span class="space-ahead" title="${news.count} agents are working, waiting or finished">${news.count}</span>` : ""}
               ${repo?.ahead ? `<span class="space-ahead" title="${repo.ahead} commit${repo.ahead === 1 ? "" : "s"} not pushed yet">↑${repo.ahead}</span>` : ""}
               ${sp.pinned ? `<span class="space-pin" title="Pinned">${uiIcon("pin", 10)}</span>` : ""}
             `;
@@ -1011,7 +1128,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
               title: `Archived: ${sp.machine ?? "local"}:${sp.cwd}\nClick: restore & open · Right-click: menu`,
             });
             row.innerHTML = `
-              <span class="space-swatch"></span>
+              <span class="space-state"></span>
               <span class="label">${escapeHtml(sp.name)}</span>
               ${sp.machine ? `<span class="space-host-tag">${escapeHtml(sp.machine)}</span>` : ""}
               ${age ? `<span class="space-age-tag">${escapeHtml(age)}</span>` : ""}
@@ -1029,73 +1146,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
     }
 
     // 2. Per-View Agents monitor grouped into Working / Done (unread) / Idle (+ Detached hc agents)
-    const activeView = store.activeView();
-    const activeViewId = activeView?.id ?? null;
-
-    let seenDirty = false;
-    let actDirty = false;
-    const now = Date.now();
-    const activeViewAddrs = new Set<string>();
-    if (activeView) {
-      for (const p of Object.values(activeView.panes)) {
-        if (p.type === "terminal" && p.address) activeViewAddrs.add(p.address);
-      }
-    }
-
-    for (const term of agents) {
-      const turn = term.turn ?? 0;
-      const curSt = term.status === "error" ? "blocked" : (term.status ?? "idle");
-      const prevSt = prevAgentStatus[term.address];
-      const sig = `${curSt}:${turn}`;
-      if (!agentActivity[term.address]) {
-        agentActivity[term.address] = { sig, ts: now };
-        actDirty = true;
-      } else if (agentActivity[term.address].sig !== sig) {
-        agentActivity[term.address] = { sig, ts: now };
-        actDirty = true;
-      }
-
-      if (curSt === "working") {
-        // Ensure once this working turn completes, it pops into Done!
-        const want = Math.max(0, turn - 1);
-        if (seenTurns[term.address] === undefined || seenTurns[term.address] >= turn) {
-          seenTurns[term.address] = want;
-          seenDirty = true;
-        }
-      } else if (activeViewAddrs.has(term.address)) {
-        if (seenTurns[term.address] !== turn) {
-          seenTurns[term.address] = turn;
-          seenDirty = true;
-        }
-      } else if (seenTurns[term.address] === undefined) {
-        // Seed pre-existing non-working sessions as already seen so only newly finished turns surface in Done
-        seenTurns[term.address] = turn;
-        seenDirty = true;
-      }
-
-      if (prevSt !== undefined && prevSt !== curSt && !document.hasFocus()) {
-        const spName = store.matchSpaceForTerminal(term)?.name ?? term.name ?? term.address;
-        if (curSt === "blocked") {
-          if (settings.value.notifyOnAgentAttention) {
-            api
-              .notifyDesktop(`Agent needs you (${spName})`, cleanAgentTitle(term.title, agentShortName(term.agent)) || term.address)
-              .catch(() => {});
-          }
-          if (settings.value.soundOnAgentAttention) playAttentionChime("blocked");
-        } else if (curSt === "done" && !activeViewAddrs.has(term.address)) {
-          if (settings.value.notifyOnAgentAttention) {
-            api
-              .notifyDesktop(`Agent finished (${spName})`, cleanAgentTitle(term.title, agentShortName(term.agent)) || term.address)
-              .catch(() => {});
-          }
-          if (settings.value.soundOnAgentAttention) playAttentionChime("done");
-        }
-      }
-      prevAgentStatus[term.address] = curSt;
-    }
-    if (seenDirty) saveJsonMap(SEEN_TURNS_KEY, seenTurns);
-    if (actDirty) saveJsonMap(ACTIVITY_KEY, agentActivity);
-
     const agentByAddr = new Map<string, HcTerminal>();
     for (const a of agents) agentByAddr.set(a.address, a);
 
