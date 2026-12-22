@@ -98,6 +98,24 @@ describe("New Space dialog", () => {
     expect(document.querySelector(".space-modal")).toBeNull();
   });
 
+  it("shows the recent folders of the selected machine only", async () => {
+    vi.spyOn(api, "frequentDirs").mockImplementation(async (m) =>
+      m === "devbox" ? ["/home/test/research/atlas"] : ["/home/test/research/birch"],
+    );
+    store.state.spaces = store.state.spaces.filter((s) => s.machine !== "devbox");
+    store.state.machines = [{ name: "devbox", state: "connected" }];
+    openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
+    await flush();
+    const recent = () => [...document.querySelectorAll(".space-recent-item .label")].map((r) => r.textContent);
+    expect(recent()).toEqual(["birch"]);
+    document.querySelector<HTMLElement>(".space-host")!.click();
+    tree["~"] = [];
+    document.querySelectorAll<HTMLElement>(".ctx-item")[1].click();
+    await flush();
+    expect(recent()).toEqual(["atlas"]);
+    store.state.machines = [];
+  });
+
   it("hides recent and temporary folders while the user browses", async () => {
     openSpaceModal({ homeDir: "/home/test", onSubmit: vi.fn() });
     await flush();

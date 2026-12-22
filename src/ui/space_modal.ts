@@ -278,29 +278,26 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     }
   };
 
-  // --- recent folders, all machines: existing only, not already a Space -----------------------
-  // Shown at the top and independent of the selected machine; a click opens it on its machine.
+  // --- recent folders of the selected machine: existing only, not already a Space ---------------
   const renderRecent = async () => {
     recentRow.innerHTML = "";
     if (edit) return;
     const my = ++recentGen;
-    const key = (m: string | null, p: string) => `${m ?? ""}:${p}`;
-    const taken = new Set(store.state.spaces.map((s) => key(s.machine, normPath(s.cwd))));
+    const on = machine;
+    const taken = new Set(store.state.spaces.filter((s) => s.machine === on).map((s) => normPath(s.cwd)));
     const home = normPath(opts.homeDir);
-    const candidates: Array<{ machine: string | null; path: string }> = [];
-    const add = (m: string | null, cwd: string) => {
+    const candidates = new Set<string>();
+    const add = (cwd: string) => {
       const n = normPath(cwd);
-      if (n === "/" || n === "~" || n === home || n.includes("/.") || TEMP_FOLDER.test(n) || taken.has(key(m, n))) return;
-      if (candidates.some((c) => c.machine === m && c.path === n)) return;
-      candidates.push({ machine: m, path: n });
+      if (n === "/" || n === "~" || n === home || n.includes("/.") || TEMP_FOLDER.test(n) || taken.has(n)) return;
+      candidates.add(n);
     };
-    for (const h of store.getSpaceHistory()) add(h.machine, h.cwd);
-    const online = [null, ...store.state.machines.filter((m) => m.state === "connected" || m.state === "online").map((m) => m.name)];
-    const frequent = await Promise.all(online.map((m) => api.frequentDirs(m).catch(() => [] as string[])));
-    online.forEach((m, i) => (Array.isArray(frequent[i]) ? frequent[i] : []).forEach((d) => add(m, d)));
+    for (const h of store.getSpaceHistory()) if (h.machine === on) add(h.cwd);
+    const frequent = await api.frequentDirs(on).catch(() => [] as string[]);
+    if (Array.isArray(frequent)) frequent.forEach(add);
     // Drop folders that no longer exist (checked in parallel, a few more than shown).
     const checked = await Promise.all(
-      candidates.slice(0, MAX_RECENT * 2).map((c) => api.listDir(c.path, c.machine).then(() => c, () => null)),
+      [...candidates].slice(0, MAX_RECENT * 2).map((c) => api.listDir(c, on).then(() => c, () => null)),
     );
     if (closed || my !== recentGen) return;
     const shown = checked.filter((c) => c !== null).slice(0, MAX_RECENT);
@@ -310,16 +307,13 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     for (const c of shown) {
       // Same look as a folder row: name on the left, where it is on the right.
       const link = h("div", "list-item space-recent-item");
-      const where = [c.machine, shortPath(c.path, opts.homeDir)].filter(Boolean).join(" · ");
-      link.innerHTML = `<span class="tree-icon">${fileTypeIcon(basename(c.path), true, false)}</span><span class="label">${escapeHtml(basename(c.path))}</span><span class="meta">${escapeHtml(where)}</span>`;
-      link.title = `${c.machine ?? "local"}:${c.path}\nClick: open as Space`;
-      link.onclick = () => {
-        machine = c.machine;
-        renderHosts();
-        void submit(c.path);
-      };
+      const where = shortPath(c, opts.homeDir);
+      link.innerHTML = `<span class="tree-icon">${fileTypeIcon(basename(c), true, false)}</span><span class="label">${escapeHtml(basename(c))}</span><span class="meta">${escapeHtml(where)}</span>`;
+      link.title = `${c}\nClick: open as Space`;
+      link.onclick = () => void submit(c);
       recentRow.appendChild(link);
     }
+    recentRow.appendChild(h("div", "space-recent-label space-folders-label", { textContent: "Folders" }));
   };
 
   // --- machines --------------------------------------------------------------------------------
@@ -350,6 +344,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     renderHosts();
     startPath = normPath(startDirFor(id));
     void loadDir(startPath);
+    void renderRecent();
   };
   hostBtn.onclick = () => {
     if (hostMenu) return closeHostMenu();

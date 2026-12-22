@@ -2613,7 +2613,6 @@ body.is-dragging-space * {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 10px;
 }
 .space-recent:empty,
 .space-recent[hidden],
@@ -2624,6 +2623,12 @@ body.is-dragging-space * {
   padding: 4px 8px 2px;
   font-size: 11px;
   color: var(--dim);
+}
+
+.space-folders-label {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .space-new-folder,
