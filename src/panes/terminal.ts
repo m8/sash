@@ -298,11 +298,22 @@ function rgbNumToCss(rgb: number): string {
   return `rgb(${r},${g},${b})`;
 }
 
+/**
+ * Where the held picture draws the old rows in a pane that already has its new size: at the size that the
+ * letters had, never squeezed or stretched, and moved up when the last line with text would be cut off.
+ */
+export function heldRowLayout(screen: { width: number; height: number }, cols: number, rows: number, usedRows: number, boxH: number) {
+  const cellW = screen.width / cols;
+  const cellH = screen.height / rows;
+  return { cellW, cellH, top: Math.min(0, boxH - usedRows * cellH) };
+}
+
 function renderBufferSnapshot(
   ctx2d: CanvasRenderingContext2D,
   w: number,
   h: number,
   cssW: number,
+  screen: { width: number; height: number },
   term: Terminal,
   bgHex: string,
   fgHex: string,
@@ -313,22 +324,24 @@ function renderBufferSnapshot(
   const cols = Math.max(1, term.cols);
   const rows = Math.max(1, term.rows);
   const dpr = w / Math.max(1, cssW);
-  const cellW = w / cols;
-  const cellH = h / rows;
   const fontSizePx = Math.max(8, Math.round((Number(term.options.fontSize) || 13) * dpr));
   ctx2d.font = `${term.options.fontWeight ?? 400} ${fontSizePx}px ${term.options.fontFamily || "monospace"}`;
-  ctx2d.textBaseline = "top";
+  ctx2d.textBaseline = "middle";
 
   const buf = term.buffer?.active;
   if (!buf?.getLine) return;
   const vpY = buf.viewportY ?? 0;
   const nullCell = typeof buf.getNullCell === "function" ? buf.getNullCell() : undefined;
   const theme = term.options.theme;
+  let used = rows;
+  while (used > 1 && !buf.getLine(vpY + used - 1)?.translateToString(true).trim()) used--;
+  const { cellW, cellH, top } = heldRowLayout({ width: screen.width * dpr, height: screen.height * dpr }, cols, rows, used, h);
 
   for (let row = 0; row < rows; row++) {
     const line = buf.getLine(vpY + row);
     if (!line) continue;
-    const yPx = Math.round(row * cellH);
+    const yPx = Math.round(top + row * cellH);
+    const midPx = Math.round(top + (row + 0.5) * cellH);
 
     if (nullCell && typeof line.getCell === "function") {
       let runStart = 0;
@@ -338,7 +351,7 @@ function renderBufferSnapshot(
       const flushRun = () => {
         if (runText.trim().length > 0) {
           ctx2d.fillStyle = runFg || fgHex;
-          ctx2d.fillText(runText, runStart * cellW, yPx);
+          ctx2d.fillText(runText, runStart * cellW, midPx);
         }
         runText = "";
       };
@@ -379,7 +392,7 @@ function renderBufferSnapshot(
       const text = line.translateToString(true);
       if (text.trim().length > 0) {
         ctx2d.fillStyle = fgHex;
-        ctx2d.fillText(text, 0, yPx);
+        ctx2d.fillText(text, 0, midPx);
       }
     }
   }
@@ -1177,7 +1190,9 @@ export function registerTerminalPane() {
         if (!ctx2d) return;
 
         // Read visible cells from xterm's buffer (~1.5ms CPU, zero WebGL GPU readback stall).
-        renderBufferSnapshot(ctx2d, snapW, snapH, cssW, term, THEME.surface, THEME.fg);
+        const el = termMount.querySelector<HTMLElement>(".xterm-screen"); // still has the size before the change
+        const screen = el?.clientWidth && el.clientHeight ? { width: el.clientWidth, height: el.clientHeight } : { width: cssW, height: cssH };
+        renderBufferSnapshot(ctx2d, snapW, snapH, cssW, screen, term, THEME.surface, THEME.fg);
 
         termMount.appendChild(snap);
         freezeCanvas = snap;

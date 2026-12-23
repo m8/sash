@@ -149,6 +149,7 @@ import {
   findBufferMatches,
   findTerminalFileLinks,
   findTerminalAddressLinks,
+  heldRowLayout,
   freezeSettleDelayMs,
   isBufferCollapsedAfterClear,
   parseFileLinkTarget,
@@ -660,6 +661,14 @@ describe("Performance, hibernation & latency regression tests", () => {
     expect(freezeSettleDelayMs({ action: "settle", bytesAfterClear: 2500 })).toBe(120);
     expect(freezeSettleDelayMs({ action: "immediate", bytesAfterClear: 8192 })).toBe(80);
     expect(freezeSettleDelayMs({ action: "settle", bytesAfterClear: 64 * 1024 })).toBe(180);
+  });
+});
+
+describe("the picture held while an agent redraws after a resize", () => {
+  it("keeps the size of the letters and the last line", () => {
+    const old = { width: 800, height: 600 }; // 80 x 30, 20 px per row
+    expect(heldRowLayout(old, 80, 30, 22, 900)).toEqual({ cellW: 10, cellH: 20, top: 0 }); // taller pane
+    expect(heldRowLayout(old, 80, 30, 22, 360)).toEqual({ cellW: 10, cellH: 20, top: -80 }); // 22 rows end at 440
   });
 });
 
