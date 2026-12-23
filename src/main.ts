@@ -20,7 +20,6 @@ import {
   layoutColumns,
   sameDoc,
   store,
-  type GridLayoutPreset,
   type LayoutNode,
   type PaneModel,
   type LayoutLeaf,
@@ -812,73 +811,6 @@ async function main() {
   };
   extensions.subscribe(renderExtTopButtons);
 
-  const gridBtn = h("button", "icon-btn", {
-    innerHTML: uiIcon("layoutGrid", 14),
-    title: "Snap & Grid layouts (Alt+G / Alt+=)",
-  });
-  gridBtn.onclick = (e) => {
-    e.stopPropagation();
-    const already = viewPresetMenu?.dataset.kind === "grid";
-    closePresetMenu();
-    if (already) return;
-    const v = store.activeView();
-    const paneCount = v ? collectLeaves(v.root).length : 0;
-    const rect = gridBtn.getBoundingClientRect();
-    const { el: menu, item } = createMenu(closePresetMenu, {
-      left: Math.min(rect.right - 228, window.innerWidth - 236),
-      top: rect.bottom + 6,
-    }, "grid-popover");
-    menu.dataset.kind = "grid";
-
-    const hdr = h("div", "grid-pop-hdr", { textContent: paneCount > 1 ? `Snap ${paneCount} Panes` : "Grid Layouts" });
-    menu.appendChild(hdr);
-
-    const presets: Array<{
-      id: GridLayoutPreset;
-      label: string;
-      icon: "layoutGrid" | "layoutCols" | "layoutRows" | "layoutMainStack" | "layoutEqualize" | "layoutScroll";
-      hint?: string;
-    }> = [
-      { id: "grid", label: "Auto Grid", icon: "layoutGrid", hint: "Alt+G" },
-      { id: "cols", label: "Equal Columns", icon: "layoutCols" },
-      { id: "rows", label: "Equal Rows", icon: "layoutRows" },
-      { id: "main-stack", label: "Main + Stack", icon: "layoutMainStack", hint: "Alt+M" },
-      { id: "equalize", label: "Equalize Sizes", icon: "layoutEqualize", hint: "Alt+=" },
-      { id: "scroll", label: "Scrolling Columns", icon: "layoutScroll" },
-    ];
-
-    for (const p of presets) {
-      const enabled = Boolean(v) && (paneCount > 1 || p.id === "scroll" || Boolean(v?.scrolling));
-      const on = p.id === "scroll" && v?.scrolling;
-      const hint = on ? uiIcon("check", 12) : p.hint;
-      item(
-        {
-          innerHTML: `<span class="ctx-icon">${uiIcon(p.icon, 14)}</span><span class="grid-pop-lbl">${p.label}</span>${hint ? `<span class="grid-pop-hint">${hint}</span>` : ""}`,
-        },
-        () => {
-          if (v && enabled) store.applyGridLayout(v.id, p.id);
-        },
-        `ctx-row grid-pop-item${enabled ? "" : " disabled"}`,
-      );
-    }
-
-    const tip = h("div", "grid-pop-tip", {
-      textContent: "Drag pane headers to snap · Double-click dividers for 50/50",
-    });
-    menu.appendChild(tip);
-
-    document.body.appendChild(menu);
-    viewPresetMenu = menu;
-  };
-
-  const newShellBtn = h("button", "icon-btn", {
-    innerHTML: uiIcon("terminal", 14),
-    title: "Split right with Shell (Ctrl+Shift+O)",
-    onclick: () => openNewTerminal(store.activeSpace(), { dir: "row" }),
-  });
-
-  const sepWin = h("span", "top-sep");
-
   const appWin = getCurrentWindow();
   const minBtn = h("button", "icon-btn win-btn", {
     innerHTML: uiIcon("winMin", 13),
@@ -914,9 +846,6 @@ async function main() {
   rightActions.append(
     mapHost,
     extActionsHost,
-    gridBtn,
-    newShellBtn,
-    sepWin,
     minBtn,
     maxBtn,
     closeWinBtn,

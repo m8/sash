@@ -1,7 +1,7 @@
 import { agentShortName, api, isAgentTerminal, machineOf, type HcTerminal, type SearchHit } from "../api";
 import { extensions } from "../extensions/sdk";
 import { settings } from "../settings";
-import { collectLeaves, store, type SpaceModel } from "../store";
+import { collectLeaves, store, type GridLayoutPreset, type SpaceModel } from "../store";
 import { THEMES } from "../theme";
 import { escapeHtml } from "./html";
 import { fileTypeIcon, uiIcon, type UiIconName } from "./icons";
@@ -417,6 +417,11 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     searchKey: `${label} ${detail ?? ""} ${shortcut ?? ""}`,
     run: () => run(),
   });
+  const layout = (preset: GridLayoutPreset, label: string, icon: UiIconName, shortcut?: string) =>
+    cmd(`layout.${preset}`, `Layout: ${label}`, icon, () => {
+      const v = store.activeView();
+      if (v) store.applyGridLayout(v.id, preset);
+    }, shortcut);
 
   const list: PaletteItem[] = [
     cmd("settings.open", "Settings: Open Settings", "settings", () => actions.onOpenSettings("behavior"), keyLabel("app.settings")),
@@ -452,22 +457,12 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("agent.claude", "Agent: Launch Claude", "agent", () => actions.onLaunchAgent("claude", "Claude")),
     cmd("agent.codex", "Agent: Launch Codex", "agent", () => actions.onLaunchAgent("codex", "Codex")),
 
-    cmd("layout.grid", "Layout: Auto Grid", "layoutGrid", () => {
-      const v = store.activeView();
-      if (v) store.applyGridLayout(v.id, "grid");
-    }, keyLabel("pane.layout:grid")),
-    cmd("layout.main_stack", "Layout: Main + Stack", "layoutMainStack", () => {
-      const v = store.activeView();
-      if (v) store.applyGridLayout(v.id, "main-stack");
-    }, keyLabel("pane.layout:main-stack")),
-    cmd("layout.scroll", "Layout: Scrolling Columns (on/off)", "layoutScroll", () => {
-      const v = store.activeView();
-      if (v) store.applyGridLayout(v.id, "scroll");
-    }),
-    cmd("layout.equalize", "Layout: Equalize Panes", "layoutEqualize", () => {
-      const v = store.activeView();
-      if (v) store.applyGridLayout(v.id, "equalize");
-    }, keyLabel("pane.layout:equalize")),
+    layout("grid", "Auto Grid", "layoutGrid", keyLabel("pane.layout:grid")),
+    layout("cols", "Equal Columns", "layoutCols"),
+    layout("rows", "Equal Rows", "layoutRows"),
+    layout("main-stack", "Main + Stack", "layoutMainStack", keyLabel("pane.layout:main-stack")),
+    layout("scroll", "Scrolling Columns (on/off)", "layoutScroll"),
+    layout("equalize", "Equalize Panes", "layoutEqualize", keyLabel("pane.layout:equalize")),
     cmd("pane.zoom", "Pane: Toggle Maximize / Zoom", "winMax", () => store.toggleZoomPane(), keyLabel("pane.zoom")),
     cmd("pane.close", "Pane: Close Active Pane", "close", actions.onClosePane, keyLabel("pane.close")),
     cmd("app.undo_close", "Undo Close: Reopen the last closed pane or View", "refresh", actions.onUndoClose, keyLabel("app.undo_close")),
