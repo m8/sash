@@ -1,4 +1,4 @@
-#!/bin/sth
+#!/bin/sh
 # Builds the Ubuntu package on this computer and publishes it as a GitHub release.
 #
 #   ./make_release.sh          the version in tauri.conf.json
