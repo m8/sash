@@ -385,15 +385,12 @@ export function createSidebar(cbs: SidebarCallbacks) {
   // --- Spaces grouped by machine ---
   const spacesScroll = h("div", "rail-spaces");
 
-  // --- Footer ---
-  const foot = h("div", "rail-bottom");
-  const settingsBtn = h("button", "icon-btn", {
-    innerHTML: uiIcon("settings", 14),
-    title: "Settings (Ctrl+,)",
-    onclick: () => cbs.onOpenSettings(),
-  });
-
-  foot.append(settingsBtn);
+  // --- Footer: a row like the sections above it, with the icon in their icon column ---
+  const foot = h("div", "rail-bottom", { title: "Settings (Ctrl+,)", onclick: () => cbs.onOpenSettings() });
+  foot.append(
+    h("span", "rail-title", { textContent: "Settings" }),
+    h("button", "icon-btn section-add", { type: "button", innerHTML: uiIcon("settings", 13) }),
+  );
 
   el.append(topHead, spacesScroll, foot);
 

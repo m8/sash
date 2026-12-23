@@ -252,6 +252,17 @@ describe("Space rows", () => {
     sidebar.el.remove();
   });
 
+  it("Settings is the last row: one click opens it once, on the row or on its icon", () => {
+    const cbs = callbacks();
+    const sidebar = createSidebar(cbs);
+    const row = sidebar.el.lastElementChild as HTMLElement;
+    expect(row.textContent).toBe("Settings");
+    row.click();
+    row.querySelector("button")!.click();
+    expect(cbs.onOpenSettings).toHaveBeenCalledTimes(2);
+    sidebar.el.remove();
+  });
+
   it("a section that fails to build does not stop the other sections", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     const sidebar = makeSidebar();
