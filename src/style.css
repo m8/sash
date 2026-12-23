@@ -2021,7 +2021,7 @@ body.is-dragging-space * {
 .editor-host {
   flex: 1;
   min-height: 0;
-  margin-left: 6px; /* the longest line number does not touch the edge */
+  margin-left: 3px; /* the longest line number does not touch the edge */
 }
 
 .pdf-pane {

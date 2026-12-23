@@ -156,7 +156,7 @@ export function registerEditorPane() {
         renderWhitespace: "none",
         wordWrap: isDocFile && s0.wordWrapDocs ? "on" : "off",
         tabSize: s0.tabSize,
-        padding: { top: 8, bottom: 12 },
+        padding: { top: 2, bottom: 12 },
       });
 
       const stopWheel = coalesceWheel(editor);
