@@ -80,7 +80,7 @@ if command -v jj >/dev/null 2>&1 && jj root >/dev/null 2>&1; then
 elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "KIND:git"
   [ -z "$(git rev-parse --show-prefix)" ] || echo "ROOT:$(git rev-parse --show-toplevel)"
-  git -c core.fsmonitor=false -c core.quotePath=false status --porcelain=v1 -b 2>/dev/null | while IFS= read -r line; do
+  git --no-optional-locks -c core.fsmonitor=false -c core.quotePath=false status --porcelain=v1 -b 2>/dev/null | while IFS= read -r line; do
     case "$line" in
       '## '*) echo "HEAD:${line#\#\# }" ;;
       *)      echo "GFILE:$line" ;;

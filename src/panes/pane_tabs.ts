@@ -5,6 +5,9 @@ import { fileTypeIcon, uiIcon } from "../ui/icons";
 import { keyLabel } from "../ui/keymap";
 import { createMenu } from "../ui/menu";
 import { guardUnsaved } from "../ui/unsaved_guard";
+import { restoreScroll, trackScroll } from "../ui/scroll_place";
+import { revealOffset } from "../ui/scroll_strip";
+import { unsavedDocs } from "./unsaved";
 import { paneIcon, paneName } from "../ui/view_label";
 import { activeHelper, helpersOf, isHelpersPane } from "./helpers";
 
@@ -96,6 +99,8 @@ export const closeDocs = (viewId: string, paneId: string, ids: string[]) =>
 export function createTabBar(viewId: string, paneId: string, actions: TabActions) {
   const el = h("div", "doc-tabs-scroll");
   let lastSig = "";
+  let lastFront = "";
+  const untrackScroll = trackScroll(el);
   let menuEl: HTMLElement | null = null;
 
   const closeMenu = () => {
@@ -141,7 +146,10 @@ export function createTabBar(viewId: string, paneId: string, actions: TabActions
   const draw = (t: PaneTab) => {
     const tab = h("div", `doc-tab${t.front ? " active" : ""}${t.preview ? " preview" : ""}`, { title: t.tip });
     tab.dataset.tabPane = t.paneId;
-    if (t.docId) tab.dataset.docId = t.docId;
+    if (t.docId) {
+      tab.dataset.docId = t.docId;
+      tab.classList.toggle("unsaved", unsavedDocs([t.docId]).length > 0);
+    }
     if (t.address) tab.dataset.address = t.address;
     tab.append(
       h("span", `doc-tab-icon ${t.stage ?? ""}`.trim(), { innerHTML: t.icon }),
@@ -177,8 +185,15 @@ export function createTabBar(viewId: string, paneId: string, actions: TabActions
     return tab;
   };
 
+  /** Scrolls the row so that the tab in front is visible. */
+  const reveal = () => {
+    const tab = el.querySelector<HTMLElement>(".doc-tab.active");
+    if (tab) el.scrollLeft = revealOffset(el.scrollLeft, el.clientWidth, tab.offsetLeft - el.offsetLeft, tab.offsetWidth);
+  };
+
   return {
     el,
+    reveal,
     sync: (): PaneTab[] => {
       const view = store.state.views.find((v) => v.id === viewId);
       const tabs = view ? tabsOf(view, paneId, actions.stage) : [];
@@ -187,10 +202,20 @@ export function createTabBar(viewId: string, paneId: string, actions: TabActions
       if (sig !== lastSig) {
         lastSig = sig;
         el.replaceChildren(...tabs.map(draw));
+        // Not on every change: the user may have scrolled to another tab.
+        const at = tabs.findIndex((t) => t.front);
+        const front = `${tabs.length}:${tabs[at]?.paneId}:${tabs[at]?.docId ?? tabs[at]?.address ?? ""}`;
+        if (front !== lastFront) {
+          lastFront = front;
+          requestAnimationFrame(reveal); // the pane may not be in the page yet
+        } else restoreScroll(el.parentElement ?? el);
       }
       return tabs;
     },
-    dispose: closeMenu,
+    dispose: () => {
+      closeMenu();
+      untrackScroll();
+    },
   };
 }
 export type TabBar = ReturnType<typeof createTabBar>;

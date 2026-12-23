@@ -18,6 +18,13 @@ export function trackDoc(id: string, doc: UnsavedDoc): () => void {
   };
 }
 
+/** Shows on the document's tab whether it has unsaved text. Typing does not redraw the tabs. */
+export function markTab(id: string, dirty: boolean) {
+  for (const tab of document.querySelectorAll<HTMLElement>(".doc-tab[data-doc-id]")) {
+    if (tab.dataset.docId === id) tab.classList.toggle("unsaved", dirty);
+  }
+}
+
 /** Documents with unsaved text: among `ids`, or all of them when `ids` is null. */
 export function unsavedDocs(ids: Iterable<string> | null = null): UnsavedDoc[] {
   const wanted = ids ? new Set(ids) : null;

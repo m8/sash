@@ -117,7 +117,8 @@ import { registerTerminalPane } from "../panes/terminal";
 import { fuzzyScore, toggleQuickOpen } from "../ui/quick_open";
 import { settings } from "../settings";
 import { toggleSettingsModal } from "../ui/settings_modal";
-import { installShortcuts, isTextField, toggleShortcutsModal } from "../ui/shortcuts";
+import { isTextField } from "../ui/dom";
+import { installShortcuts, toggleShortcutsModal } from "../ui/shortcuts";
 import { openSpaceModal } from "../ui/space_modal";
 
 describe("Resource, listener, timer & lifecycle leak prevention", () => {

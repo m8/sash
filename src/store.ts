@@ -231,6 +231,12 @@ export interface TabRef {
 }
 
 /** Two tabs that show the same thing. */
+/** Window event: the changed files of a Space are not the same as before, for example after a commit. */
+export const REPO_CHANGED = "sash:repo-changed";
+
+/** As the `rev` of a diff: the staged content against the last commit (git's name for the index). */
+export const STAGED = ":0";
+
 export const sameDoc = (a: Omit<DocItem, "id">, b: Omit<DocItem, "id">) =>
   a.kind === b.kind && a.path === b.path && a.machine === b.machine && (a.rev ?? "") === (b.rev ?? "");
 
@@ -958,6 +964,8 @@ class Store {
     for (const v of this.state.views) {
       const id = v.activePaneId;
       const leaf = findLeaf(v.root, id);
+      // Zoom must not hide the active pane: the next key would close or change what nobody sees.
+      if (id && leaf && v.zoomedPaneId && !leafPanes(leaf).includes(v.zoomedPaneId)) v.zoomedPaneId = null;
       if (!id || !leaf || leaf.paneId === id) continue;
       v.root = editLeaf(v.root, id, (l) => ({ ...l, paneId: id }));
       const p = v.panes[id];
@@ -1506,6 +1514,36 @@ class Store {
       .flatMap((p) => (p.type === "docs" ? p.docs.map((d) => d.id) : []));
   }
 
+  /** The open files at `path` or inside it. */
+  docsUnder(machine: string | null, path: string): string[] {
+    return this.docsAt(machine, path).map((d) => d.id);
+  }
+
+  private docsAt(machine: string | null, path: string): DocItem[] {
+    const dir = path.endsWith("/") ? path : `${path}/`;
+    return this.state.views
+      .flatMap((v) => Object.values(v.panes))
+      .flatMap((p) => (p.type === "docs" ? p.docs : []))
+      .filter((d) => (d.machine ?? null) === (machine ?? null) && (d.path === path || d.path.startsWith(dir)));
+  }
+
+  /** A file or folder has a new name: its tabs show it there. A new id makes the pane build a new viewer. */
+  renameDocs(machine: string | null, from: string, to: string) {
+    const moved = this.docsAt(machine, from).filter((d) => !d.rev); // a commit keeps the old name
+    if (moved.length === 0) return;
+    for (const d of moved) {
+      const [oldName, oldId] = [basename(d.path), d.id];
+      d.path = to + d.path.slice(from.length);
+      d.title = d.title.replace(oldName, basename(d.path));
+      if (d.relPath && d.cwd) d.relPath = d.path.slice(d.cwd.replace(/\/+$/, "").length + 1);
+      d.line = undefined;
+      d.id = uid("doc");
+      for (const v of this.state.views)
+        for (const p of Object.values(v.panes)) if (p.type === "docs" && p.activeDocId === oldId) p.activeDocId = d.id;
+    }
+    this.emit();
+  }
+
   /** Automatic clean-up must not remove a Space whose editors hold unsaved text. */
   private hasUnsaved(spaceId: string): boolean {
     return unsavedDocs(this.docIds({ spaceId })).length > 0;
@@ -1539,6 +1577,7 @@ class Store {
     if (prev && JSON.stringify(prev) === JSON.stringify(status)) return;
     this.state.spaceStatus[spaceId] = status;
     this.emit(false);
+    window.dispatchEvent(new Event(REPO_CHANGED));
   }
 
   // --- Views ---

@@ -28,6 +28,7 @@ import {
   type TabRef,
   type SpaceModel,
   type ViewModel,
+  STAGED,
 } from "./store";
 import { HELPERS_PANE, helpersOf, isHelpersPane, registerHelpersPane } from "./panes/helpers";
 import { getPanePlugin, registerLazyPane, subscribePanes, type PaneInstance } from "./panes/registry";
@@ -40,7 +41,7 @@ import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
-import { agentStage, viewIcon, viewName, viewStage } from "./ui/view_label";
+import { agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
@@ -50,7 +51,8 @@ import { createTabBar, type TabActions, type TabBar } from "./panes/pane_tabs";
 import { unsavedDocs } from "./panes/unsaved";
 import { openPeekModal } from "./ui/peek_modal";
 import { openWorktreeModal } from "./ui/worktree_modal";
-import { installShortcuts, isTextField, toggleShortcutsModal } from "./ui/shortcuts";
+import { installShortcuts, toggleShortcutsModal } from "./ui/shortcuts";
+import { focusPaneAfterClicks, setPaneFocus } from "./ui/focus";
 import { toggleSettingsModal } from "./ui/settings_modal";
 import {
   buildCommands,
@@ -72,8 +74,8 @@ import { vimExtension } from "./extensions/builtins/vim";
 import { pdfExtension } from "./extensions/builtins/pdf";
 import { quotaExtension } from "./extensions/builtins/quota";
 import { tailscaleExtension, tailscaleLoginOn } from "./extensions/builtins/tailscale";
-import { h } from "./ui/dom";
-import { createMenu } from "./ui/menu";
+import { h, isTextField } from "./ui/dom";
+import { blockBrowserMenu, createMenu } from "./ui/menu";
 
 registerTerminalPane();
 registerHelpersPane();
@@ -92,6 +94,7 @@ interface MountedCustom {
   hasPlugin?: boolean;
   frame: HTMLDivElement;
   titleEl: HTMLSpanElement;
+  iconEl: HTMLSpanElement;
   zoomPill: HTMLButtonElement;
   zoomBtn: HTMLButtonElement;
   tabs: TabBar;
@@ -207,7 +210,7 @@ async function main() {
   ) => {
     const sp = store.activeSpace();
     const fullPath = `${cwd.replace(/\/+$/, "")}/${relPath}`;
-    const revTag = opts?.rev ? ` (${opts.rev.slice(0, 7)})` : " · diff";
+    const revTag = opts?.rev === STAGED ? " · staged" : opts?.rev ? ` (${opts.rev.slice(0, 7)})` : " · diff";
     store.openDoc(
       {
         kind: "diff",
@@ -404,20 +407,21 @@ async function main() {
   const shellFolders = (v: ViewModel, panes: PaneModel[]): Record<string, string> => {
     const sp = store.state.spaces.find((s) => s.id === v.spaceId);
     return Object.fromEntries(
-      panes.flatMap((p) => (p.type === "terminal" && !p.isAgent ? [[p.id, resolveLivePaneCwd(p, sp).cwd]] : [])),
+      panes.flatMap((p) => (p.type === "terminal" && !isAgentPane(p, store.state.terminals) ? [[p.id, resolveLivePaneCwd(p, sp).cwd]] : [])),
     );
   };
 
   const closePaneSmart = (viewId: string, paneId: string, undoable = true) => {
     const v = store.state.views.find((x) => x.id === viewId);
     const pane = v?.panes[paneId];
+    const agent = Boolean(pane && isAgentPane(pane, store.state.terminals)); // also one typed into a shell
     void guardUnsaved(store.docIds({ viewId, paneId }), () => {
       if (undoable && v && pane) store.rememberClosed(viewId, paneId, shellFolders(v, [pane]));
       store.closePane(viewId, paneId);
     });
     // Kill plain shells automatically so zombie zsh/bash sessions don't accumulate;
     // AI agents detach cleanly so they stay tracked in the left Agents monitor.
-    if (pane?.type === "terminal" && !pane.isAgent && pane.address) {
+    if (pane?.type === "terminal" && !agent && pane.address) {
       api.hcKill(pane.address).catch(() => {});
       window.setTimeout(refreshHc, 350);
     }
@@ -473,12 +477,12 @@ async function main() {
     );
     const liveAgents = termPanes.filter(
       (p) =>
-        p.isAgent &&
+        isAgentPane(p, store.state.terminals) &&
         store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
     );
     const liveShells = termPanes.filter(
       (p) =>
-        !p.isAgent &&
+        !isAgentPane(p, store.state.terminals) &&
         store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
     );
 
@@ -1440,7 +1444,7 @@ async function main() {
       // Not when the click brought another tab to the front: then this frame has left the layout.
       if (frame.classList.contains("folded") && frame.closest(".view-layer") && !(ev.target as HTMLElement)?.closest("button")) fold();
     });
-    return { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
+    return { frame, header, titleEl, iconEl: ic, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
   };
 
   /** The menu of a terminal: on its title bar and on its tab. */
@@ -1449,7 +1453,11 @@ async function main() {
     const pane = view?.panes[paneId];
     if (!view || pane?.type !== "terminal") return;
     document.querySelectorAll(".ctx-menu").forEach((el) => el.remove());
-    const { el: menu, item: add } = createMenu(() => menu.remove(), {
+    const dismiss = () => {
+      menu.remove();
+      window.removeEventListener("click", dismiss);
+    };
+    const { el: menu, item: add } = createMenu(dismiss, {
       left: Math.min(x, window.innerWidth - 220),
       top: Math.min(y, window.innerHeight - 220),
     });
@@ -1494,20 +1502,16 @@ async function main() {
     add("Toggle Zoom", zoom, "", keyLabel("pane.zoom"));
     add(inTabs ? "Close Tab" : "Close Pane", () => closePaneSmart(viewId, pane.id), "danger", keyLabel("pane.close"));
     document.body.appendChild(menu);
-    const dismiss = () => {
-      menu.remove();
-      window.removeEventListener("click", dismiss);
-    };
-    window.setTimeout(() => window.addEventListener("click", dismiss), 0);
+    window.addEventListener("click", dismiss);
   };
 
   const ensureTermPane = (viewId: string, pane: Extract<PaneModel, { type: "terminal" }>): MountedTerm => {
     const existing = mountedTerms.get(pane.id);
     if (existing) return existing;
 
-    const { frame, header, titleEl, zoomPill, subEl, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
+    const { frame, header, titleEl, iconEl, zoomPill, subEl, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
       icon: pane.isAgent ? "agent" : "terminal",
-      closeTitle: pane.isAgent ? "Detach agent pane (keeps running)" : "Close & stop shell",
+      closeTitle: pane.isAgent ? "Close pane (the agent keeps running)" : "Close & stop shell",
       onClose: () => closePaneSmart(viewId, pane.id),
     });
     header.title = "Drag to snap pane · Double-click to zoom · Right-click for menu";
@@ -1553,7 +1557,7 @@ async function main() {
         )
       : { dispose: () => {} };
 
-    const rec: MountedTerm = { frame, titleEl, subEl, zoomPill, zoomBtn, instance, tabs };
+    const rec: MountedTerm = { frame, titleEl, iconEl, subEl, zoomPill, zoomBtn, instance, tabs };
     mountedTerms.set(pane.id, rec);
     return rec;
   };
@@ -1596,7 +1600,7 @@ async function main() {
     }
 
     const helpers = pane.pluginType === HELPERS_PANE;
-    const { frame, titleEl, zoomPill, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
+    const { frame, titleEl, iconEl, zoomPill, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
       icon: helpers ? "agent" : "puzzle",
       closeTitle: helpers ? "Close pane (the agents keep running)" : "Close pane",
       onClose: () => {
@@ -1619,7 +1623,7 @@ async function main() {
       body.innerHTML = `<div class="pdf-status">Extension pane "${escapeHtml(pane.pluginType)}" is disabled.</div>`;
     }
 
-    const rec: MountedCustom = { frame, titleEl, zoomPill, zoomBtn, instance, tabs, hasPlugin: Boolean(plugin) };
+    const rec: MountedCustom = { frame, titleEl, iconEl, zoomPill, zoomBtn, instance, tabs, hasPlugin: Boolean(plugin) };
     mountedCustoms.set(pane.id, rec);
     return rec;
   };
@@ -1640,7 +1644,7 @@ async function main() {
   const syncPaneFrame = (view: ViewModel, pane: Exclude<PaneModel, { type: "docs" }>, mounted: MountedCustom) => {
     const totalPanes = collectLeaves(view.root).length;
     const isZoomed = view.zoomedPaneId === pane.id && totalPanes > 1;
-    const { frame, titleEl, zoomPill, zoomBtn } = mounted;
+    const { frame, titleEl, iconEl, zoomPill, zoomBtn } = mounted;
     frame.classList.toggle("focused", view.activePaneId === pane.id);
     frame.classList.toggle("zoomed", isZoomed);
     const folded = Boolean(pane.folded) && !isZoomed;
@@ -1650,7 +1654,19 @@ async function main() {
       foldBtn.title = folded ? "Open the pane again" : "Fold to the title bar";
     }
     frame.classList.toggle("folded", folded);
-    titleEl.textContent = pane.title;
+    // An agent's bar names its task and state, as its tab does: several agents side by side stay apart.
+    const { terminals } = store.state;
+    const agent = pane.type === "terminal" && isAgentPane(pane, terminals);
+    const term = agent ? terminals.find((t) => t.address === pane.address) : undefined;
+    const name = agent ? paneName(pane, terminals, true) : pane.title;
+    if (titleEl.textContent !== name) titleEl.textContent = titleEl.title = name;
+    const iconCls = `pane-ic${agent || isHelpersPane(pane) ? " agent" : ""} ${term ? agentStage([term], sidebar.isUnseen) : ""}`.trim();
+    if (iconEl.className !== iconCls) {
+      iconEl.className = iconCls;
+      iconEl.innerHTML = paneIcon(pane, terminals, 13);
+      const close = frame.querySelector<HTMLElement>(".pane-close");
+      if (close && pane.type === "terminal") close.title = agent ? "Close pane (the agent keeps running)" : "Close & stop shell";
+    }
     const several = Boolean(findLeaf(view.root, pane.id)?.tabs);
     mounted.tabs.sync();
     const header = titleEl.parentElement!;
@@ -1793,6 +1809,19 @@ async function main() {
   app.appendChild(parking);
 
   let lastFocusedKey = "";
+  const focusActivePane = () => {
+    // Never steal focus away from an open modal or text input!
+    if (document.querySelector(".modal-backdrop")) return;
+    if (isTextField(document.activeElement as HTMLElement | null)) return;
+    const view = store.activeView();
+    const ap = view?.activePaneId ? view.panes[view.activePaneId] : undefined;
+    if (ap?.type === "terminal") mountedTerms.get(ap.id)?.instance.focus?.();
+    else if (ap?.type === "docs") mountedDocs.get(ap.id)?.focus();
+    else if (ap?.type === "custom") mountedCustoms.get(ap.id)?.instance.focus?.();
+  };
+  setPaneFocus(focusActivePane);
+  focusPaneAfterClicks();
+  window.addEventListener("contextmenu", blockBrowserMenu);
   let lastActiveViewId = "";
   let lastRevealed = "";
 
@@ -2198,21 +2227,14 @@ async function main() {
     }
 
     // Zooming moves the pane in the page, and a moved element loses the keyboard: focus it again.
-    const focusKey = `${activeView?.id ?? ""}:${activeView?.activePaneId ?? ""}:${activeView?.zoomedPaneId ?? ""}`;
+    const frontPane = activeView?.activePaneId ? activeView.panes[activeView.activePaneId] : undefined;
+    const frontDoc = frontPane?.type === "docs" ? frontPane.activeDocId : "";
+    const focusKey = `${activeView?.id ?? ""}:${frontPane?.id ?? ""}:${frontDoc}:${activeView?.zoomedPaneId ?? ""}`;
     if (focusKey !== lastFocusedKey) {
       lastFocusedKey = focusKey;
       if (activeView?.activePaneId) {
-        const ap = activeView.panes[activeView.activePaneId];
-        const doFocus = () => {
-          // Never steal focus away from an open modal or text input!
-          if (document.querySelector(".modal-backdrop")) return;
-          if (isTextField(document.activeElement as HTMLElement | null)) return;
-          if (ap?.type === "terminal") mountedTerms.get(ap.id)?.instance.focus?.();
-          else if (ap?.type === "docs") mountedDocs.get(ap.id)?.focus();
-          else if (ap?.type === "custom") mountedCustoms.get(ap.id)?.instance.focus?.();
-        };
-        requestAnimationFrame(doFocus);
-        window.setTimeout(doFocus, 30);
+        requestAnimationFrame(focusActivePane);
+        window.setTimeout(focusActivePane, 30);
       }
     } else if (focused && focused !== document.activeElement && canvasHost.contains(focused)) {
       // The layout changed on its own, such as a pane for new agents: go on typing in the same place.
@@ -2561,9 +2583,12 @@ async function main() {
   window.setInterval(() => {
     if (!document.hidden && document.hasFocus()) syncHerdrSpaces(false, false);
   }, 20000);
+  let repoTick = 0;
   window.setInterval(() => {
-    if (!document.hidden && document.hasFocus()) refreshSpaceRepo(store.activeSpace());
-  }, 30000);
+    if (document.hidden) return;
+    void explorer.poll();
+    if (++repoTick % 6 === 0 && document.hasFocus()) refreshSpaceRepo(store.activeSpace());
+  }, 5000);
   window.setInterval(() => {
     if (!document.hidden) runSpaceLifecycle(true);
   }, 600_000);

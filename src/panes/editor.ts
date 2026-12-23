@@ -18,7 +18,9 @@ import { onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { attachChangeBars } from "./change_bars";
 import { prefetchText, takeText } from "./text_prefetch";
-import { trackDoc } from "./unsaved";
+import { markTab, trackDoc } from "./unsaved";
+import { errorText, fileErrorText } from "../ui/error_text";
+import { REPO_CHANGED } from "../store";
 import { attachEditorAddons } from "./editor_addons";
 import { THEME } from "../theme";
 import { settings } from "../settings";
@@ -180,24 +182,27 @@ export function registerEditorPane() {
       let dirty = false;
       let saving = false;
       let loading = false;
+      let loadFailed = false;
       let disposed = false;
 
       const updateDirty = () => {
         if (filling) return;
+        const was = dirty;
         dirty = model.getValue() !== savedText;
+        if (dirty !== was) markTab(pane.id, dirty);
         if (dirty) _ctx.pinSelf?.();
         saveBtn.disabled = !dirty || saving;
         saveBtn.textContent = saving ? "Saving…" : dirty ? "Save ●" : "Saved";
       };
 
       const showPath = () => {
-        status.textContent = machine ? `${machine}:${path}` : path;
+        status.textContent = status.title = machine ? `${machine}:${path}` : path;
         status.style.color = "";
       };
 
       const loadFile = async () => {
         loading = true;
-        showPath();
+        if (!loadFailed) showPath(); // a retry keeps the reason on the screen until it works
         editor.updateOptions({ readOnly: true });
         try {
           const text = await (loaded ? api.fileReadText(path, machine) : takeText(path, machine));
@@ -210,6 +215,8 @@ export function registerEditorPane() {
           openDone(path);
           savedText = model.getValue();
           loaded = true;
+          if (loadFailed) showPath();
+          loadFailed = false;
           updateDirty();
           if (initialLine > 0) {
             editor.revealLineInCenter(initialLine);
@@ -217,7 +224,9 @@ export function registerEditorPane() {
           }
         } catch (err) {
           if (!disposed) {
-            status.textContent = `Error: ${String(err)}`;
+            loadFailed = true;
+            status.textContent = fileErrorText(err);
+            status.title = errorText(err);
             status.style.color = "var(--red)";
           }
         } finally {
@@ -244,6 +253,14 @@ export function registerEditorPane() {
           status.textContent = "Changed on disk. Your unsaved text is kept; saving will ask first.";
           status.style.color = "var(--yellow)";
         },
+        missing: (on) => {
+          if (!on) return showPath();
+          status.textContent = "Deleted on disk. The text here is kept.";
+          status.style.color = "var(--yellow)";
+        },
+        retry: () => {
+          if (machine && loadFailed && !loading) void loadFile();
+        },
       });
 
       const doSave = async (): Promise<boolean> => {
@@ -266,7 +283,8 @@ export function registerEditorPane() {
           return true;
         } catch (err) {
           if (!disposed) {
-            status.textContent = `Save failed: ${String(err)}`;
+            status.textContent = `Not saved: ${fileErrorText(err)}`;
+            status.title = errorText(err);
             status.style.color = "var(--red)";
           }
           return false;
@@ -288,6 +306,11 @@ export function registerEditorPane() {
 
       const changeDisp = model.onDidChangeContent(updateDirty);
       const bars = attachChangeBars(editor, model, path, machine);
+      let shown = true;
+      const onRepoChanged = () => {
+        if (shown) bars.refresh();
+      };
+      window.addEventListener(REPO_CHANGED, onRepoChanged);
 
       /** Commits only the change under the selection (or the cursor line), and pushes it. */
       const commitSelection = async (push: boolean) => {
@@ -370,6 +393,7 @@ export function registerEditorPane() {
         setVisible: (visible: boolean) => {
           disk.setVisible(visible);
           if (visible) bars.refresh(); // a commit may have happened meanwhile
+          shown = visible;
         },
         revealLine: (line: number) => {
           if (disposed || line <= 0) return;
@@ -380,6 +404,7 @@ export function registerEditorPane() {
         dispose: () => {
           disposed = true;
           disk.dispose();
+          window.removeEventListener(REPO_CHANGED, onRepoChanged);
           bars.dispose();
           commitActions.forEach((a) => a?.dispose());
           untrack();

@@ -1,0 +1,196 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// An agent changes files while the user looks at them.
+type F = { path: string; status: string; staged: boolean };
+let files: F[] = [];
+let repos: unknown[] = [];
+let entries: string[] = [];
+const calls: string[] = [];
+const invokeMock = vi.fn(async (cmd: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+  calls.push(cmd);
+  if (cmd === "repo_status") return { branch: repos.length ? "main" : "", ahead: 0, behind: 0, is_jj: false, files: files.map((f) => ({ ...f })) };
+  if (cmd === "repo_discover") return repos;
+  if (cmd === "list_dir") return entries;
+  if (cmd === "list_dirs") return (args.paths as string[]).map(() => []);
+  if (cmd === "file_delete") throw "/home/dev/x: Permission denied (os error 13)";
+  return [];
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: Record<string, unknown>) => invokeMock(c, a), Channel: class {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+import { trackDoc } from "../panes/unsaved";
+import { store } from "../store";
+import { createExplorer } from "../ui/explorer";
+
+const later = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+const M = (path: string, staged = false): F => ({ path, status: "M", staged });
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>(".dialog-foot .btn")].find((b) => b.textContent === label)!;
+const question = () => document.querySelector(".dialog-msg")?.textContent;
+let explorer: ReturnType<typeof createExplorer>;
+let onOpenDiff: ReturnType<typeof vi.fn>;
+let root = "";
+let n = 0;
+
+const start = async (mode: "files" | "vcs") => {
+  root = `/home/dev/atlas${++n}`;
+  repos = repos.length ? [{ path: root, rel: ".", name: "atlas", branch: "main", is_jj: false, dirty_count: 0 }] : [];
+  const sp = store.addSpace("atlas", null, root);
+  store.selectSpace(sp.id);
+  store.activeView()!.explorerMode = mode;
+  onOpenDiff = vi.fn();
+  explorer = createExplorer({ onOpenFile: vi.fn(), onOpenDiff } as never);
+  document.body.append(explorer.el);
+  explorer.render();
+  await later();
+};
+const names = () => [...explorer.el.querySelectorAll(".vcs-fname")].map((e) => e.textContent);
+const commit = (text: string) => {
+  const box = explorer.el.querySelector<HTMLTextAreaElement>(".vcs-commit-input")!;
+  box.value = text;
+  box.dispatchEvent(new Event("input"));
+  explorer.el.querySelector<HTMLButtonElement>(".vcs-commit-btn")!.click();
+};
+
+beforeEach(() => {
+  document.body.innerHTML = "";
+  files = [M("a.py")];
+  repos = [1];
+  entries = ["a.py"];
+  calls.length = 0;
+});
+
+describe("Source Control", () => {
+  it("shows a file that an agent changed, and keeps the message field and its text", async () => {
+    await start("vcs");
+    const box = explorer.el.querySelector<HTMLTextAreaElement>(".vcs-commit-input")!;
+    box.value = "Fix the";
+    box.dispatchEvent(new Event("input"));
+    box.focus();
+    files.push(M("b.py"));
+    await explorer.poll();
+    expect(names()).toEqual(["a.py", "b.py"]);
+    const now = explorer.el.querySelector<HTMLTextAreaElement>(".vcs-commit-input")!;
+    expect(document.activeElement).toBe(now);
+    expect(now.value).toBe("Fix the");
+  });
+
+  it("follows a background status with the same number of files", async () => {
+    await start("vcs");
+    store.setSpaceStatus(store.state.activeSpaceId, { branch: "main", ahead: 0, behind: 0, is_jj: false, files: [M("other.py")] });
+    explorer.render();
+    expect(names()).toEqual(["other.py"]);
+  });
+
+  it("the question before a commit counts what the commit will take, also when it changes during the question", async () => {
+    await start("vcs");
+    files.push(M("b.py"));
+    commit("msg");
+    await later();
+    expect(question()).toBe("Commit 2 changed files?");
+    files.push(M("c.py"));
+    button("Commit").click();
+    await later();
+    expect(calls).not.toContain("repo_commit");
+    expect(question()).toBe("Commit 3 changed files?");
+    button("Commit").click();
+    await later();
+    expect(calls).toContain("repo_commit");
+  });
+
+  it("asks about unsaved text before a commit, and saves it first", async () => {
+    await start("vcs");
+    store.openDoc({ kind: "editor", title: "a.py", path: `${root}/a.py`, machine: null });
+    const id = store.docsUnder(null, root)[0];
+    let dirty = true;
+    const save = vi.fn(async () => {
+      dirty = false;
+      return true;
+    });
+    const untrack = trackDoc(id, { title: "a.py", isDirty: () => dirty, save });
+    commit("msg");
+    await later();
+    expect(question()).toContain("Save changes");
+    button("Save").click();
+    await later();
+    expect(save).toHaveBeenCalled();
+    expect(question()).toBe("Commit 1 changed file?");
+    button("Cancel").click();
+    await later();
+    expect(calls).not.toContain("repo_commit");
+    untrack();
+  });
+
+  it("a staged row opens the staged content, not the working file", async () => {
+    files = [M("a.py", true)];
+    await start("vcs");
+    explorer.el.querySelector<HTMLElement>(".vcs-file-row")!.click();
+    expect(onOpenDiff).toHaveBeenCalledWith(root, "a.py", null, expect.objectContaining({ rev: ":0" }));
+  });
+
+  it("a folder without git says so and has no commit field", async () => {
+    repos = [];
+    files = [];
+    await start("vcs");
+    expect(explorer.el.textContent).toContain("not a git repository");
+    expect(explorer.el.querySelector(".vcs-commit-input")).toBeNull();
+  });
+});
+
+describe("Files", () => {
+  it("shows a new file of an agent, and says why a delete failed", async () => {
+    await start("files");
+    entries = ["a.py", "new.py"];
+    await explorer.poll();
+    const row = [...explorer.el.querySelectorAll<HTMLElement>(".tree-row")].find((r) => r.textContent?.includes("new.py"))!;
+    expect(row).toBeTruthy();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === "Delete")!.click();
+    button("Delete").click();
+    await later();
+    expect(document.querySelector(".toast-item")?.textContent).toContain("Permission denied");
+  });
+
+  it("Search does not take the keyboard when another View has it open", async () => {
+    await start("files");
+    store.toggleExplorer("search");
+    explorer.render();
+    await later(40);
+    const field = explorer.el.querySelector<HTMLInputElement>(".search-box input")!;
+    expect(document.activeElement).toBe(field);
+    field.blur();
+    const v = store.createView(store.state.activeSpaceId);
+    v.explorerMode = "search";
+    explorer.render();
+    await explorer.refresh();
+    await later(40);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+it("renaming a file or its folder moves the open tab to the new name", () => {
+  const doc = (kind: "editor" | "diff", path: string, extra = {}) => store.openDoc({ kind, title: path.split("/").pop()!, path, machine: null, ...extra });
+  store.selectSpace(store.addSpace("birch", null, "/home/dev/birch").id);
+  doc("editor", "/home/dev/birch/src/a.py");
+  doc("editor", "/home/dev/birch/src2/b.py");
+  const pane = Object.values(store.activeView()!.panes)[0] as { docs: { id: string; path: string; title: string }[]; activeDocId: string };
+  const old = pane.docs[0].id;
+  store.renameDocs(null, "/home/dev/birch/src", "/home/dev/birch/lib");
+  expect(pane.docs.map((d) => d.path)).toEqual(["/home/dev/birch/lib/a.py", "/home/dev/birch/src2/b.py"]);
+  expect(pane.docs[0].id).not.toBe(old); // the viewer is built again for the new path
+  store.renameDocs(null, "/home/dev/birch/src2/b.py", "/home/dev/birch/src2/c.py");
+  expect(pane.docs[1].title).toBe("c.py");
+  expect(pane.activeDocId).toBe(pane.docs[1].id);
+});
+
+it("going to a pane that zoom hides ends the zoom", () => {
+  store.selectSpace(store.addSpace("cedar", null, "/home/dev/cedar").id);
+  const open = (address: string) => {
+    store.openTerminalPane({ title: "sh", address, machine: null, cwd: "/home/dev/cedar", isAgent: false });
+    return store.activeView()!.activePaneId!;
+  };
+  const a = open("p1");
+  open("p2");
+  store.toggleZoomPane();
+  open("p1"); // already open: Alt+Down and Ctrl+P go there
+  expect(store.activeView()!.activePaneId).toBe(a);
+  expect(store.activeView()!.zoomedPaneId ?? null).toBeNull();
+});

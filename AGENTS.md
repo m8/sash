@@ -53,5 +53,7 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 - WebKitGTK drops the picture and the scroll place of an element that moves in the page: use `willReadFrequently` for a canvas, and `ui/scroll_place.ts`.
 - `monaco-vim` must share Monaco through the aliases in `vite.config.ts`.
 - Do not import Monaco `languages/features/*` or workers; new grammars go to `panes/language_grammars.ts`.
+- A closed dialog or a rebuilt list leaves the keyboard nowhere: use `keepFocus` in `ui/focus.ts` (`openModal` does).
+- An agent changes files at any time: read the state again right before an action that depends on it, such as a commit.
 - `scrollIntoView` and `focus` need `preventScroll`, or WebKitGTK cuts off the title bar.
 - Tauri drag-drop exists only inside Tauri; guard it with `"__TAURI_INTERNALS__" in window`.

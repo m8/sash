@@ -13,7 +13,7 @@ const termOf = (p: PaneModel, terminals: HcTerminal[]) =>
   p.type === "terminal" && p.address ? terminals.find((t) => t.address === p.address) : undefined;
 
 /** An agent pane, or a shell in which the user started an agent: hc knows the program that runs now. */
-function isAgentPane(p: PaneModel, terminals: HcTerminal[]): boolean {
+export function isAgentPane(p: PaneModel, terminals: HcTerminal[]): boolean {
   if (p.type !== "terminal") return false;
   const t = termOf(p, terminals);
   return p.isAgent || Boolean(t && isAgentTerminal(t));

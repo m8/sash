@@ -87,6 +87,9 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   let recentGen = 0;
 
   const startDirFor = (m: string | null) => {
+    // Beside the current project: a new Space is rarely one of its own subfolders.
+    const here = store.activeSpace();
+    if (here && here.machine === m && here.cwd.startsWith("/") && here.cwd !== "/" && here.cwd !== opts.homeDir) return parentOf(normPath(here.cwd));
     const live = store.state.terminals.find((t) => t.state === "live" && machineOf(t.address) === m && t.cwd);
     return live?.cwd || (m ? "~" : opts.homeDir);
   };
@@ -189,6 +192,19 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     return v.startsWith(prefix) ? v.slice(prefix.length).toLowerCase() : "";
   };
 
+  const shownDirs = () => {
+    const f = filterText();
+    return subdirs.filter((x) => !f || x.toLowerCase().includes(f));
+  };
+  /** The part of a name was typed and one folder fits: go into it. False when it is not that clear. */
+  const completeName = (): boolean => {
+    const fits = shownDirs();
+    const typed = filterText();
+    if (!typed || fits.length !== 1 || fits[0].toLowerCase() === typed) return false;
+    void loadDir(joinPath(dir, fits[0]));
+    return true;
+  };
+
   const renderList = () => {
     list.innerHTML = "";
     const row = (icon: string, label: string, meta = "") => {
@@ -199,8 +215,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
       return el;
     };
     if (dir !== "/") row(uiIcon("folderUp", 15), "..").onclick = () => void loadDir(parentOf(dir));
-    const f = filterText();
-    for (const d of subdirs.filter((x) => !f || x.toLowerCase().includes(f))) {
+    for (const d of shownDirs()) {
       const full = joinPath(dir, d);
       const el = row(fileTypeIcon(d, true, false), d);
       el.onclick = () => void loadDir(full);
@@ -374,9 +389,10 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     showStart();
   });
   pathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Tab" && !e.shiftKey && completeName()) return e.preventDefault();
     if (e.key !== "Enter") return;
     e.preventDefault();
-    void submit(pathInput.value);
+    if (!completeName()) void submit(pathInput.value);
   });
   nameInput.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;

@@ -251,6 +251,7 @@ export function createDocGroupPane(
     header,
     sync,
     resize: () => {
+      tabBar.reveal();
       if (activeDocId) mountedDocs.get(activeDocId)?.instance.resize?.();
     },
     focus: () => {

@@ -1,6 +1,7 @@
 import { openDone } from "../open_timer";
 import { api, basename } from "../api";
 import { showToast } from "../ui/dialogs";
+import { fileErrorText } from "../ui/error_text";
 import { escapeHtml } from "../ui/html";
 import { uiIcon } from "../ui/icons";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
@@ -254,13 +255,16 @@ export function registerImagePane() {
       };
       scroll.addEventListener("contextmenu", onContextMenu);
 
-      api
-        .fileReadBytes(path, machine)
-        .then((bytes) => {
-          if (disposed) return;
+      const showBytes = (bytes: Uint8Array) => {
           rawBytes = bytes;
           const blob = new Blob([bytes.buffer as ArrayBuffer], { type: MIME[ext] ?? "image/png" });
+          const old = url;
           url = URL.createObjectURL(blob);
+          if (loadedImg) {
+            loadedImg.src = url; // a new version of the picture: zoom and place stay
+            if (old) URL.revokeObjectURL(old);
+            return;
+          }
           scroll.innerHTML = "";
           const img = h("img", "", { src: url });
           img.style.maxWidth = "100%";
@@ -278,17 +282,44 @@ export function registerImagePane() {
           };
           loadedImg = img;
           scroll.appendChild(img);
-        })
-        .catch((err) => {
-          if (!disposed) {
-            scroll.innerHTML = `<div class="pdf-status" style="color:var(--red)">${escapeHtml(err)}</div>`;
+      };
+
+      // Agents draw their plots again: look at the file every 2 s (5 s on remote machines) while it is visible.
+      let shown = true;
+      let checking = false;
+      let stamp = "";
+      const check = async () => {
+        if (disposed || !shown || document.hidden || checking) return;
+        checking = true;
+        try {
+          const now = await api.fileStat(path, machine);
+          if (disposed || (now === stamp && loadedImg)) return;
+          const bytes = await api.fileReadBytes(path, machine);
+          // Empty or half written: the next look finds the finished file.
+          if (disposed || (loadedImg && (bytes.length === 0 || now !== (await api.fileStat(path, machine))))) return;
+          stamp = now;
+          if (!disposed) showBytes(bytes);
+        } catch (err) {
+          if (!disposed && !loadedImg) {
+            scroll.innerHTML = `<div class="pdf-status" style="color:var(--red)">${escapeHtml(fileErrorText(err))}</div>`;
           }
-        });
+        } finally {
+          checking = false;
+        }
+      };
+      const timer = window.setInterval(() => void check(), machine ? 5000 : 2000);
+      void check();
 
       return {
         focus: () => wrap.focus({ preventScroll: true }),
+        setVisible: (v) => {
+          if (v === shown) return;
+          shown = v;
+          if (v) void check();
+        },
         dispose: () => {
           disposed = true;
+          window.clearInterval(timer);
           closeCtx();
           window.removeEventListener("click", closeCtx);
           wrap.removeEventListener("keydown", onKeyDown);

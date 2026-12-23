@@ -1,4 +1,5 @@
 import { h } from "./dom";
+import { keepFocus } from "./focus";
 import { uiIcon } from "./icons";
 
 /**
@@ -11,13 +12,15 @@ export function openModal(
   { onClose, onEnter, capture = true }: { onClose?: () => void; onEnter?: () => void; capture?: boolean } = {},
 ) {
   const backdrop = h("div", "modal-backdrop");
-  const modal = h("div", `modal ${className}`);
+  const modal = h("div", `modal ${className}`, { tabIndex: -1 });
+  const giveFocusBack = keepFocus();
   const bar = h("div", "modal-titlebar");
   const closeBtn = h("button", "icon-btn", { innerHTML: uiIcon("close", 14) });
   bar.append(h("span", "", { textContent: title }), closeBtn);
   modal.append(bar);
   backdrop.append(modal);
   document.body.append(backdrop);
+  modal.focus({ preventScroll: true }); // else keys still go to the terminal behind it
 
   let open = true;
   const close = () => {
@@ -25,6 +28,7 @@ export function openModal(
     open = false;
     window.removeEventListener("keydown", onKey, capture);
     backdrop.remove();
+    giveFocusBack();
     onClose?.();
   };
   const onKey = (e: KeyboardEvent) => {

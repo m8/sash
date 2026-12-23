@@ -7,6 +7,7 @@ import { escapeHtml } from "./html";
 import { fileTypeIcon, uiIcon, type UiIconName } from "./icons";
 import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
+import { keepFocus } from "./focus";
 import { showToast } from "./dialogs";
 import { logger } from "../log";
 import { keyLabel } from "./keymap";
@@ -623,6 +624,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   const rootMachine = sp.machine;
   const cacheKey = `${rootMachine ?? "local"}:${rootCwd}`;
 
+  const giveFocusBack = keepFocus();
   const backdrop = h("div", "modal-backdrop quick-open-backdrop");
 
   const modal = h("div", "modal quick-open-modal");
@@ -649,6 +651,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
 
   let closed = false;
   let selectedIdx = 0;
+  let mouseAt: { x: number; y: number } | null = null;
   let visibleItems: PaletteItem[] = [];
   let spaceFiles: string[] = fileListCache.get(cacheKey)?.files ?? [];
   let loadingFiles = spaceFiles.length === 0;
@@ -690,7 +693,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   const repoSt = store.state.spaceStatus[sp.id];
   if (repoSt?.files) {
     for (const ch of repoSt.files) {
-      if (ch.path) gitDirtyMap.set(ch.path, ch.status || "M");
+      if (ch.path && !ch.path.endsWith("/")) gitDirtyMap.set(ch.path, ch.status || "M");
     }
   }
 
@@ -713,6 +716,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
     liveTimer = null;
     window.removeEventListener("keydown", onKey, true);
     backdrop.remove();
+    giveFocusBack();
     if (activeClose === close) {
       activeClose = null;
       activeInput = null;
@@ -950,8 +954,11 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
         ${item.badge ? `<span class="${badgeCls}">${escapeHtml(item.badge)}</span>` : ""}
         ${item.shortcut ? `<kbd class="qo-kbd">${escapeHtml(item.shortcut)}</kbd>` : ""}
       `;
-      row.onmouseenter = () => {
-        if (selectedIdx === idx) return;
+      // Not "enter": a list drawn under a resting mouse would take the selection from the best result.
+      row.onmousemove = (e) => {
+        const moved = mouseAt !== null && (mouseAt.x !== e.clientX || mouseAt.y !== e.clientY);
+        mouseAt = { x: e.clientX, y: e.clientY };
+        if (!moved || selectedIdx === idx) return;
         const prev = list.children[selectedIdx];
         if (prev) prev.classList.remove("selected");
         selectedIdx = idx;

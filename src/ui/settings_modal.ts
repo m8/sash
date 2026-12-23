@@ -15,6 +15,7 @@ import { mountDiagnosticsTab } from "./diagnostics_tab";
 import { escapeHtml } from "./html";
 import { uiIcon } from "./icons";
 import { h } from "./dom";
+import { keepFocus } from "./focus";
 import { createMenu } from "./menu";
 import {
   chordLabel,
@@ -104,13 +105,15 @@ export function toggleSettingsModal(
   };
 
   const backdrop = h("div", "modal-backdrop");
-  const modal = h("div", "modal settings-modal");
+  const modal = h("div", "modal settings-modal", { tabIndex: -1 });
+  const giveFocusBack = keepFocus();
   const nav = h("div", "settings-nav");
   const content = h("div", "settings-content");
   const closeBtn = h("button", "icon-btn settings-close", { innerHTML: uiIcon("close", 14), title: "Close (Esc)" });
   modal.append(nav, content, closeBtn);
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
+  modal.focus({ preventScroll: true }); // else keys still go to the terminal behind it
   activeModal = backdrop;
 
   let cleanupDiagnostics: (() => void) | null = null;
@@ -130,6 +133,7 @@ export function toggleSettingsModal(
     unsubSettings();
     unsubExt();
     backdrop.remove();
+    giveFocusBack();
     if (activeModal === backdrop) {
       activeModal = null;
       activeClose = null;
@@ -139,6 +143,7 @@ export function toggleSettingsModal(
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || isRecordingKeys()) return;
+    if ([...document.querySelectorAll(".modal-backdrop")].pop() !== backdrop) return; // a question on top closes first
     e.preventDefault();
     e.stopPropagation();
     if (menu) closeMenu();

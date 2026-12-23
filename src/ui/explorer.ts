@@ -10,7 +10,7 @@ import {
   type RepoStatus,
   type SearchHit,
 } from "../api";
-import { store } from "../store";
+import { STAGED, store } from "../store";
 import { settings, type ExplorerSort } from "../settings";
 import { confirmDialog, promptDialog, showToast } from "./dialogs";
 import { escapeHtml } from "./html";
@@ -21,6 +21,9 @@ import { pressGuard } from "./press_guard";
 import { THEME } from "../theme";
 import { h } from "./dom";
 import { createMenu } from "./menu";
+import { errorText } from "./error_text";
+import { leaveField } from "./focus";
+import { guardUnsaved } from "./unsaved_guard";
 
 export interface ExplorerCallbacks {
   /** Opens the edit dialog of the active Space (used when its folder is missing). */
@@ -148,6 +151,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   let repoStatus: RepoStatus = { branch: "", ahead: 0, behind: 0, is_jj: false, files: [] };
   let repoCommits: RepoCommit[] = [];
   let discoveredRepos: DiscoveredRepo[] = [];
+  /** The search for repositories in this folder has ended. */
+  let reposKnown = false;
   const selectedRepoBySpace = new Map<string, string>();
   let activeRepoCwd = "";
 
@@ -180,6 +185,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   };
 
   const restoreSpaceSnapshot = (key: string, spaceId: string, cwd: string) => {
+    reposKnown = false;
     const snap = spaceSnapshots.get(key);
     if (snap) {
       dirCache = new Map(snap.dirCache);
@@ -232,10 +238,6 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     contextMenu = null;
   };
   window.addEventListener("click", closeMenu);
-  // No browser menu (Back, Reload) in this panel: a row either has its own menu or none.
-  el.addEventListener("contextmenu", (e) => {
-    if (!(e.target as HTMLElement).closest("input, textarea")) e.preventDefault();
-  });
 
   const startInlineCreate = async (parentDir: string, isDir: boolean) => {
     const norm = parentDir.replace(/\/+$/, "") || "/";
@@ -394,7 +396,11 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           danger: true,
         });
         if (!ok) return;
-        await api.fileDelete(targetPath, targetMachine);
+        try {
+          await api.fileDelete(targetPath, targetMachine);
+        } catch (err) {
+          showToast(`Delete failed: ${errorText(err)}`, "error");
+        }
         await refreshAll();
       },
       { danger: true },
@@ -593,6 +599,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           .then((repos) => {
             if (gen !== rootGen) return;
             discoveredRepos = repos;
+            reposKnown = true;
             const saved = selectedRepoBySpace.get(reqSpaceId);
             const nextActive =
               saved && repos.some((r) => r.path === saved)
@@ -876,8 +883,12 @@ export function createExplorer(cbs: ExplorerCallbacks) {
             async (next) => {
               if (!next || next === name) return renderFiles();
               const nextFull = dir === "/" ? `/${next}` : `${dir}/${next}`;
+              const machine = currentMachine;
+              // Its tabs follow the new name with a fresh viewer, so unsaved text is saved or dropped first.
+              if (!(await guardUnsaved(store.docsUnder(machine, full), () => {}))) return renderFiles();
               try {
-                await api.fileRename(full, nextFull, currentMachine);
+                await api.fileRename(full, nextFull, machine);
+                store.renameDocs(machine, full, nextFull);
                 selectedPath = nextFull;
                 selectedIsDir = isDir;
                 await refreshAll();
@@ -1012,11 +1023,15 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     body.appendChild(list);
   };
 
+  const searchField = () => body.querySelector<HTMLInputElement>(".search-box input");
   const renderSearch = () => {
+    // A redraw keeps the text and the keyboard of the field, and never takes the keyboard by itself.
+    const old = searchField();
+    const typing = old && document.activeElement === old ? { text: old.value, from: old.selectionStart, to: old.selectionEnd } : null;
     body.innerHTML = "";
     const box = h("div", "search-box");
 
-    const input = h("input", "", { type: "text", placeholder: "Search text (Enter)…", value: searchQuery });
+    const input = h("input", "", { type: "text", placeholder: "Search text (Enter)…", value: typing?.text ?? searchQuery });
 
     const run = async () => {
       searchQuery = input.value.trim();
@@ -1046,11 +1061,25 @@ export function createExplorer(cbs: ExplorerCallbacks) {
 
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") run();
+      if (e.key === "Escape") leaveField(input);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        list.querySelector<HTMLElement>(".search-hit")?.focus();
+      }
     });
     box.appendChild(input);
     body.appendChild(box);
 
     const list = h("div", "tree-list");
+    list.onkeydown = (e) => {
+      const at = document.activeElement as HTMLElement;
+      const to = e.key === "ArrowDown" ? at.nextElementSibling : e.key === "ArrowUp" ? (at.previousElementSibling ?? input) : null;
+      if (to) (to as HTMLElement).focus();
+      else if (e.key === "Enter") at.click();
+      else if (e.key === "Escape") leaveField(at);
+      else return;
+      e.preventDefault();
+    };
 
     if (searching) {
       list.innerHTML = `<div class="tree-row"><span class="meta">Searching…</span></div>`;
@@ -1058,7 +1087,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       list.innerHTML = `<div class="tree-row"><span class="meta">No matches</span></div>`;
     } else {
       for (const hit of searchHits) {
-        const row = h("div", "search-hit");
+        const row = h("div", "search-hit", { tabIndex: -1 });
         row.innerHTML = `
           <div class="search-hit-file">${escapeHtml(hit.path)}<span class="meta">:${hit.line}</span></div>
           <div class="search-hit-text"></div>
@@ -1076,7 +1105,10 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       }
     }
     body.appendChild(list);
-    requestAnimationFrame(() => input.focus());
+    if (typing) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(typing.from, typing.to);
+    }
   };
 
   const splitRelPath = (rel: string): { name: string; dir: string } => {
@@ -1167,8 +1199,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       vcsMsg = await work();
       await refreshStatus();
     } catch (err) {
-      vcsMsg = String(err);
+      vcsMsg = errorText(err);
       vcsMsgErr = true;
+      await refreshStatus(); // a failed hook leaves the files staged
     } finally {
       vcsBusy = false;
       renderVcs();
@@ -1176,6 +1209,11 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   };
 
   const drawVcs = () => {
+    // It also draws by itself while an agent works: keep the message field and the scroll places.
+    const oldMsg = body.querySelector<HTMLTextAreaElement>(".vcs-commit-input");
+    const typing = oldMsg && document.activeElement === oldMsg ? { from: oldMsg.selectionStart, to: oldMsg.selectionEnd } : null;
+    const msgHeight = oldMsg?.style.height ?? "";
+    const scrolled = [".vcs-changes-scroll", ".vcs-graph-pane"].map((s) => [s, body.querySelector(s)?.scrollTop ?? 0] as const);
     body.innerHTML = "";
     const repoCwd = activeRepoCwd || currentCwd;
     const activeRepo = getActiveRepo();
@@ -1212,6 +1250,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       title: "Refresh Source Control & Repositories",
     });
     refreshBtn.onclick = () => {
+      expandedCommits.clear();
       commitFilesCache.clear();
       refreshStatus(rootGen, true).then(renderVcs);
     };
@@ -1272,6 +1311,14 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       body.appendChild(repoSec);
     }
 
+    if (reposKnown && discoveredRepos.length === 0 && !repoStatus.branch && !repoStatus.is_jj && repoStatus.files.length === 0) {
+      title.textContent = "SOURCE CONTROL";
+      pullBtn.remove();
+      pushBtn.remove();
+      body.appendChild(h("div", "vcs-clean", { textContent: "This folder is not a git repository." }));
+      return;
+    }
+
     // Commit box (exact VS Code style)
     const stagedFiles = repoStatus.files.filter((f) => f.staged);
     const unstagedFiles = repoStatus.files.filter((f) => !f.staged);
@@ -1295,24 +1342,42 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const doCommit = async () => {
       const msg = commitDraft.trim();
       if (!msg || vcsBusy) return;
-      const stageAll = !repoStatus.is_jj && stagedFiles.length === 0;
-      if (stageAll) {
-        if (changedFiles.length === 0) {
-          vcsMsg = untrackedCount ? "Nothing to commit. Stage the new files you want with +." : "Nothing to commit";
+      const gen = rootGen;
+      const machine = currentMachine;
+      if (!(await guardUnsaved(store.docsUnder(machine, repoCwd), () => {}))) return;
+      /** What a commit takes now. An agent may have changed more files since the list was drawn. */
+      const look = async () => {
+        await refreshStatus(gen);
+        const staged = repoStatus.files.some((f) => f.staged);
+        const { tracked, untracked } = groupChanges(repoStatus.files.filter((f) => !f.staged));
+        return { all: !repoStatus.is_jj && !staged, changed: tracked.map((f) => f.path).sort(), fresh: untracked.reduce((n, g) => n + g.files.length, 0) };
+      };
+      let now = await look();
+      while (now.all) {
+        if (gen !== rootGen) return;
+        renderVcs();
+        const { changed, fresh } = now;
+        if (changed.length === 0) {
+          vcsMsg = fresh ? "Nothing to commit. Stage the new files you want with +." : "Nothing to commit";
           vcsMsgErr = true;
           return renderVcs();
         }
         const ok = await confirmDialog({
           title: "Commit all changes",
-          message: `Commit ${changedFiles.length} changed file${changedFiles.length === 1 ? "" : "s"}${repoScope}?`,
-          detail: untrackedCount ? `${untrackedCount} new file${untrackedCount === 1 ? " stays" : "s stay"} out. Stage a new file with + to include it.` : undefined,
+          message: `Commit ${changed.length} changed file${changed.length === 1 ? "" : "s"}${repoScope}?`,
+          detail: fresh ? `${fresh} new file${fresh === 1 ? " stays" : "s stay"} out. Stage a new file with + to include it.` : undefined,
           confirmLabel: "Commit",
         });
         if (!ok) return;
+        now = await look();
+        if (now.changed.join("\n") === changed.join("\n")) break; // else ask again with the new count
       }
+      if (gen !== rootGen) return;
+      const stageAll = now.all;
       await runVcs("Committing…", async () => {
-        await api.repoCommit(repoCwd, msg, stageAll, currentMachine);
+        await api.repoCommit(repoCwd, msg, stageAll, machine);
         commitDraft = "";
+        expandedCommits.clear();
         commitFilesCache.clear();
         return "Committed";
       });
@@ -1323,6 +1388,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         e.preventDefault();
         doCommit();
       }
+      if (e.key === "Escape") leaveField(textarea);
     });
 
     const commitBtn = h("button", "btn primary vcs-commit-btn", {
@@ -1544,14 +1610,14 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           }
         }
         cbs.onOpenDiff(repoCwd, f.path, currentMachine, {
-          rev: opts.rev,
+          rev: opts.rev ?? (opts.staged ? STAGED : undefined),
           isJj: repoStatus.is_jj,
           preview: settings.value.previewTabs,
         });
       };
       row.ondblclick = () =>
         cbs.onOpenDiff(repoCwd, f.path, currentMachine, {
-          rev: opts.rev,
+          rev: opts.rev ?? (opts.staged ? STAGED : undefined),
           isJj: repoStatus.is_jj,
           preview: false,
         });
@@ -1825,6 +1891,12 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     );
 
     body.append(changesScroll, vcsSplitter, graphPane);
+    for (const [s, top] of scrolled) if (top) body.querySelector(s)!.scrollTop = top;
+    if (msgHeight) textarea.style.height = msgHeight;
+    if (typing) {
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(typing.from, typing.to);
+    }
   };
 
   const renderBody = () => {
@@ -1925,10 +1997,16 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       .catch(() => {});
   }
 
+  let seenStatus: RepoStatus | undefined;
+  let lastShown = { view: "", mode: null as string | null };
   const render = () => {
     const view = store.activeView();
     const viewMode = view?.explorerMode ?? null;
     el.classList.toggle("collapsed", !viewMode);
+    // The user opened the search panel, not only another View that has it open.
+    const opened = viewMode === "search" && lastShown.mode !== "search" && lastShown.view === view?.id;
+    lastShown = { view: view?.id ?? "", mode: viewMode };
+    if (opened) requestAnimationFrame(() => searchField()?.focus());
 
     const sp = store.activeSpace();
     const root = resolveSpaceRoot();
@@ -1940,6 +2018,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       lastRootKey = key;
       rootGen++;
       searchGen++;
+      searchField()?.blur(); // the keyboard goes to the pane of the other Space
+      seenStatus = undefined;
       restoreSpaceSnapshot(key, sp.id, normCwd);
       expandedCommits.clear();
       commitFilesCache.clear();
@@ -1959,11 +2039,15 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const storeSt = store.state.spaceStatus[sp.id];
     if (
       storeSt &&
-      discoveredRepos.length <= 1 &&
-      (storeSt.branch !== repoStatus.branch || storeSt.files.length !== repoStatus.files.length)
+      storeSt !== seenStatus && // the store replaces it only when something changed
+      discoveredRepos.length <= 1
     ) {
-      repoStatus = { ...storeSt };
-      updateFooter();
+      seenStatus = storeSt;
+      if (JSON.stringify(storeSt) !== JSON.stringify(repoStatus)) {
+        repoStatus = { ...storeSt };
+        updateFooter();
+        if (viewMode === mode && mode !== "search" && !inlineEdit) renderBody();
+      }
     }
 
     if (viewMode && viewMode !== mode) {
@@ -1990,7 +2074,30 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     }
   };
 
-  return { el, render, refresh: refreshAll };
+  let polling = false;
+  let nextPoll = 0;
+  /** Agents change files all the time: looks again while the panel is open, and draws only a change. */
+  const poll = async () => {
+    if (el.classList.contains("collapsed") || mode === "search" || polling || vcsBusy || inlineEdit || rootLoading) return;
+    if (Date.now() < nextPoll) return;
+    const gen = rootGen;
+    const start = Date.now();
+    const dirs = [currentCwd, ...expanded];
+    const shown = () => JSON.stringify([repoStatus, mode === "vcs" ? repoCommits : dirs.map((d) => dirCache.get(d))]);
+    const before = shown();
+    polling = true;
+    try {
+      const files = mode === "files" ? [loadDir(currentCwd, gen), loadDirs(dirs.slice(1), gen)] : [];
+      await Promise.all([refreshStatus(gen), ...files]);
+      if (gen === rootGen && !vcsBusy && !inlineEdit && shown() !== before) renderBody();
+    } finally {
+      polling = false;
+      // A slow machine or a huge repository is asked less often. So is jj: looking writes to its repository.
+      nextPoll = Date.now() + Math.max((Date.now() - start) * 10, repoStatus.is_jj ? 25_000 : 0);
+    }
+  };
+
+  return { el, render, refresh: refreshAll, poll };
 }
 
 /**

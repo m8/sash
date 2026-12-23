@@ -1,4 +1,5 @@
 import { h } from "./dom";
+import { errorText } from "./error_text";
 import { openModal } from "./modal";
 
 /** A dialog with a Cancel button and more buttons. Resolves with `cancelled` when it is closed. */
@@ -104,7 +105,7 @@ export function showToast(message: string, kind: "info" | "error" = "info") {
     toastHost.className = "toast-host";
     document.body.appendChild(toastHost);
   }
-  const el = h("div", `toast-item${kind === "error" ? " err" : ""}`, { textContent: message });
+  const el = h("div", `toast-item${kind === "error" ? " err" : ""}`, { textContent: errorText(message) });
   toastHost.appendChild(el);
   window.setTimeout(() => {
     el.classList.add("fade");

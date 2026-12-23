@@ -10,7 +10,9 @@ import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { isMissingFile, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
-import { trackDoc } from "./unsaved";
+import { markTab, trackDoc } from "./unsaved";
+import { errorText, fileErrorText } from "../ui/error_text";
+import { REPO_CHANGED, STAGED } from "../store";
 import { settings } from "../settings";
 import { h } from "../ui/dom";
 
@@ -31,6 +33,8 @@ export function registerDiffPane() {
       const machine = (pane.props.machine as string | null) ?? null;
       const rev = String(pane.props.rev ?? "");
       const isJj = Boolean(pane.props.isJj);
+      const isStaged = rev === STAGED;
+      /** Read-only: a commit, or the staged content. */
       const isCommitDiff = rev.length > 0;
 
       const wrap = h("div", "editor-pane");
@@ -39,7 +43,7 @@ export function registerDiffPane() {
 
       const status = h("span", "editor-status");
       status.textContent = isCommitDiff
-        ? `${relPath} (${rev.slice(0, 8)})`
+        ? `${relPath} (${isStaged ? "staged" : rev.slice(0, 8)})`
         : `${relPath} (Working Tree)`;
 
       const spacer = document.createElement("div");
@@ -109,6 +113,9 @@ export function registerDiffPane() {
       let saving = false;
       /** True when the last load worked and nothing is loading now. */
       let ready = false;
+      let loading = false;
+      let loadFailed = false;
+      let shown = true;
       let disposed = false;
 
       const jumpChange = (delta: 1 | -1) => {
@@ -139,7 +146,9 @@ export function registerDiffPane() {
 
       const updateDirty = () => {
         if (isCommitDiff || filling) return;
+        const was = dirty;
         dirty = modModel.getValue() !== savedText;
+        if (dirty !== was) markTab(pane.id, dirty);
         if (dirty) _ctx.pinSelf?.();
         saveBtn.disabled = !dirty || saving;
         saveBtn.textContent = saving ? "Saving…" : dirty ? "Save ●" : "Saved";
@@ -147,7 +156,7 @@ export function registerDiffPane() {
 
       const showPath = () => {
         status.textContent = isCommitDiff
-          ? `${rev.slice(0, 8)} · ${relPath}`
+          ? `${isStaged ? "Staged" : rev.slice(0, 8)} · ${relPath}`
           : machine
             ? `${machine}:${relPath}`
             : relPath;
@@ -156,14 +165,15 @@ export function registerDiffPane() {
 
       const loadDiff = async () => {
         ready = false;
-        showPath();
+        loading = true;
+        if (!loadFailed) showPath(); // a retry keeps the reason on the screen until it works
         try {
           let orig = "";
           let cur = "";
           let deleted = false;
           // A failed read is an error, never an empty side: that would show a false full add or delete.
           if (isCommitDiff) {
-            const parentRev = isJj ? `${rev}-` : `${rev}^`;
+            const parentRev = isStaged ? "HEAD" : isJj ? `${rev}-` : `${rev}^`;
             [orig, cur] = await Promise.all([
               api.repoFileAt(cwd, parentRev, relPath, machine),
               api.repoFileAt(cwd, rev, relPath, machine),
@@ -187,6 +197,8 @@ export function registerDiffPane() {
           savedText = modModel.getValue();
           if (!isCommitDiff) diffEditor.getModifiedEditor().updateOptions({ readOnly: deleted });
           ready = true;
+          if (loadFailed) showPath();
+          loadFailed = false;
           updateDirty();
           requestAnimationFrame(() => {
             if (disposed) return;
@@ -198,15 +210,37 @@ export function registerDiffPane() {
           });
         } catch (err) {
           if (!disposed) {
-            status.textContent = `Diff error: ${String(err)}`;
+            loadFailed = true;
+            status.textContent = `No diff: ${fileErrorText(err)}`;
+            status.title = errorText(err);
             status.style.color = "var(--red)";
             if (!isCommitDiff) {
               diffEditor.getModifiedEditor().updateOptions({ readOnly: true });
               saveBtn.disabled = true;
             }
           }
+        } finally {
+          loading = false;
         }
       };
+
+      /** A commit changes the left side (and staging changes a staged diff) while the diff is open. */
+      const refreshBase = async () => {
+        if (disposed || !ready || !shown || (isCommitDiff && !isStaged)) return;
+        try {
+          const [orig, cur] = await Promise.all([
+            isStaged ? api.repoFileAt(cwd, "HEAD", relPath, machine) : api.repoOriginalFile(cwd, relPath, machine),
+            isStaged ? api.repoFileAt(cwd, STAGED, relPath, machine) : null,
+          ]);
+          if (disposed || !ready) return;
+          updateModelText(origModel, orig);
+          if (cur !== null) updateModelText(modModel, cur);
+        } catch {
+          // Offline: the next change or the next look at the tab tries again.
+        }
+      };
+      const onRepoChanged = () => void refreshBase();
+      window.addEventListener(REPO_CHANGED, onRepoChanged);
 
       const disk = isCommitDiff
         ? null
@@ -229,6 +263,9 @@ export function registerDiffPane() {
               status.textContent = "Changed on disk. Your unsaved text is kept; saving will ask first.";
               status.style.color = "var(--yellow)";
             },
+            retry: () => {
+              if (machine && loadFailed && !loading) void loadDiff();
+            },
           });
 
       const save = async (): Promise<boolean> => {
@@ -247,7 +284,8 @@ export function registerDiffPane() {
           return true;
         } catch (err) {
           if (!disposed) {
-            status.textContent = `Save failed: ${String(err)}`;
+            status.textContent = `Not saved: ${fileErrorText(err)}`;
+            status.title = errorText(err);
             status.style.color = "var(--red)";
           }
           return false;
@@ -289,8 +327,13 @@ export function registerDiffPane() {
       return {
         focus: () => diffEditor.getModifiedEditor().focus(),
         resize: () => fitDiff(diffEditor, host),
-        setVisible: (v) => disk?.setVisible(v),
+        setVisible: (v) => {
+          disk?.setVisible(v);
+          if (v && !shown) window.setTimeout(refreshBase, 0);
+          shown = v;
+        },
         dispose: () => {
+          window.removeEventListener(REPO_CHANGED, onRepoChanged);
           disposed = true;
           disk?.dispose();
           untrack();

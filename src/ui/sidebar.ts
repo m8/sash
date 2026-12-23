@@ -637,7 +637,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
           seenTurns[term.address] = want;
           seenDirty = true;
         }
-      } else if (activeViewAddrs.has(term.address)) {
+      } else if (activeViewAddrs.has(term.address) && (document.hasFocus() || seenTurns[term.address] === undefined)) {
         if (seenTurns[term.address] !== turn) {
           seenTurns[term.address] = turn;
           seenDirty = true;
@@ -657,7 +657,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
               .catch(() => {});
           }
           if (settings.value.soundOnAgentAttention) playAttentionChime("blocked");
-        } else if (curSt === "done" && !activeViewAddrs.has(term.address)) {
+        } else if (curSt === "done") {
           if (settings.value.notifyOnAgentAttention) {
             api
               .notifyDesktop(`Agent finished (${spName})`, cleanAgentTitle(term.title, agentShortName(term.agent)) || term.address)

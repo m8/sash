@@ -7,7 +7,7 @@ import { settings } from "../settings";
 import { store } from "../store";
 import { promptDialog } from "./dialogs";
 import { escapeHtml } from "./html";
-import { h } from "./dom";
+import { h, isEditorBody, isTextField } from "./dom";
 import { openModal } from "./modal";
 import { chordLabel, chordOf, commandForEvent, isRecordingKeys, keysOf, KEY_COMMANDS, normalizeChord } from "./keymap";
 
@@ -159,7 +159,6 @@ export function toggleShortcutsModal() {
     onClose: () => {
       activeHelpClose = null;
     },
-    capture: false,
   });
   activeHelpClose = close;
 
@@ -210,17 +209,6 @@ export function toggleShortcutsModal() {
   }
 
   modal.append(body);
-}
-
-/** The text area of a Monaco editor, not its find or rename input. */
-function isEditorBody(el: HTMLElement | null): boolean {
-  return Boolean(el?.closest(".monaco-editor")) && !el?.closest(".find-widget, .monaco-inputbox, .rename-box");
-}
-
-/** True for a text field that must not lose the keyboard. Terminals and editors are panes: focus may leave them. */
-export function isTextField(el: HTMLElement | null): boolean {
-  if (!el || el.classList.contains("xterm-helper-textarea") || isEditorBody(el)) return false;
-  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || Boolean(el.isContentEditable);
 }
 
 /**
@@ -277,7 +265,9 @@ export function installShortcuts(actions: ShortcutActions) {
       if (inModal && !isPaletteCmd) return;
 
       const inTextField = isTextField(target);
-      if (inTextField && !isPaletteCmd && cmd !== "app.reload") {
+      // The search and commit fields of the side panels keep the keys that go to another place.
+      const leavesPanel = Boolean(target?.closest(".explorer")) && /^(explorer|space|view|agent|layout)\b/.test(cmd ?? "") && cmd !== "view.rename";
+      if (inTextField && !isPaletteCmd && cmd !== "app.reload" && !leavesPanel) {
         return;
       }
 
@@ -378,7 +368,10 @@ export function installShortcuts(actions: ShortcutActions) {
       } else if (cmd === "explorer.files") {
         store.toggleExplorer("files");
       } else if (cmd === "explorer.search") {
-        store.toggleExplorer("search");
+        // Open, but the keyboard is elsewhere: go to its field instead of closing it.
+        const field = document.querySelector<HTMLElement>(".explorer .search-box input");
+        if (field && store.activeView()?.explorerMode === "search" && document.activeElement !== field) field.focus();
+        else store.toggleExplorer("search");
       } else if (cmd === "explorer.vcs") {
         store.toggleExplorer("vcs");
       } else if (cmd === "app.quick_open") {
