@@ -17,6 +17,8 @@ export interface PaneContext {
   getCwd?: () => string | null;
   /** Opens a terminal in peek, from its full address. False when no such terminal is live. */
   peekTerminal?: (address: string) => boolean;
+  /** Free room in the pane's title bar, for an extension pane that puts its tabs there. */
+  titleBar?: HTMLElement;
   closeSelf: () => void;
   /** Start the pane's program again in a new terminal that takes this pane's place. */
   restartSelf?: () => void;

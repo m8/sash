@@ -532,11 +532,11 @@ function buildAgentItems(onOpen: (term: HcTerminal) => void): PaletteItem[] {
       return {
         id: `term:${term.address}`,
         label: space?.name ?? term.cwd?.split("/").pop() ?? term.address,
-        detail: [kind, machine ?? "this computer", term.title || term.cwd || "", term.address].filter(Boolean).join(" · "),
+        detail: [term.name, kind, machine ?? "this computer", term.title || term.cwd || "", term.address].filter(Boolean).join(" · "),
         badge: state,
         badgeTone: state === "working" || state === "blocked" ? "accent" : "muted",
         iconHtml: uiIcon(agent ? "agent" : "terminal", 14),
-        searchKey: `${space?.name ?? ""} ${kind} ${machine ?? "local"} ${term.title ?? ""} ${term.cwd ?? ""} ${state} ${term.address}`,
+        searchKey: `${space?.name ?? ""} ${term.name ?? ""} ${kind} ${machine ?? "local"} ${term.title ?? ""} ${term.cwd ?? ""} ${state} ${term.address}`,
         run: () => onOpen(term),
       } satisfies PaletteItem;
     });

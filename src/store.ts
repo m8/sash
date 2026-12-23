@@ -1,3 +1,4 @@
+import { helpersOf, HELPERS_PANE, isHelpersPane } from "./panes/helpers";
 import { unsavedDocs } from "./panes/unsaved";
 import {
   agentShortName,
@@ -48,6 +49,8 @@ export type PaneModel =
       agent?: string | null;
       /** Shown as its title bar only (when it is stacked above or below another pane). */
       folded?: boolean;
+      /** The agents it started that already had their pane below: a closed pane stays closed for them. */
+      helpersSeen?: string[];
     }
   | {
       id: string;
@@ -55,7 +58,12 @@ export type PaneModel =
       pluginType: string;
       title: string;
       props: Record<string, unknown>;
+      /** As for a terminal. Only the pane of started agents uses it. */
+      folded?: boolean;
     };
+
+/** Whether the pane can shrink to its title bar. */
+export const canFold = (p: PaneModel): p is Exclude<PaneModel, { type: "docs" }> => p.type === "terminal" || isHelpersPane(p);
 
 export type LayoutNode =
   | { kind: "leaf"; paneId: string }
@@ -1628,6 +1636,7 @@ class Store {
           return;
         }
       }
+      if (this.showHelper(opts.address)) return;
     }
 
     const spaceId = opts.spaceId ?? this.state.activeSpaceId;
@@ -1797,17 +1806,22 @@ class Store {
     this.emit();
   }
 
-  /** Folds a terminal pane down to its title bar, or opens it again. */
+  /** Folds a terminal pane, or the pane of started agents, down to its title bar, or opens it again. */
   togglePaneFold(viewId: string, paneId: string) {
-    const pane = this.state.views.find((x) => x.id === viewId)?.panes[paneId];
-    if (pane?.type !== "terminal") return;
+    const view = this.state.views.find((x) => x.id === viewId);
+    const pane = view?.panes[paneId];
+    if (!view || !pane || !canFold(pane)) return;
     pane.folded = !pane.folded;
     // A View of title bars only would be an empty area: folding the last open pane opens another one.
-    const all = Object.values(this.state.views.find((x) => x.id === viewId)!.panes);
-    if (pane.folded && all.every((p) => p.type === "terminal" && p.folded)) {
+    const all = Object.values(view.panes);
+    if (pane.folded && all.every((p) => canFold(p) && p.folded)) {
       const other = all.find((p) => p.id !== paneId);
-      if (other?.type === "terminal") other.folded = false;
+      if (other && canFold(other)) other.folded = false;
       else pane.folded = false; // the only pane
+    }
+    // The keyboard goes back to the agent that started them.
+    if (pane.folded && isHelpersPane(pane) && view.activePaneId === paneId) {
+      view.activePaneId = all.find((p) => p.type === "terminal" && p.address === pane.props.parent)?.id ?? paneId;
     }
     this.emit();
   }
@@ -2024,6 +2038,81 @@ class Store {
       opts.ratio ?? 0.72,
     );
     this.showPane(view, paneId);
+  }
+
+  // --- Agents that an agent started: one pane with tabs below it (panes/helpers.ts) ---
+
+  /**
+   * Opens the pane, folded, when an agent started a new one, and closes it after the last one ended. The
+   * focus and the visible View stay as they are.
+   */
+  syncHelperPanes() {
+    const { terminals, views, machines } = this.state;
+    const reachable = (address: string) => {
+      const m = machineOf(address);
+      return !m || machines.some((x) => x.name === m && (x.state === "connected" || x.state === "online"));
+    };
+    const panes = views.flatMap((v) => Object.values(v.panes).map((p) => ({ v, p })));
+    let changed = false;
+    for (const { v, p } of panes) {
+      if (p.type !== "terminal" || !p.address) continue;
+      const parent = terminals.find((t) => t.address === p.address);
+      if (!parent || parent.state !== "live" || !isAgentTerminal(parent)) continue;
+      const now = helpersOf(p.address, terminals, views).map((t) => t.address);
+      if (!now.some((a) => !p.helpersSeen?.includes(a))) continue;
+      p.helpersSeen = now;
+      changed = true;
+      if (!panes.some((x) => isHelpersPane(x.p) && x.p.props.parent === p.address)) this.insertHelpersPane(v, p.id, p.address, true);
+    }
+    if (changed) this.emit();
+    for (const { v, p } of panes) {
+      if (!isHelpersPane(p)) continue;
+      const parent = String(p.props.parent);
+      if (!reachable(parent) || helpersOf(parent, terminals, views).length > 0) continue;
+      const parentPane = Object.values(v.panes).find((x) => x.type === "terminal" && x.address === parent);
+      if (parentPane && v.activePaneId === p.id) v.activePaneId = parentPane.id;
+      this.closePane(v.id, p.id);
+    }
+  }
+
+  private insertHelpersPane(view: ViewModel, belowPaneId: string, parent: string, fold = false): string {
+    const id = uid("pane");
+    const folded = fold && Object.values(view.panes).some((p) => !canFold(p) || !p.folded); // not title bars only
+    view.panes[id] = { id, type: "custom", pluginType: HELPERS_PANE, title: "Agents", props: { parent }, folded };
+    insertPane(view, belowPaneId, id, "col", "after", 0.6);
+    return id;
+  }
+
+  /** Opens the pane again that the user closed. */
+  openHelpersPane(viewId: string, belowPaneId: string) {
+    const view = this.state.views.find((v) => v.id === viewId);
+    const p = view?.panes[belowPaneId];
+    if (view && p?.type === "terminal" && p.address) this.showPane(view, this.insertHelpersPane(view, belowPaneId, p.address));
+  }
+
+  selectHelper(viewId: string, paneId: string, address: string) {
+    const v = this.state.views.find((x) => x.id === viewId);
+    const p = v?.panes[paneId];
+    if (!v || !p || !isHelpersPane(p)) return;
+    p.props.active = address;
+    p.folded = false;
+    v.activePaneId = paneId;
+    this.emit();
+  }
+
+  /** Goes to the tab of this agent. False when no helpers pane has it. */
+  showHelper(address: string): boolean {
+    for (const v of this.state.views) {
+      for (const p of Object.values(v.panes)) {
+        if (!isHelpersPane(p)) continue;
+        if (!helpersOf(String(p.props.parent), this.state.terminals, this.state.views).some((t) => t.address === address)) continue;
+        this.selectHelper(v.id, p.id, address);
+        if (v.zoomedPaneId !== p.id) v.zoomedPaneId = null;
+        this.selectView(v.id);
+        return true;
+      }
+    }
+    return false;
   }
 
   closeCustomPanesByPlugin(pluginType: string) {

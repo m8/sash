@@ -1,0 +1,160 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+import type { HcMachine, HcTerminal } from "../api";
+import { isHelpersPane, registerHelpersPane } from "../panes/helpers";
+import { getPanePlugin, registerPane, type PaneContext } from "../panes/registry";
+import { collectLeafIds, store } from "../store";
+import { viewStage } from "../ui/view_label";
+
+const agent = (address: string, parent: string | null = null, over: Partial<HcTerminal> = {}): HcTerminal => ({
+  address, parent, agent: "claude-code", state: "live", status: "working", ...over,
+});
+const up: HcMachine[] = [{ name: "box3", state: "connected" }];
+const tick = (terminals: HcTerminal[], machines = up) => {
+  store.setHcData(terminals, machines);
+  store.syncHelperPanes();
+};
+const view = () => store.activeView()!;
+const helperPane = () => Object.values(view().panes).find(isHelpersPane);
+let parentPane = "";
+
+beforeEach(() => {
+  store.setHcData([], up);
+  store.state.views = []; // the same addresses are used in each test
+  const sp = store.addSpace("atlas", "box3", `/home/dev/${Math.random()}`);
+  store.selectSpace(sp.id);
+  store.openTerminalPane({ title: "Claude", address: "box3/t1", machine: "box3", cwd: "/home/dev/atlas", isAgent: true });
+  parentPane = view().activePaneId!;
+});
+
+describe("the pane of started agents", () => {
+  const one = [agent("box3/t1"), agent("box3/t2", "box3/t1", { name: "review" })];
+
+  it("opens below the agent that started them, once, and leaves the focus", () => {
+    tick([agent("box3/t1")]);
+    expect(helperPane()).toBeUndefined();
+    tick(one);
+    expect(view().root).toMatchObject({ kind: "split", dir: "col", ratio: 0.6, a: { paneId: parentPane }, b: { paneId: helperPane()!.id } });
+    expect(view().activePaneId).toBe(parentPane);
+    tick([...one, agent("box3/t3", "box3/t2")]); // started by a started agent
+    expect(collectLeafIds(view().root)).toHaveLength(2);
+  });
+
+  it("opens folded, and a tab, the button or the menu opens it", () => {
+    tick(one);
+    const p = helperPane()!;
+    expect(p.folded).toBe(true);
+    store.selectHelper(view().id, p.id, "box3/t2");
+    expect(p.folded).toBe(false);
+    store.togglePaneFold(view().id, p.id);
+    expect(p.folded).toBe(true);
+    expect(view().activePaneId).toBe(parentPane); // the keyboard goes back
+    store.closePane(view().id, p.id);
+    store.openHelpersPane(view().id, parentPane);
+    expect(helperPane()!.folded).toBe(false);
+  });
+
+  it("does not leave a View of title bars only", () => {
+    const parent = view().panes[parentPane];
+    if (parent.type === "terminal") parent.folded = true;
+    tick(one);
+    expect(helperPane()!.folded).toBe(false);
+  });
+
+  it("does not open for a shell, nor for a program that is no agent", () => {
+    tick([agent("box3/t1"), agent("box3/t2", "box3/t1", { agent: "bash", status: null })]);
+    tick([agent("box3/t1", null, { agent: "zsh", status: null }), agent("box3/t3", "box3/t1")]);
+    expect(helperPane()).toBeUndefined();
+  });
+
+  it("stays closed until the agent starts a new one", () => {
+    tick(one);
+    store.closePane(view().id, helperPane()!.id);
+    tick(one);
+    expect(helperPane()).toBeUndefined();
+    tick([...one, agent("box3/t4", "box3/t1")]);
+    expect(helperPane()).toBeDefined();
+  });
+
+  it("closes after the last one ended, but not while the machine is away", () => {
+    tick(one);
+    tick([], [{ name: "box3", state: "unreachable" }]);
+    expect(helperPane()).toBeDefined();
+    store.focusPane(view().id, helperPane()!.id);
+    tick([agent("box3/t1")]);
+    expect(helperPane()).toBeUndefined();
+    expect(view().activePaneId).toBe(parentPane);
+  });
+
+  it("does not switch the View when it opens in another one", () => {
+    const first = view().id;
+    store.createView(view().spaceId, "View 2");
+    const second = view().id;
+    tick(one);
+    expect(view().id).toBe(second);
+    expect(Object.values(store.state.views.find((v) => v.id === first)!.panes).some(isHelpersPane)).toBe(true);
+  });
+
+  it("opening such an agent goes to its tab instead of a second pane", () => {
+    tick([...one, agent("box3/t3", "box3/t1")]);
+    store.openTerminalPane({ title: "Claude", address: "box3/t3", machine: "box3", cwd: null, isAgent: true });
+    expect(helperPane()!.props.active).toBe("box3/t3");
+    expect(view().activePaneId).toBe(helperPane()!.id);
+    expect(Object.keys(view().panes)).toHaveLength(2);
+  });
+
+  it("marks the View when a started agent waits for the user", () => {
+    const list = [agent("box3/t1"), agent("box3/t2", "box3/t1", { status: "blocked" })];
+    tick(list);
+    expect(viewStage(view(), list, () => false)).toBe("blocked");
+  });
+});
+
+describe("its tabs", () => {
+  it("connect only the tab in front, keep it when hidden, and free all in the end", () => {
+    const log: string[] = [];
+    registerPane({
+      type: "terminal",
+      label: "Terminal",
+      mount: (_el, p) => {
+        const a = String(p.props.address);
+        log.push(`mount ${a}`);
+        return { setVisible: (v) => log.push(`${v ? "show" : "hide"} ${a}`), dispose: () => log.push(`dispose ${a}`) };
+      },
+    });
+    registerHelpersPane();
+    const list = [agent("box3/t1"), agent("box3/t2", "box3/t1", { name: "review" }), agent("box3/t3", "box3/t1", { status: "done" })];
+    tick(list);
+    const p = helperPane()!;
+    const body = document.createElement("div");
+    const titleBar = document.createElement("span");
+    const inst = getPanePlugin("helpers")!.mount(
+      body, { id: p.id, type: "helpers", title: p.title, props: p.props },
+      { viewId: view().id, titleBar, openPdf: () => {}, closeSelf: () => {} } as PaneContext,
+    );
+    const tabs = () => [...titleBar.querySelectorAll<HTMLElement>(".helper-tab")];
+    expect(tabs().map((t) => t.textContent)).toEqual(["review", "box3/t3"]);
+    expect(titleBar.querySelector(".helper-dot.done")).not.toBeNull();
+    expect(log).toEqual([]); // folded: nothing is connected
+    store.togglePaneFold(view().id, p.id);
+    expect(log).toEqual(["mount box3/t2", "show box3/t2"]);
+
+    log.length = 0;
+    tabs()[1].click();
+    expect(log.filter((x) => x !== "show box3/t3")).toEqual(["mount box3/t3", "hide box3/t2"]);
+    expect(tabs()[1].classList.contains("active")).toBe(true);
+
+    log.length = 0;
+    tick([list[0], list[1]]); // t3 ended: back to the first tab
+    expect(log).toContain("dispose box3/t3");
+    expect(log.at(-1)).toBe("show box3/t2");
+    expect(body.children).toHaveLength(1);
+
+    log.length = 0;
+    inst.dispose();
+    store.setHcData([], up);
+    expect(log).toEqual(["dispose box3/t2"]);
+    expect(titleBar.children).toHaveLength(0);
+  });
+});

@@ -1,5 +1,6 @@
 import { agentShortName, basename, isAgentTerminal, type HcTerminal } from "../api";
 import { collectLeafIds, store, type PaneModel, type ViewModel } from "../store";
+import { isHelpersPane, paneAddresses } from "../panes/helpers";
 import { fileTypeIcon, uiIcon } from "./icons";
 import { cleanAgentTitle } from "./sidebar";
 
@@ -58,7 +59,7 @@ export function viewIcon(v: ViewModel, terminals: HcTerminal[] = store.state.ter
   const p = leadPane(v, terminals);
   const doc = p && openDoc(p);
   if (doc) return fileTypeIcon(doc.title, false);
-  if (p?.type === "custom") return uiIcon("puzzle", 16);
+  if (p?.type === "custom") return uiIcon(isHelpersPane(p) ? "agent" : "puzzle", 16);
   return uiIcon(p && isAgentPane(p, terminals) ? "agent" : "terminal", 16);
 }
 
@@ -69,10 +70,9 @@ export function viewStage(
   isUnseen: (t: HcTerminal) => boolean,
 ): "blocked" | "working" | "done" | "" {
   const byAddr = new Map(terminals.map((t) => [t.address, t]));
-  const terms = Object.values(v.panes).flatMap((p) => {
-    const t = p.type === "terminal" && p.address ? byAddr.get(p.address) : undefined;
-    return t ? [t] : [];
-  });
+  const terms = Object.values(v.panes)
+    .flatMap((p) => paneAddresses(p, terminals, store.state.views))
+    .flatMap((a) => byAddr.get(a) ?? []);
   if (terms.some((t) => t.status === "blocked" || t.status === "error")) return "blocked";
   if (terms.some((t) => t.status === "working")) return "working";
   return terms.some(isUnseen) ? "done" : "";

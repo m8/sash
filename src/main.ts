@@ -10,6 +10,7 @@ import {
   type HcTerminal,
 } from "./api";
 import {
+  canFold,
   collectLeafIds,
   columnWidths,
   layoutColumns,
@@ -21,6 +22,7 @@ import {
   type SpaceModel,
   type ViewModel,
 } from "./store";
+import { HELPERS_PANE, helpersOf, isHelpersPane, registerHelpersPane } from "./panes/helpers";
 import { getPanePlugin, registerLazyPane, subscribePanes, type PaneInstance } from "./panes/registry";
 import { registerTerminalPane } from "./panes/terminal";
 import { registerImagePane } from "./panes/image";
@@ -65,6 +67,7 @@ import { h } from "./ui/dom";
 import { createMenu } from "./ui/menu";
 
 registerTerminalPane();
+registerHelpersPane();
 registerImagePane();
 const preloadEditor = registerLazyPane("editor", "Editor", async () => {
   const m = await import("./panes/editor");
@@ -657,12 +660,19 @@ async function main() {
     });
 
   // --- Column 1: Herdr-style Spaces + Agents rail ---
-  const peekTerminal = (term: HcTerminal) =>
+  const peekTerminal = (term: HcTerminal) => {
+    if (store.showHelper(term.address)) return;
     openPeekModal(term, {
       onKeep: keepAgentAsTab,
       onInterrupt: interruptAgent,
       onKill: (t) => killSession(t, false),
     });
+  };
+  const peekAddress = (address: string): boolean => {
+    const t = store.state.terminals.find((x) => x.address === address && x.state === "live");
+    if (t) peekTerminal(t);
+    return Boolean(t);
+  };
 
   const sidebar = createSidebar({
     onNewSpace: openNewSpaceDialog,
@@ -1340,7 +1350,7 @@ async function main() {
     };
     const actions = h("div", "pane-actions");
     actions.append(
-      ...(pane.type === "terminal" ? [button("icon-btn pane-act pane-fold-btn", uiIcon("minus", 13), "Fold to the title bar, or open again", fold)] : []),
+      ...(canFold(pane) ? [button("icon-btn pane-act pane-fold-btn", uiIcon("minus", 13), "Fold to the title bar", fold)] : []),
       button("icon-btn pane-act", uiIcon("splitRight", 13), "Split right", split("row")),
       button("icon-btn pane-act", uiIcon("splitDown", 13), "Split down", split("col")),
       zoomBtn,
@@ -1396,6 +1406,11 @@ async function main() {
           },
         );
         add("Copy Address", () => api.clipboardWrite(pane.address!));
+        const { terminals, views } = store.state;
+        const shown = views.some((v) => Object.values(v.panes).some((p) => isHelpersPane(p) && p.props.parent === pane.address));
+        if (!shown && helpersOf(pane.address, terminals, views).length > 0) {
+          add("Show Started Agents", () => store.openHelpersPane(viewId, pane.id));
+        }
       }
       // Only when the shell works in another folder than its Space.
       const space = store.state.spaces.find((sp) => sp.id === store.state.views.find((v) => v.id === viewId)?.spaceId);
@@ -1444,11 +1459,7 @@ async function main() {
             },
             closeSelf: () => closePaneSmart(viewId, pane.id, false), // the shell ended by itself
             restartSelf: () => void restartPane(viewId, pane.id),
-            peekTerminal: (address) => {
-              const t = store.state.terminals.find((x) => x.address === address && x.state === "live");
-              if (t) peekTerminal(t);
-              return Boolean(t);
-            },
+            peekTerminal: peekAddress,
           },
         )
       : { dispose: () => {} };
@@ -1493,9 +1504,10 @@ async function main() {
       } catch {}
     }
 
-    const { frame, titleEl, zoomPill, zoomBtn, body } = createPaneFrame(viewId, pane, {
-      icon: "puzzle",
-      closeTitle: "Close pane",
+    const helpers = pane.pluginType === HELPERS_PANE;
+    const { frame, titleEl, zoomPill, subEl, zoomBtn, body } = createPaneFrame(viewId, pane, {
+      icon: helpers ? "agent" : "puzzle",
+      closeTitle: helpers ? "Close pane (the agents keep running)" : "Close pane",
       onClose: () => {
         store.rememberClosed(viewId, pane.id);
         store.closePane(viewId, pane.id);
@@ -1507,7 +1519,7 @@ async function main() {
       ? plugin.mount(
           body,
           { id: pane.id, type: pane.pluginType, title: pane.title, props: pane.props },
-          { viewId, openPdf, openFile, closeSelf: () => store.closePane(viewId, pane.id) },
+          { viewId, openPdf, openFile, peekTerminal: peekAddress, titleBar: subEl, closeSelf: () => store.closePane(viewId, pane.id) },
         )
       : {
           dispose: () => {},
@@ -1540,7 +1552,13 @@ async function main() {
     const { frame, titleEl, zoomPill, zoomBtn } = mounted;
     frame.classList.toggle("focused", view.activePaneId === pane.id);
     frame.classList.toggle("zoomed", isZoomed);
-    frame.classList.toggle("folded", pane.type === "terminal" && Boolean(pane.folded) && !isZoomed);
+    const folded = Boolean(pane.folded) && !isZoomed;
+    const foldBtn = frame.querySelector<HTMLElement>(".pane-fold-btn");
+    if (foldBtn && folded !== frame.classList.contains("folded")) {
+      foldBtn.innerHTML = uiIcon(folded ? "chevronUp" : "minus", 13);
+      foldBtn.title = folded ? "Open the pane again" : "Fold to the title bar";
+    }
+    frame.classList.toggle("folded", folded);
     titleEl.textContent = pane.title;
     zoomPill.style.display = isZoomed ? "inline-flex" : "none";
     if (isZoomed) zoomPill.innerHTML = `${uiIcon("unzoom", 11)}<span>Zoomed · ${totalPanes} panes</span>`;
@@ -1781,6 +1799,7 @@ async function main() {
   };
   let lastViewTabsSig = "";
   const renderViewsAndCanvas = () => {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const st = store.state;
     const spaceViews = store.viewsInSpace(st.activeSpaceId);
     const activeView = store.activeView();
@@ -2056,6 +2075,9 @@ async function main() {
         requestAnimationFrame(doFocus);
         window.setTimeout(doFocus, 30);
       }
+    } else if (focused && focused !== document.activeElement && canvasHost.contains(focused)) {
+      // The layout changed on its own, such as a pane for new agents: go on typing in the same place.
+      focused.focus({ preventScroll: true });
     }
   };
 
@@ -2278,6 +2300,7 @@ async function main() {
         if (!liveSet.has(addr)) liveCwdByAddr.delete(addr);
       }
       store.setHcData(ls.terminals ?? [], machines ?? [], cwdChanged);
+      canvasPress.run(() => store.syncHelperPanes()); // moves panes: not while the mouse is pressed there
       for (const name of machineRetry.due(machines ?? [], Date.now())) {
         void reconnectMachine(name, false);
       }

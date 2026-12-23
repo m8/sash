@@ -1842,6 +1842,74 @@ body.is-dragging-space * {
   overflow: hidden;
 }
 
+/* --- Tabs of the agents that an agent started, in the title bar of their pane --- */
+.helper-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.helper-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.helper-tab {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 190px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--muted);
+  font: 12px var(--font-ui);
+  cursor: pointer;
+}
+
+.helper-tab:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.helper-tab.active {
+  background: var(--selected);
+  color: var(--bright);
+}
+
+.helper-tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.helper-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.helper-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.helper-dot.working {
+  background: var(--yellow);
+}
+
+.helper-dot.blocked {
+  background: var(--red);
+}
+
+.helper-dot.done {
+  background: var(--accent);
+}
+
 /* --- Document Group Sub-tabs (p.pdf | AGENTS.md | routes.rs) --- */
 .doc-tabs-bar {
   height: 32px;

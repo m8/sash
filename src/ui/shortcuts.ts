@@ -1,6 +1,7 @@
 import { guardUnsaved } from "./unsaved_guard";
 import { isAgentTerminal, type HcTerminal } from "../api";
 import { extensions } from "../extensions/sdk";
+import { activeHelper, helpersOf, isHelpersPane } from "../panes/helpers";
 import { settings } from "../settings";
 import { store } from "../store";
 import { promptDialog } from "./dialogs";
@@ -249,7 +250,12 @@ export function installShortcuts(actions: ShortcutActions) {
     if (liveAgents.length === 0) return;
     const view = store.activeView();
     const curPane = view?.activePaneId ? view.panes[view.activePaneId] : null;
-    const curAddr = curPane?.type === "terminal" ? curPane.address : null;
+    const curAddr =
+      curPane?.type === "terminal"
+        ? curPane.address
+        : curPane && isHelpersPane(curPane)
+          ? activeHelper(curPane, helpersOf(String(curPane.props.parent), store.state.terminals, store.state.views))?.address
+          : null;
     const idx = liveAgents.findIndex((a) => a.address === curAddr);
     const next = liveAgents[(idx + delta + liveAgents.length) % liveAgents.length];
     if (next) actions.onOpenAgent(next);

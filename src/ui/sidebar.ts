@@ -4,6 +4,7 @@ import {
   isAgentTerminal,
   type HcTerminal,
 } from "../api";
+import { paneAddresses } from "../panes/helpers";
 import { store, type SpaceModel } from "../store";
 import { settings } from "../settings";
 import { SANDBOX_REMOVE_DETAIL, sandboxOf, sandboxRemovedWith } from "../sandbox";
@@ -612,7 +613,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     const activeViewAddrs = new Set<string>();
     if (activeView) {
       for (const p of Object.values(activeView.panes)) {
-        if (p.type === "terminal" && p.address) activeViewAddrs.add(p.address);
+        for (const a of paneAddresses(p, st.terminals, st.views)) activeViewAddrs.add(a);
       }
     }
 
@@ -673,7 +674,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     // An agent belongs to the Space of the View that shows it, else to the Space of its folder.
     const viewSpaceOf = new Map<string, string>();
     for (const v of st.views) {
-      for (const p of Object.values(v.panes)) if (p.type === "terminal" && p.address) viewSpaceOf.set(p.address, v.spaceId);
+      for (const p of Object.values(v.panes)) for (const a of paneAddresses(p, st.terminals, st.views)) viewSpaceOf.set(a, v.spaceId);
     }
     agentsOfSpace = new Map();
     for (const a of agents) {

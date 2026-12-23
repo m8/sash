@@ -13,6 +13,7 @@ export type UiIconName =
   | "refresh"
   | "chevronRight"
   | "chevronDown"
+  | "chevronUp"
   | "chevronLeft"
   | "chevronsLeft"
   | "sidebarLeft"
@@ -68,6 +69,7 @@ const UI_PATHS: Record<UiIconName, string> = {
   refresh: `<path d="M13 8a5 5 0 1 1-1.35-3.42" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M13 2.75v2.75h-2.75" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronRight: `<path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronDown: `<path d="M3.5 6L8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+  chevronUp: `<path d="M3.5 10L8 5.5 12.5 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronLeft: `<path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronsLeft: `<path d="M8.5 4L4.5 8l4 4M12.5 4l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`,
   sidebarLeft: `<rect x="2" y="2.5" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.25"/><rect x="2.6" y="3.1" width="2.9" height="9.8" fill="currentColor" fill-opacity="0.25"/>`,
