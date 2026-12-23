@@ -413,6 +413,7 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
       onClosePane,
       onSplitPane,
       onOpenAgent: vi.fn(),
+      isUnseen: () => false,
       onOpenSettings: vi.fn(),
     });
 

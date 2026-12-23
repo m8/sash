@@ -25,7 +25,8 @@ import {
   setKeys,
   setOverrides,
 } from "../ui/keymap";
-import { installShortcuts } from "../ui/shortcuts";
+import type { HcTerminal } from "../api";
+import { installShortcuts, nextAgent } from "../ui/shortcuts";
 import { toggleSettingsModal } from "../ui/settings_modal";
 
 const press = (init: KeyboardEventInit, target: EventTarget = document.body) => {
@@ -42,6 +43,7 @@ const actions = () => ({
   onClosePane: vi.fn(),
   onNewTab: vi.fn(), onSplitPane: vi.fn(),
   onOpenAgent: vi.fn(),
+  isUnseen: () => false,
   onOpenSettings: vi.fn(),
 });
 
@@ -167,5 +169,27 @@ describe("Settings, Keys", () => {
     } finally {
       cleanup();
     }
+  });
+});
+
+describe("Next Agent", () => {
+  const agent = (address: string, status: string, turn = 1) => ({ address, state: "live", status, turn }) as HcTerminal;
+  it("goes to a waiting agent, then to a finished one, and an agent left waiting does not block the way", () => {
+    const list = [agent("a", "working"), agent("b", "idle"), agent("c", "done"), agent("d", "blocked")];
+    const unseen = new Set(["c"]);
+    const visited = new Map<string, string>();
+    let at = "a";
+    const go = () => {
+      at = nextAgent(list, at, (t) => unseen.has(t.address), visited)!.address;
+      unseen.delete(at);
+      return at;
+    };
+    expect([go(), go(), go(), go(), go()]).toEqual(["d", "c", "d", "a", "b"]);
+    list[3] = agent("d", "blocked", 2); // it asks something new
+    expect(go()).toBe("d");
+  });
+  it("stays silent without agents and starts anywhere", () => {
+    expect(nextAgent([], null, () => false, new Map())).toBeUndefined();
+    expect(nextAgent([agent("a", "idle")], null, () => false, new Map())?.address).toBe("a");
   });
 });

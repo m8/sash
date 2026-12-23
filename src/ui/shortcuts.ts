@@ -21,6 +21,8 @@ export interface ShortcutActions {
   onUndoClose: () => void;
   onSplitPane: (dir: "row" | "col") => void;
   onOpenAgent: (term: HcTerminal) => void;
+  /** The agent finished and the user has not looked at it. */
+  isUnseen: (term: HcTerminal) => boolean;
   onOpenSettings: () => void;
   onQuickOpen?: (prefix: "" | ">" | "@") => void;
 }
@@ -233,7 +235,32 @@ export function closeDocTabOnKey(e: KeyboardEvent): boolean {
   return true;
 }
 
+/** What an agent asks for now. It changes when the agent asks for something new. */
+const needOf = (t: HcTerminal) => `${t.status}:${t.turn ?? 0}:${t.status_msg ?? ""}`;
+
+/**
+ * The agent after `current`: first one that waits for the user, then a finished one nobody looked at, then the
+ * next in the list. `visited` holds what the user already went to, so an agent left waiting does not block the way.
+ */
+export function nextAgent(
+  agents: HcTerminal[],
+  current: string | null | undefined,
+  isUnseen: (t: HcTerminal) => boolean,
+  visited: Map<string, string>,
+): HcTerminal | undefined {
+  const at = agents.findIndex((a) => a.address === current);
+  if (at >= 0) visited.set(agents[at].address, needOf(agents[at]));
+  const after = [...agents.slice(at + 1), ...agents.slice(0, Math.max(at, 0))];
+  const next =
+    after.find((t) => (t.status === "blocked" || t.status === "error") && visited.get(t.address) !== needOf(t)) ??
+    after.find(isUnseen) ??
+    after[0];
+  if (next) visited.set(next.address, needOf(next));
+  return next;
+}
+
 export function installShortcuts(actions: ShortcutActions) {
+  const visited = new Map<string, string>();
   const cycleAgent = (delta: number) => {
     const liveAgents = store.state.terminals.filter((t) => t.state === "live" && isAgentTerminal(t));
     if (liveAgents.length === 0) return;
@@ -246,7 +273,10 @@ export function installShortcuts(actions: ShortcutActions) {
           ? activeHelper(curPane, helpersOf(String(curPane.props.parent), store.state.terminals, store.state.views))?.address
           : null;
     const idx = liveAgents.findIndex((a) => a.address === curAddr);
-    const next = liveAgents[(idx + delta + liveAgents.length) % liveAgents.length];
+    const next =
+      delta > 0
+        ? nextAgent(liveAgents.filter((t) => !t.offline), curAddr, actions.isUnseen, visited)
+        : liveAgents[(Math.max(idx, 0) + delta + liveAgents.length) % liveAgents.length];
     if (next) actions.onOpenAgent(next);
   };
 

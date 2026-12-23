@@ -2338,6 +2338,7 @@ async function main() {
     ...paneActions,
     onOpenAgent: (term) => openExistingAgent(term),
     onOpenSettings: () => openSettings("behavior"),
+    isUnseen: sidebar.isUnseen,
     onQuickOpen: (prefix) => toggleQuickOpen(prefix, quickOpenActions),
   });
 

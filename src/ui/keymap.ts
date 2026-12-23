@@ -57,7 +57,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "pane.layout:main-stack", name: "Layout: Main and Stack", group: "Panes", keys: ["alt+m"] },
   { id: "pane.layout:equalize", name: "Layout: Equal Sizes", group: "Panes", keys: ["alt+="] },
 
-  { id: "agent.next", name: "Next Agent", group: "Agents", keys: ["alt+down"] },
+  { id: "agent.next", name: "Next Agent (one that needs you first)", group: "Agents", keys: ["alt+down"] },
   { id: "agent.prev", name: "Previous Agent", group: "Agents", keys: ["alt+up"] },
 
   { id: "app.quick_open", name: "Quick Open", group: "App", keys: ["ctrl+p"] },
