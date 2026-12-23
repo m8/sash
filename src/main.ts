@@ -1836,11 +1836,11 @@ async function main() {
   const foldedHeight = (slot: Element): number | null => {
     const child = slot.firstElementChild;
     if (!child || !slot.parentElement?.classList.contains("col")) return null;
-    if (child.classList.contains("pane-frame")) return child.classList.contains("folded") ? 32 : null;
+    if (child.classList.contains("pane-frame")) return child.classList.contains("folded") ? TAB_BAR : null;
     if (!child.classList.contains("split-box") || !child.classList.contains("col") || child.children.length !== 3) return null;
     const a = foldedHeight(child.children[0]);
     const b = foldedHeight(child.children[2]);
-    return a !== null && b !== null ? a + b + 5 : null;
+    return a !== null && b !== null ? a + b + 1 : null; // and the line between them
   };
   /** Gives folded panes the height of their title bar, and the rest to their neighbour. */
   const syncFolds = (layer: HTMLElement) => {

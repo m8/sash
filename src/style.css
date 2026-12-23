@@ -190,7 +190,7 @@ body.is-resizing .explorer-body {
 
 .panel-resizer {
   width: 4px;
-  margin-left: -1px;
+  margin: 0 -3px 0 -1px; /* only its line takes room */
   flex-shrink: 0;
   cursor: col-resize;
   background: transparent;
@@ -1451,7 +1451,6 @@ body.is-dragging-space * {
   min-height: 0;
   position: relative;
   display: flex;
-  padding: 5px;
   background: var(--bg);
 }
 
@@ -1501,25 +1500,37 @@ body.is-dragging-space * {
   display: flex;
 }
 
+/* One thin line between panes. The part that takes the mouse is wider and lies over both panes. */
 .split-handle {
+  position: relative;
+  z-index: 2;
   flex-shrink: 0;
-  background: transparent;
+  background: var(--border);
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
 }
 
 .split-handle.row {
-  width: 5px;
+  width: 1px;
   cursor: col-resize;
 }
 
 .split-handle.col {
-  height: 5px;
+  height: 1px;
   cursor: row-resize;
+}
+
+.split-handle.col::after {
+  inset: -3px 0;
 }
 
 .split-handle:hover,
 .split-handle.dragging {
   background: var(--border-focus);
-  border-radius: 3px;
 }
 
 /* Scrolling columns: the scrollbar would take height from the terminals, so a thin marker in the
@@ -1605,14 +1616,18 @@ body.is-dragging-space * {
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
   overflow: hidden;
   contain: layout style size;
 }
 
-.pane-frame.focused {
-  border-color: var(--border-focus);
+/* With several panes, the one with the keyboard has a line on top and a bright name. */
+.split-slot > .pane-frame.focused > :is(.pane-header, .doc-tabs-bar) {
+  box-shadow: inset 0 1px 0 var(--border-focus);
+}
+
+.split-slot > .pane-frame:not(.focused) > .pane-header > .pane-name,
+.split-slot > .pane-frame:not(.focused) .doc-tab.active {
+  color: var(--muted);
 }
 
 /* A folded terminal pane is its title bar only. It works where panes are stacked: the slot shrinks
@@ -1623,6 +1638,15 @@ body.is-dragging-space * {
 
 .split-box.col > .split-slot > .pane-frame .pane-actions .pane-fold-btn {
   display: inline-flex;
+}
+
+/* The fold button stands beside the close button: a folded pane shows only these two. */
+.pane-actions > .pane-fold-btn {
+  order: 1;
+}
+
+.pane-actions > .pane-close {
+  order: 2;
 }
 
 /* Set by syncFolds in main.ts. A fixed height, because the frame has "contain: size" and so no
@@ -1641,10 +1665,6 @@ body.is-dragging-space * {
 
 .split-box.col > .split-slot > .pane-frame.folded > .pane-header {
   cursor: pointer;
-}
-
-.pane-frame.zoomed {
-  border-color: var(--accent);
 }
 
 .pane-zoom-pill {
@@ -1697,8 +1717,6 @@ body.is-dragging-space * {
   align-items: center;
   gap: 7px;
   padding: 0 6px 0 10px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
   font-size: 12px;
   color: var(--muted);
   cursor: grab;
@@ -1751,13 +1769,14 @@ body.is-dragging-space * {
 }
 
 /* A pane at rest shows its name and its close button. The rest comes with the mouse, in its own place. */
+.pane-frame:not(.folded) > * > .pane-actions > .pane-act:not(.pane-close),
 .pane-actions > .pane-act:not(.pane-close, .pane-fold-btn) {
   opacity: 0;
   transition: opacity var(--t);
 }
 
-:is(.pane-header, .doc-tabs-bar):hover > .pane-actions > .pane-act.pane-act,
-.pane-actions > .pane-act.pane-act:focus-visible {
+.pane-frame :is(.pane-header, .doc-tabs-bar):hover > .pane-actions > .pane-act.pane-act.pane-act,
+.pane-frame .pane-actions > .pane-act.pane-act.pane-act:focus-visible {
   opacity: 1;
 }
 
@@ -1789,8 +1808,6 @@ body.is-dragging-space * {
   align-items: center;
   gap: 4px;
   padding: 0 6px 0 4px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
 }
 
 .doc-tabs-scroll {
@@ -1798,7 +1815,7 @@ body.is-dragging-space * {
   min-width: 0;
   height: 100%;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1809,36 +1826,32 @@ body.is-dragging-space * {
 }
 
 .doc-tab {
+  --tab-bg: var(--surface);
   position: relative;
-  height: 27px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 7px 0 9px;
-  border-radius: 6px 6px 0 0;
+  padding: 0 8px 0 7px;
+  border-radius: 6px;
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: 12px;
   color: var(--muted);
   max-width: 190px;
   flex-shrink: 0;
-  border: 1px solid transparent;
-  border-bottom: none;
 }
 
 .doc-tab:hover {
+  --tab-bg: var(--hover);
   background: var(--hover);
   color: var(--fg);
 }
 
 .doc-tab .tab-close {
-  top: 4px;
+  top: 3px;
   right: 4px;
-  background: var(--hover);
-}
-
-.doc-tab.active .tab-close {
-  background: var(--surface);
+  background: var(--tab-bg);
 }
 
 .doc-tab:hover .tab-close {
@@ -1850,10 +1863,13 @@ body.is-dragging-space * {
 }
 
 .doc-tab.active {
-  --tab-bg: var(--surface);
-  background: var(--surface);
   color: var(--bright);
-  border-color: var(--border);
+}
+
+/* One file alone needs no box: its tab is the title of the pane. */
+.doc-tab.active:not(:only-child) {
+  --tab-bg: var(--selected);
+  background: var(--selected);
 }
 
 /* Unsaved text: a dot in the place of the close button. */
@@ -1864,7 +1880,7 @@ body.is-dragging-space * {
 .doc-tab.unsaved:not(:hover)::after {
   content: "";
   position: absolute;
-  top: 10px;
+  top: 9px;
   right: 9px;
   width: 7px;
   height: 7px;
