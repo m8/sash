@@ -1,21 +1,14 @@
-// Sidebar "Memory" row: status of the shared agent memory (~/.config/agents, git-synced
-// between machines): new entries since you last looked and the last sync. Clicking it opens
-// the memory Space with today's log, which counts as having seen everything new.
+// Sidebar "Memory" row: the notes folder that agents share through git (~/.config/agents).
+// A click opens the folder as a Space, the button syncs it. The row has text only while
+// something is wrong; the time of the last sync is in the tooltip.
 import { api } from "../../api";
 import { uiIcon } from "../../ui/icons";
-import {
-  NEW_WINDOW_DAYS,
-  loadRecent,
-  markSeen,
-  notifyMemoryChanged,
-  onMemoryChanged,
-  unseen,
-  type MemoryEntry,
-  type MemoryRoot,
-} from "./memory_model";
 import { h } from "../../ui/dom";
 
-export type { MemoryRoot } from "./memory_model";
+export interface MemoryRoot {
+  machine: string | null;
+  dir: string;
+}
 
 export interface MemorySectionOptions {
   root: () => MemoryRoot;
@@ -26,14 +19,9 @@ export interface MemorySectionOptions {
 
 export function createMemorySection(opts: MemorySectionOptions) {
   const el = h("div", "rail-memory");
-
-  // One row: "Memory   ● 3 new · 11:21  ⟳". Details on hover; a click opens the memory Space.
   const head = h("div", "rail-memory-head");
   const title = h("span", "rail-title", { textContent: "Memory" });
   const status = h("span", "memory-status");
-  const dot = h("span", "memory-dot");
-  const statusText = document.createElement("span");
-  status.append(dot, statusText);
   const refreshBtn = h("button", "icon-btn section-add memory-refresh-btn", {
     type: "button",
     innerHTML: uiIcon("refresh", 11),
@@ -42,37 +30,18 @@ export function createMemorySection(opts: MemorySectionOptions) {
   head.append(title, status, refreshBtn);
   el.append(head);
 
-  let gen = 0;
+  let disposed = false;
   let lastSync = ""; // contents of .git/last-sync: "<epoch> ok" | "<epoch> error <reason>"
-  let fresh: MemoryEntry[] = []; // entries not seen yet, oldest first
   let syncing = false;
 
   const render = () => {
     const sync = parseLastSync(lastSync);
-    const last = fresh[fresh.length - 1];
-    dot.classList.toggle("warn", !syncing && !sync.ok);
-    dot.classList.toggle("new", sync.ok && fresh.length > 0);
-    const when = sync.text.replace(/^(Synced|Sync failed) /, "");
-    const count = fresh.length > 0 ? `${fresh.length} new` : "";
-    statusText.textContent = syncing ? "syncing…" : [count, sync.ok ? when : ""].filter(Boolean).join(" · ");
+    refreshBtn.classList.toggle("spinning", syncing);
+    status.textContent = syncing || sync.ok ? "" : sync.text.split(" ").slice(0, 2).join(" "); // without the time
     head.title = [
       syncing ? "Syncing…" : sync.text + (sync.reason ? `: ${sync.reason}` : ""),
-      last ? `Newest: [${last.project}] ${[last.time, last.who].filter(Boolean).join(" ")}: ${last.text.split("\n")[0]}` : "Nothing new",
-      "Click: open today's log",
+      "Click: open the memory folder",
     ].join("\n");
-  };
-
-  const reload = async () => {
-    const g = ++gen;
-    const { machine, dir } = opts.root();
-    const [sync, recent] = await Promise.all([
-      api.fileReadText(`${dir}/.git/last-sync`, machine).catch(() => ""),
-      loadRecent({ machine, dir }, NEW_WINDOW_DAYS).catch(() => [] as MemoryEntry[]),
-    ]);
-    if (g !== gen) return;
-    if (!syncing) lastSync = String(sync).trim();
-    fresh = unseen(recent);
-    render();
   };
 
   // Sync every copy: this machine pushes, the other machines pull and push theirs,
@@ -80,7 +49,6 @@ export function createMemorySection(opts: MemorySectionOptions) {
   const syncNow = async () => {
     if (syncing) return;
     syncing = true;
-    refreshBtn.classList.add("spinning");
     render();
     const { machine, dir } = opts.root();
     const syncHere = async () => {
@@ -92,34 +60,26 @@ export function createMemorySection(opts: MemorySectionOptions) {
     };
     await syncHere();
     const peers = opts.peers().filter((m) => m !== machine);
-    if (peers.length > 0) {
+    if (peers.length > 0 && !disposed) {
       await Promise.all(peers.map((m) => api.memorySync(dir, m).catch(() => "")));
       await syncHere();
     }
     syncing = false;
-    refreshBtn.classList.remove("spinning");
-    notifyMemoryChanged();
+    if (!disposed) render();
   };
 
-  head.onclick = () => {
-    markSeen(fresh.map((e) => e.key)); // opening the log is reading it
-    opts.onOpenSpace();
-  };
+  head.onclick = () => opts.onOpenSpace();
   refreshBtn.onclick = (e) => {
     e.stopPropagation();
     void syncNow();
   };
 
-  const offChanged = onMemoryChanged(() => void reload());
-  render();
-  void reload();
   void syncNow(); // start from a fresh copy
 
   const dispose = () => {
-    gen++; // drop answers that are still on the way
-    offChanged();
+    disposed = true;
   };
-  return { el, reload, dispose };
+  return { el, dispose };
 }
 
 /** "<epoch> ok" | "<epoch> error <reason>" -> a short line for the sidebar. */

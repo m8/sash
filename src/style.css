@@ -517,7 +517,7 @@ body.is-dragging-space * {
   cursor: pointer;
 }
 
-/* Memory section at the bottom of the rail: the shared agent memory folder as a tree */
+/* Memory section at the bottom of the rail: one row for the shared agent memory folder */
 .rail-memory {
   flex-shrink: 0;
   display: flex;
@@ -546,30 +546,9 @@ body.is-dragging-space * {
 
 .memory-status {
   margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   font-size: 11px;
-  color: var(--dim);
+  color: var(--yellow);
   white-space: nowrap;
-}
-
-.memory-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  opacity: 0.65;
-}
-
-.memory-dot.new {
-  background: var(--accent);
-  opacity: 1;
-}
-
-.memory-dot.warn {
-  background: var(--yellow);
-  opacity: 1;
 }
 
 .memory-refresh-btn.spinning svg {
@@ -609,11 +588,10 @@ body.is-dragging-space * {
 .rail-quota {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
-  padding: 2px 0 4px;
 }
 
 .rail-quota-head {
-  height: 28px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -638,7 +616,7 @@ body.is-dragging-space * {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 0 6px 2px;
+  padding: 0 6px 6px;
 }
 
 .quota-empty {

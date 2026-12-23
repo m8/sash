@@ -111,41 +111,48 @@ describe("sidebar sections", () => {
     sidebar.el.remove();
   });
 
-  it("Memory is one row: status in the header, details on hover, click opens the Space", async () => {
+  it("Memory is one row: quiet while the sync works, says when it fails, click opens the Space", async () => {
     const at = Math.floor(Date.now() / 1000);
-    const readSpy = vi.spyOn(api, "fileReadText").mockImplementation(async (path: string) =>
-      path.endsWith("last-sync") ? `${at} ok` : "2026-12-16\n==========\n\n## demo\n- [10:51] claude@box: hi\n",
-    );
     const syncSpy = vi.spyOn(api, "memorySync").mockResolvedValue(`${at} ok`);
-    const listSpy = vi.spyOn(api, "listDir").mockResolvedValue(["2026-12-16.md"]);
-    localStorage.removeItem("workbench.memorySeen");
     onOpenMemory.mockClear();
     store.setHcData([], [{ name: "peer", state: "connected" } as never]);
     const sidebar = createSidebar(callbacks());
-    await new Promise((r) => setTimeout(r, 0));
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    await settle();
     const mem = sidebar.el.querySelector<HTMLElement>(".rail-memory")!;
     const head = mem.querySelector<HTMLElement>(".rail-memory-head")!;
+    const status = mem.querySelector(".memory-status")!;
     expect(mem.children.length).toBe(1); // header only, no extra lines
-    expect(mem.querySelector(".memory-status")!.textContent).toMatch(/^1 new · \d\d:\d\d$/);
-    expect(head.title).toContain("Newest: [demo] 10:51 claude@box: hi");
+    expect(status.textContent).toBe("");
+    expect(head.title).toMatch(/^Synced \d\d:\d\d\n/);
     // Sync updates this machine, then every connected peer's copy, then this machine again.
     expect(syncSpy.mock.calls.map((c) => c[1])).toEqual(["box", "peer", "box"]);
     store.setHcData([], []);
 
     head.click();
     expect(onOpenMemory).toHaveBeenCalledTimes(1);
-    await new Promise((r) => setTimeout(r, 0));
-    // Opening the log counts as reading it: nothing is new afterwards.
-    expect(mem.querySelector(".memory-status")!.textContent).toMatch(/^\d\d:\d\d$/);
+    syncSpy.mockResolvedValue(`${at} error no network`);
     mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
-    expect(onOpenMemory).toHaveBeenCalledTimes(1); // refresh does not open the Space
+    await settle();
+    expect(onOpenMemory).toHaveBeenCalledTimes(1); // the button does not open the Space
+    expect(status.textContent).toBe("Sync failed");
+    expect(head.title).toContain("no network");
+    syncSpy.mockResolvedValue(`${at - 3 * 86400} error old`);
+    mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
+    await settle();
+    expect(status.textContent).toBe("Sync failed"); // without the date
+    syncSpy.mockResolvedValue("0 error never synced");
+    mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
+    await settle();
+    expect(status.textContent).toBe("Never synced");
 
-    // Memory sits at the bottom: above Quotas.
+    // Memory sits at the bottom, above Quotas, and both rows end with their refresh icon.
     expect(mem.previousElementSibling?.classList.contains("rail-spaces")).toBe(true);
-    expect(mem.nextElementSibling?.classList.contains("rail-quota")).toBe(true);
-    readSpy.mockRestore();
+    const quota = mem.nextElementSibling!;
+    expect(quota.classList.contains("rail-quota")).toBe(true);
+    expect(head.lastElementChild?.classList.contains("memory-refresh-btn")).toBe(true);
+    expect(quota.querySelector(".rail-quota-head")!.lastElementChild?.classList.contains("quota-refresh-btn")).toBe(true);
     syncSpy.mockRestore();
-    listSpy.mockRestore();
   });
 
   it("reorders bottom sections by dragging a header, persists it, and does not toggle", () => {

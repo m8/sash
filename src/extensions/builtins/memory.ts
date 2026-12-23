@@ -1,17 +1,16 @@
 import { store } from "../../store";
 import type { WorkbenchExtension } from "../sdk";
-import type { MemoryRoot } from "./memory_model";
-import { createMemorySection } from "./memory_section";
+import { createMemorySection, type MemoryRoot } from "./memory_section";
 
 export interface MemoryHost {
   /** The folder of the shared notes, and the machine it is on. */
   root: () => MemoryRoot;
-  /** Opens the folder as a Space, at today's log. */
+  /** Opens the folder as a Space, at its index. */
   onOpen: () => void;
 }
 
 /**
- * A sidebar row for a folder of notes that agents share through git: new entries, last sync, a sync button.
+ * A sidebar row for a folder of notes that agents share through git, with a sync button.
  * Off by default: it needs such a folder with an `agent-mem` script (`memoryDir` in settings.json, default ~/.config/agents).
  */
 export function memoryExtension(host: MemoryHost): WorkbenchExtension {

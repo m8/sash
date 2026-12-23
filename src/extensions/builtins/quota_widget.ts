@@ -179,7 +179,7 @@ export function createQuotaWidget(opts?: {
 
   const collapseBtn = h("button", "icon-btn section-add quota-chev-btn", { type: "button" });
 
-  head.append(titleEl, refreshBtn, collapseBtn);
+  head.append(titleEl, collapseBtn, refreshBtn); // the refresh icon is last, as in the Memory row
 
   const list = h("div", "rail-quota-list");
 

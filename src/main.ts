@@ -68,7 +68,6 @@ import { extensions } from "./extensions/sdk";
 import { logger } from "./log";
 import { settings } from "./settings";
 import { memoryExtension } from "./extensions/builtins/memory";
-import { todayLogName } from "./extensions/builtins/memory_model";
 import { registerExtraLanguages } from "./panes/language_grammars";
 import { vimExtension } from "./extensions/builtins/vim";
 import { pdfExtension } from "./extensions/builtins/pdf";
@@ -191,7 +190,7 @@ async function main() {
     );
   };
 
-  // Shared agent memory folder (rules + daily logs), shown as the sidebar's Memory section.
+  // Shared agent memory folder (rules and notes), shown as the sidebar's Memory section.
   const memoryRoot = () => ({
     machine: settings.value.memoryMachine.trim() || null,
     dir: (settings.value.memoryDir.trim() || `${homeDir}/.config/agents`).replace(/\/+$/, ""),
@@ -2373,10 +2372,12 @@ async function main() {
       root: memoryRoot,
       onOpen: () => {
         const { machine, dir } = memoryRoot();
-        store.openMemorySpace(machine, dir);
-        const log = `${dir}/log/${todayLogName()}`;
-        // Make sure today's file exists (empty is fine: agent-mem writes the header on first entry).
-        void api.fileCreate(log, false, machine).then(() => openFile(log, machine)).catch(() => openFile(`${dir}/AGENTS.md`, machine));
+        // Read first: a click must not make a folder that is not there.
+        void api.listDir(dir, machine).catch(() => [] as string[]).then((names) => {
+          if (names.length === 0) return showToast(`No notes in ${dir}`);
+          store.openMemorySpace(machine, dir);
+          if (names.includes("INDEX.md")) void openFile(`${dir}/INDEX.md`, machine);
+        });
       },
     }),
     "built-in",
