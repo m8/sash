@@ -43,7 +43,7 @@ interface PaletteItem {
   detail?: string;
   shortcut?: string;
   badge?: string;
-  badgeTone?: "accent" | "git" | "pdf" | "muted";
+  badgeTone?: "accent" | "git" | "muted";
   iconHtml: string;
   searchKey: string;
   run: (opts: { split: boolean }) => void;
@@ -634,7 +634,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   const modeIcon = h("span", "quick-open-ic", { innerHTML: uiIcon("search", 14) });
 
   const input = h("input", "quick-open-input", { type: "text" });
-  input.placeholder = "Go to file (name:line) · # text · ! agents · ? log · > commands · @ views";
+  input.placeholder = "Go to file";
   input.value = initialPrefix;
 
   head.append(modeIcon, input);
@@ -728,31 +728,22 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   const makeFileItem = (rel: string, line?: number): PaletteItem => {
     const { name, dir } = splitPath(rel);
     const full = rootCwd === "/" ? `/${rel}` : `${rootCwd}/${rel}`;
-    const isPdf = name.toLowerCase().endsWith(".pdf");
     const isOpen = openRelPaths.has(rel);
     const gitSt = gitDirtyMap.get(rel);
-    const isRecent = frecencyMap.has(rel);
 
     let badge: string | undefined;
     let badgeTone: PaletteItem["badgeTone"] = "muted";
     if (isOpen) {
       badge = "open";
-      badgeTone = "accent";
     } else if (gitSt) {
       badge = gitSt;
       badgeTone = "git";
-    } else if (isPdf) {
-      badge = "PDF";
-      badgeTone = "pdf";
-    } else if (isRecent) {
-      badge = "recent";
-      badgeTone = "muted";
     }
 
     return {
       id: `file:${rel}`,
       label: name,
-      detail: dir || ".",
+      detail: dir,
       badge: line ? `line ${line}` : badge,
       badgeTone: line ? "muted" : badgeTone,
       iconHtml: fileTypeIcon(name, false, false),
