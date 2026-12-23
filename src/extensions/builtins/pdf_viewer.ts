@@ -2,6 +2,7 @@ import { openDone, openStep } from "../../open_timer";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api } from "../../api";
+import { logger } from "../../log";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "../../panes/registry";
 import { uiIcon } from "../../ui/icons";
 import { h } from "../../ui/dom";
@@ -361,7 +362,9 @@ export function registerPdfPane() {
           slot.canvas.height = pxH;
           slot.canvas.style.width = `${vp.width}px`;
           slot.canvas.style.height = `${vp.height}px`;
-          const visCtx = slot.canvas.getContext("2d");
+          // Kept in normal memory: WebKitGTK loses a canvas on the graphics card when its pane moves in the
+          // page, and a page of the same size is not drawn again. It then stays white.
+          const visCtx = slot.canvas.getContext("2d", { willReadFrequently: true });
           if (!visCtx) return;
           visCtx.setTransform(1, 0, 0, 1, 0, 0);
           visCtx.drawImage(off, 0, 0);
@@ -417,6 +420,7 @@ export function registerPdfPane() {
           const name = (err as { name?: string })?.name ?? "";
           if (name !== "RenderingCancelledException") {
             slot.renderedKey = "";
+            logger.warn("pdf", `Page ${slot.num} of ${path} was not drawn: ${String(err)}`);
           }
         }
       };

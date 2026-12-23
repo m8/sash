@@ -377,6 +377,30 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     bytesSpy.mockRestore();
   });
 
+  it("keeps the drawn PDF pages in normal memory, so that a pane that moves does not turn white", async () => {
+    vi.spyOn(api, "fileStat").mockResolvedValue("100:500");
+    vi.spyOn(api, "fileReadBytes").mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const onPage: unknown[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, _type: string, opts?: unknown) {
+      if (this.closest(".pdf-page-wrap")) onPage.push(opts);
+      return { setTransform: () => {}, drawImage: () => {} } as never;
+    } as never);
+    registerPdfPane();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const inst = getPanePlugin("pdf")!.mount(
+      host,
+      { id: "pdf2", type: "pdf", title: "paper.pdf", props: { path: "/tmp/paper.pdf", machine: null } },
+      { viewId: "v1", openPdf: vi.fn(), closeSelf: vi.fn() },
+    );
+    await vi.waitFor(() => expect(onPage.length).toBeGreaterThan(0));
+    expect(onPage.every((o) => (o as { willReadFrequently?: boolean })?.willReadFrequently)).toBe(true);
+    inst.dispose();
+    vi.restoreAllMocks();
+  });
+
   it("global shortcuts guard modals/inputs and do not hijack Monaco Ctrl+Shift+Z or F2", () => {
     const onClosePane = vi.fn();
     const onSplitPane = vi.fn();
@@ -478,7 +502,7 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
       onCloseView: vi.fn(),
       onUndoClose: vi.fn(),
       onClosePane: vi.fn(),
-      onSplitPane: vi.fn(),
+      onNewTab: vi.fn(), onSplitPane: vi.fn(),
       onLaunchAgent: vi.fn(),
       onRefreshHc: vi.fn(),
       onSyncHerdr: vi.fn(),
