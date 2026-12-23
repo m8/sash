@@ -21,7 +21,7 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 
 - Run all three before you finish. Add a regression test for every bug fix.
 - Build only with `npm run tauri build`; bare `cargo build` gives a blank window.
-- Commit each tested change on its own to `main` and push it.
+- Commit each tested change on its own to `main`. Push only after the owner says yes to that push.
 
 ## Rules
 
