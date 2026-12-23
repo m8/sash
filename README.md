@@ -1,6 +1,6 @@
 # Sash
 
-**A built-in editor beside all your coding agents.**
+**Just what you need: your coding agents and a real editor in one window.**
 
 Run several agents at once, such as Claude Code or Codex, and read and edit the code in the same window. Close the window, and the agents keep running. Sash is a small Linux app built on [Herdr](https://herdr.dev).
 
@@ -96,12 +96,15 @@ Your own extension is one JavaScript file in `~/.config/sash/extensions/`, with 
 
 | | Sash | [Herdr app](https://herdr.dev) | [Orca](https://github.com/stablyai/orca) | [T3 Code](https://github.com/pingdotgg/t3code) |
 |---|:-:|:-:|:-:|:-:|
-| Editor, diff, files | ✓ | – | ✓ | – |
+| Code editor | ✓ | –\*\* | ✓ | – |
+| Diff view | ✓ | ✓ | ✓ | ✓ |
 | Remote machines | ✓ | ✓ | ✓ | ✓ |
 | Phone app | ✓* | ✓ | ✓ | ✓ |
 | No Electron | ✓ | ✓ | – | – |
 
 \* Through Herdr's phone app, which shows the same terminals and agents.
+
+\*\* It shows files read-only. Mods made by its users add an editor.
 
 Orca and T3 Code are Electron apps of more than 200 MB. Sash and the Herdr app are native.
 
