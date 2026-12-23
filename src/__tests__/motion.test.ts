@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settings } from "../settings";
-import { animatePanes, animationsOn, paneRects } from "../ui/motion";
+import { animatePanes, animationsOn, followMotionSetting, paneRects } from "../ui/motion";
 
 const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height }) as DOMRect;
 function pane(r: DOMRect) {
@@ -47,6 +47,25 @@ describe("pane animation", () => {
     expect([animationsOn(), run()]).toEqual([false, 0]);
     settings.update({ animations: null });
     expect([animationsOn(), run()]).toEqual([true, 1]);
+  });
+
+  it("moves a pane that folds or opens without squashing its text", () => {
+    const p = pane(rect(0, 600, 800, 32));
+    const before = paneRects(new Map([["p", p.el]]));
+    p.place(rect(0, 300, 800, 332));
+    animatePanes(before, new Map([["p", p.el]]));
+    expect(p.animate.mock.calls[0][0][0].transform).toBe("translate(0px, 300px)");
+  });
+
+  it("the switch also stops the transitions of the style sheet", () => {
+    const stop = followMotionSetting();
+    const off = () => document.documentElement.classList.contains("no-motion");
+    settings.update({ animations: false });
+    expect(off()).toBe(true);
+    settings.update({ animations: true });
+    expect(off()).toBe(false);
+    stop();
+    settings.update({ animations: null });
   });
 
   it("does nothing without an earlier place, for a hidden pane, or with reduced motion", () => {

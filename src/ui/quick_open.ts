@@ -1043,7 +1043,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
             textSearching = false;
             renderList();
           });
-      }, 250);
+      }, 150);
       return;
     }
     const q = parseFileQuery(raw).query;
@@ -1068,7 +1068,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
           liveSearching = false;
           renderList();
         });
-    }, 160);
+    }, 80);
   };
 
   input.addEventListener("input", () => {

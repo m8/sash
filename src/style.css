@@ -1,3 +1,34 @@
+/* Every transition uses this time and curve, and is short: 80 ms are 5 frames. Closing and hover colors
+   change at once. ".no-motion" is the switch in Settings (ui/motion.ts). */
+:root {
+  --t: 80ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root.no-motion {
+  --t: 0s;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 :root {
   --bg: #181818;
   --surface: #1e1e1e;
@@ -163,7 +194,6 @@ body.is-resizing .explorer-body {
   cursor: col-resize;
   background: transparent;
   border-left: 1px solid var(--border);
-  transition: background 0.12s, border-color 0.12s;
   z-index: 5;
 }
 
@@ -581,7 +611,6 @@ body.is-dragging-space * {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .rail-host-btn:hover,
@@ -608,23 +637,12 @@ body.is-dragging-space * {
   color: var(--dim);
   opacity: 0.7;
   flex-shrink: 0;
-  transition: transform 140ms ease, opacity 120ms ease;
+  transition: transform var(--t) var(--ease);
 }
 
 .rail-host-btn.open .rail-host-chev {
   transform: rotate(180deg);
   opacity: 1;
-}
-
-@keyframes menuPopUp {
-  from {
-    opacity: 0;
-    transform: translateY(5px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .machine-menu {
@@ -633,7 +651,6 @@ body.is-dragging-space * {
   border-radius: 10px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, calc(0.55 * var(--shade)));
   transform-origin: bottom left;
-  animation: menuPopUp 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .machine-menu .ctx-item {
@@ -642,7 +659,6 @@ body.is-dragging-space * {
   gap: 9px;
   border-radius: 6px;
   font-size: 12.5px;
-  transition: background 90ms ease;
 }
 
 /* Compact subscription / token quota widget above .rail-bottom */
@@ -824,7 +840,6 @@ body.is-dragging-space * {
   border-radius: 10px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, calc(0.55 * var(--shade)));
   transform-origin: bottom left;
-  animation: menuPopUp 120ms cubic-bezier(0.16, 1, 0.3, 1);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1425,7 +1440,6 @@ body.is-dragging-space * {
   cursor: pointer;
   flex-shrink: 0;
   opacity: 0;
-  transition: opacity 0.1s ease, background 0.1s ease, color 0.1s ease;
 }
 
 .tree-row:hover .tree-dl-btn,
@@ -1588,7 +1602,6 @@ body.is-dragging-space * {
 .split-handle {
   flex-shrink: 0;
   background: transparent;
-  transition: background 0.12s;
 }
 
 .split-handle.row {
@@ -1747,7 +1760,6 @@ body.is-dragging-space * {
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.1s ease;
 }
 
 .pane-zoom-pill:hover {
@@ -2370,7 +2382,8 @@ body.is-dragging-space * {
   font-size: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, calc(0.5 * var(--shade)));
   max-width: 360px;
-  transition: opacity 0.2s;
+  transition: opacity var(--t);
+  animation: rise var(--t) var(--ease);
 }
 
 .toast-item.err {
@@ -2391,6 +2404,7 @@ body.is-dragging-space * {
   padding: 4px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, calc(0.55 * var(--shade)));
   z-index: 200;
+  animation: appear var(--t) var(--ease);
 }
 
 .ctx-head {
@@ -2465,6 +2479,7 @@ body.is-dragging-space * {
   justify-content: center;
   padding-top: 72px;
   z-index: 100;
+  animation: fade var(--t) var(--ease);
 }
 
 .modal {
@@ -2477,6 +2492,7 @@ body.is-dragging-space * {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: appear var(--t) var(--ease);
 }
 
 .modal-titlebar {
@@ -2757,7 +2773,7 @@ body.is-dragging-space * {
   border-radius: 10px;
   background: var(--bg);
   cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
+  transition: background var(--t), border-color var(--t);
 }
 .space-sandbox input::before {
   content: "";
@@ -2768,7 +2784,7 @@ body.is-dragging-space * {
   height: 14px;
   border-radius: 50%;
   background: var(--muted);
-  transition: transform 0.14s;
+  transition: transform var(--t) var(--ease);
 }
 .space-sandbox input:checked {
   background: var(--accent);
@@ -2907,7 +2923,6 @@ body.is-dragging-space * {
   cursor: row-resize;
   background: transparent;
   border-top: 1px solid var(--border);
-  transition: background 0.12s, border-color 0.12s;
 }
 
 .vcs-splitter:hover,
@@ -3416,7 +3431,7 @@ body.is-dragging-space * {
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9a9e' stroke-width='1.3'/%3E%3C/svg%3E")
     no-repeat center;
   transform: rotate(-90deg);
-  transition: transform 0.12s;
+  transition: transform var(--t) var(--ease);
 }
 
 .set-fold[open] > summary::before {
@@ -3469,7 +3484,7 @@ body.is-dragging-space * {
   position: relative;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s, border-color 0.14s;
+  transition: background var(--t), border-color var(--t);
 }
 
 .set-switch.on {
@@ -3485,7 +3500,7 @@ body.is-dragging-space * {
   height: 14px;
   border-radius: 50%;
   background: var(--muted);
-  transition: transform 0.14s;
+  transition: transform var(--t) var(--ease);
 }
 
 .set-switch.on .set-thumb {
@@ -3540,7 +3555,7 @@ body.is-dragging-pane * {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 2px solid var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), 0 8px 24px rgba(0, 0, 0, calc(0.35 * var(--shade)));
-  transition: transform 90ms ease-out, width 90ms ease-out, height 90ms ease-out;
+  transition: transform var(--t) var(--ease), width var(--t) var(--ease), height var(--t) var(--ease);
   will-change: transform, width, height;
 }
 

@@ -32,7 +32,7 @@ import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
 import { sandboxRemovedWith } from "./sandbox";
-import { animatePanes, paneRects, type PaneFrames } from "./ui/motion";
+import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
@@ -1685,6 +1685,7 @@ async function main() {
   interface MountedView {
     el: HTMLDivElement;
     layoutSig: string;
+    folds?: string;
     strip?: ScrollStrip;
   }
   const mountedViews = new Map<string, MountedView>();
@@ -1799,6 +1800,7 @@ async function main() {
   };
   let lastViewTabsSig = "";
   const renderViewsAndCanvas = () => {
+    let beforeFold: PaneRects | null = null;
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const st = store.state;
     const spaceViews = store.viewsInSpace(st.activeSpaceId);
@@ -1983,6 +1985,11 @@ async function main() {
         return changed;
       };
       const sig = computeViewLayoutSig(activeView);
+      const folds = Object.values(activeView.panes).filter((p) => canFold(p) && p.folded).map((p) => p.id).join();
+      if (mv.folds !== undefined && mv.folds !== folds && lastActiveViewId === activeView.id && (onStrip || sig === mv.layoutSig)) {
+        beforeFold = paneRects(paneFrames(activeView));
+      }
+      mv.folds = folds;
       if (onStrip) {
         const fresh = !mv.strip;
         const changed = renderStrip(activeView, mv);
@@ -2056,6 +2063,7 @@ async function main() {
     if (activeView) {
       const layer = mountedViews.get(activeView.id)?.el;
       if (layer) syncFolds(layer);
+      if (beforeFold) animatePanes(beforeFold, paneFrames(activeView));
     }
 
     // Zooming moves the pane in the page, and a moved element loses the keyboard: focus it again.
@@ -2099,7 +2107,11 @@ async function main() {
     explorerResizer.dataset.overlay = overlay ? "1" : "0";
     explorerResizer.style.left = overlay ? explorer.el.style.width : "";
     renderViewsAndCanvas();
-    if (view && before) animatePanes(before, paneFrames(view));
+    if (view && before) {
+      animatePanes(before, paneFrames(view));
+      if (explorerOpen && !lastExplorerOpen) slideIn(explorer.el);
+      if (!sidebarCollapsed && lastSidebarCollapsed) slideIn(sidebar.el);
+    }
     lastExplorerOpen = explorerOpen;
     lastSidebarCollapsed = sidebarCollapsed;
     if (!overlay && panelChanged) {
@@ -2109,6 +2121,7 @@ async function main() {
 
   // Before the first render: a PDF tab that was open at the last exit needs its viewer.
   extensions.register(pdfExtension, "built-in");
+  followMotionSetting();
   store.subscribe(renderAll);
   subscribePanes(renderAll);
   let lastExplorerOverlay = settings.value.explorerOverlay;
@@ -2377,7 +2390,7 @@ async function main() {
     hcEventTimer = window.setTimeout(() => {
       hcEventTimer = null;
       refreshHc();
-    }, 120);
+    }, 50);
   });
 
   void api.onMachineAuthUrl(({ machine, url, opened }) => {

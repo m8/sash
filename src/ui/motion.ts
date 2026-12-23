@@ -8,10 +8,23 @@ import { settings } from "../settings";
 export type PaneFrames = Map<string, HTMLElement>;
 export type PaneRects = Map<string, DOMRect>;
 
-const TIMING: KeyframeAnimationOptions = { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+const TIMING: KeyframeAnimationOptions = { duration: 100, easing: "cubic-bezier(0.2, 0, 0, 1)" };
 /** The switch in Settings; until the user touches it, the desktop's "reduce animations" setting counts. */
 export function animationsOn(): boolean {
   return settings.value.animations ?? !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Keeps the CSS transitions in step with the switch. Returns the way to stop. */
+export function followMotionSetting(): () => void {
+  const apply = () => document.documentElement.classList.toggle("no-motion", !animationsOn());
+  apply();
+  return settings.subscribe(apply);
+}
+
+/** A side panel that was just opened comes in from the left. */
+export function slideIn(el: HTMLElement) {
+  if (!animationsOn() || typeof el.animate !== "function") return;
+  el.animate([{ transform: "translateX(-16px)", opacity: 0 }, { transform: "none", opacity: 1 }], TIMING);
 }
 
 const running = new WeakMap<HTMLElement, Animation>();
@@ -43,10 +56,10 @@ export function animatePanes(before: PaneRects, frames: PaneFrames) {
       const [dx, dy] = [from.left - to.left, from.top - to.top];
       const same = Math.abs(dx) + Math.abs(dy) + Math.abs(from.width - to.width) + Math.abs(from.height - to.height) < 1;
       if (same) continue;
-      start = {
-        transformOrigin: "0 0",
-        transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})`,
-      };
+      // A pane that folds to its title bar, or opens from it, only moves: scaled, its text would be squashed.
+      const h = from.height / to.height;
+      const scale = h > 0.2 && h < 5 ? ` scale(${from.width / to.width}, ${h})` : "";
+      start = { transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px)${scale}` };
     }
     const end: Keyframe = from ? { transformOrigin: "0 0", transform: "none" } : { transform: "none", opacity: 1 };
     running.set(el, el.animate([start, end], TIMING));
