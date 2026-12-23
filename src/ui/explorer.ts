@@ -1894,11 +1894,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
 
   tabBtns.files.onclick = () => store.toggleExplorer("files");
   tabBtns.search.onclick = () => store.toggleExplorer("search");
-  tabBtns.vcs.onclick = () => {
-    const willOpen = store.activeView()?.explorerMode !== "vcs";
-    store.toggleExplorer("vcs");
-    if (willOpen) refreshStatus().then(renderBody);
-  };
+  tabBtns.vcs.onclick = () => store.toggleExplorer("vcs");
   footRefresh.onclick = () => {
     expandedCommits.clear();
     commitFilesCache.clear();
@@ -1992,6 +1988,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     el.classList.toggle("collapsed", !viewMode);
     // The user opened the search panel, not only another View that has it open.
     const opened = viewMode === "search" && lastShown.mode !== "search" && lastShown.view === view?.id;
+    const vcsOpened = viewMode === "vcs" && lastShown.mode !== "vcs";
     lastShown = { view: view?.id ?? "", mode: viewMode };
     if (opened) requestAnimationFrame(() => searchField()?.focus());
 
@@ -2036,12 +2033,15 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       }
     }
 
-    if (viewMode && viewMode !== mode) {
+    if (viewMode && (viewMode !== mode || vcsOpened)) {
       mode = viewMode;
+      // At once, with what is known. A remote machine answers later, and a click without any reaction looks broken.
+      renderBody();
       if (mode === "vcs") {
-        refreshStatus(rootGen).then(renderBody);
-      } else {
-        renderBody();
+        const gen = rootGen;
+        void refreshStatus(gen).then(() => {
+          if (gen === rootGen && mode === "vcs" && !inlineEdit) renderBody();
+        });
       }
     }
 

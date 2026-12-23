@@ -73,6 +73,35 @@ describe("Source Control", () => {
     expect(now.value).toBe("Fix the");
   });
 
+  it("opens at the click with what is known, while a remote machine has not answered yet", async () => {
+    await start("files");
+    files.push(M("b.py"));
+    let answer = () => {};
+    const usual = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "repo_status") await new Promise<void>((r) => (answer = r));
+      return usual(cmd, args);
+    });
+    store.activeView()!.explorerMode = "vcs";
+    explorer.render();
+    expect(explorer.el.querySelector(".exp-tab.active")!.getAttribute("title")).toContain("Source Control");
+    expect(names()).toEqual(["a.py"]);
+    await later();
+    answer();
+    await later();
+    expect(names()).toEqual(["a.py", "b.py"]);
+
+    // Closed and opened again: it looks again.
+    invokeMock.mockImplementation(usual);
+    store.activeView()!.explorerMode = null;
+    explorer.render();
+    files.push(M("c.py"));
+    store.activeView()!.explorerMode = "vcs";
+    explorer.render();
+    await later();
+    expect(names()).toEqual(["a.py", "b.py", "c.py"]);
+  });
+
   it("follows a background status with the same number of files", async () => {
     await start("vcs");
     store.setSpaceStatus(store.state.activeSpaceId, { branch: "main", ahead: 0, behind: 0, is_jj: false, files: [M("other.py")] });
