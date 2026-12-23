@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { h } from "./dom";
 import { errorText } from "./error_text";
 import { openModal } from "./modal";
@@ -106,6 +107,17 @@ export function showToast(message: string, kind: "info" | "error" = "info") {
     document.body.appendChild(toastHost);
   }
   const el = h("div", `toast-item${kind === "error" ? " err" : ""}`, { textContent: errorText(message) });
+  if (kind === "error") {
+    // It may name a file or a command to run, so it waits. Only the newest: old ones would pile up.
+    toastHost.querySelector(".toast-item.err")?.remove();
+    el.title = "Click to copy and close";
+    el.onclick = () => {
+      el.remove();
+      void api.clipboardWrite(el.textContent ?? "").then(() => showToast("Copied"));
+    };
+    toastHost.appendChild(el);
+    return;
+  }
   toastHost.appendChild(el);
   window.setTimeout(() => {
     el.classList.add("fade");

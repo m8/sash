@@ -146,7 +146,10 @@ describe("Files", () => {
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === "Delete")!.click();
     button("Delete").click();
     await later();
-    expect(document.querySelector(".toast-item")?.textContent).toContain("Permission denied");
+    const toast = document.querySelector<HTMLElement>(".toast-item")!;
+    expect(toast.textContent).toContain("Permission denied");
+    toast.click(); // an error waits for a click
+    expect(toast.isConnected).toBe(false);
   });
 
   it("Search does not take the keyboard when another View has it open", async () => {
