@@ -176,7 +176,12 @@ pub(crate) fn sandbox_bwrap_args(home: &Path, name: &str, folder: &Path) -> Vec<
     add(&[s("--bind"), folder.as_os_str(), folder.as_os_str(), s("--chdir"), folder.as_os_str()]);
 
     add(&[s("--clearenv"), s("--setenv"), s("HOME"), home.as_os_str()]);
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let path = env_changes()
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .and_then(|(_, value)| value.as_ref()?.to_str().map(String::from))
+        .or_else(|| std::env::var("PATH").ok())
+        .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into());
     add(&[s("--setenv"), s("PATH"), s(&format!("{}:{path}", home.join(".local/bin").display()))]);
     for key in KEPT_ENV {
         if let Some(v) = std::env::var_os(key) {
@@ -226,7 +231,7 @@ impl SandboxBox {
         let file = |name: &str| std::fs::File::create(self.dir.join(name)).map_err(|e| e.to_string());
         let start = r#"hc=$(command -v herdr-core || command -v hc) || { echo "hc is not installed" >&2; exit 127; }
 "$hc" server start >/dev/null && : > "$HOME/.local/state/herdr-core/ready" && exec sleep infinity"#;
-        Command::new("bwrap")
+        program("bwrap")
             .args(["--info-fd", "1"])
             .args(sandbox_bwrap_args(&self.home, &self.name, folder))
             .args(["sh", "-c", start])
@@ -275,7 +280,7 @@ impl SandboxBox {
                 self.start_holder(&folder)?;
             }
         }
-        let err = Command::new("bwrap")
+        let err = program("bwrap")
             .arg("--die-with-parent")
             .args(sandbox_bwrap_args(&self.home, &self.name, &folder))
             .args(cmd)

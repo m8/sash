@@ -20,6 +20,7 @@ export const BUILD: BuildInfo =
 /** The CSP in tauri.conf.json allows exactly this address. */
 const LATEST_URL = "https://api.github.com/repos/m8/sash/releases/latest";
 const DEB_URL = "https://github.com/m8/sash/releases/latest/download/sash_amd64.deb";
+const APPIMAGE_URL = "https://github.com/m8/sash/releases/latest/download/sash_x86_64.AppImage";
 const STORAGE_KEY = "sash.updates.v1";
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -96,5 +97,10 @@ export async function dailyUpdateCheck(tell: (version: string) => void): Promise
 export function updateCommand(exe: string): string {
   const src = /^(\/.+)\/src-tauri\/target\/release\/sash$/.exec(exe)?.[1];
   if (src) return `cd '${src.replace(/'/g, `'\\''`)}' && git pull && ./install.sh`;
+  if (/\.AppImage$/i.test(exe)) {
+    // Beside the old file first: a download that stops halfway must not leave a broken Sash.
+    const file = `'${exe.replace(/'/g, `'\\''`)}'`;
+    return `wget -O ${file}.new ${APPIMAGE_URL} && chmod +x ${file}.new && mv ${file}.new ${file}`;
+  }
   return `wget -O /tmp/sash.deb ${DEB_URL} && sudo apt install /tmp/sash.deb`;
 }

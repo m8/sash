@@ -1135,3 +1135,61 @@ fn real_sandbox_changes_one_folder_only() {
     assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "new\n");
     assert!(!home.join(".local/share/sash/sandbox/boxes").join(&sb.machine).exists());
 }
+
+#[test]
+fn an_appimage_gives_started_programs_the_users_own_environment() {
+    let dir = "/tmp/.mount_SashAb";
+    let vars = [
+        ("PATH", "/tmp/.mount_SashAb/usr/bin/:/tmp/.mount_SashAb/bin/:/home/dev/.local/bin:/usr/bin"),
+        ("LD_LIBRARY_PATH", "/tmp/.mount_SashAb/usr/lib/:/tmp/.mount_SashAb/lib/"),
+        ("PYTHONHOME", "/tmp/.mount_SashAb/usr/"),
+        ("XDG_DATA_DIRS", "/tmp/.mount_SashAb/usr/share/:/usr/share:"),
+        ("GTK_THEME", "Adwaita:light"),
+        ("APPIMAGE", "/home/dev/Sash.AppImage"),
+        ("HOME", "/home/dev"),
+        ("LANG", "en_US.UTF-8"),
+    ];
+    let changes = appimage_env_changes(dir, vars.iter().map(|(k, v)| (k.into(), v.into())));
+    let got: Vec<(&str, Option<&str>)> =
+        changes.iter().map(|(k, v)| (k.to_str().unwrap(), v.as_ref().map(|v| v.to_str().unwrap()))).collect();
+    assert_eq!(
+        got,
+        [
+            ("PATH", Some("/home/dev/.local/bin:/usr/bin")),
+            ("LD_LIBRARY_PATH", None),
+            ("PYTHONHOME", None),
+            ("XDG_DATA_DIRS", Some("/usr/share")),
+            ("GTK_THEME", None),
+            ("APPIMAGE", None),
+        ]
+    );
+}
+
+#[test]
+fn another_sash_starts_from_the_appimage_file_and_not_from_its_mount() {
+    let var = |k: &str| match k {
+        "APPDIR" => Some("/tmp/.mount_SashAb".into()),
+        "APPIMAGE" => Some("/home/dev/Sash.AppImage".into()),
+        _ => None,
+    };
+    let (exe, dir) = own_exe("/tmp/.mount_SashAb/usr/bin/sash".into(), var);
+    assert_eq!((exe.to_str().unwrap(), dir.as_deref()), ("/home/dev/Sash.AppImage", Some("/tmp/.mount_SashAb")));
+    // An installed Sash that another AppImage started, for example its terminal.
+    assert_eq!(own_exe("/usr/bin/sash".into(), var), ("/usr/bin/sash".into(), None));
+}
+
+#[test]
+fn every_program_starts_through_program() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for entry in std::fs::read_dir(src).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name == "tests.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code = text.split("#[cfg(test)]\nmod").next().unwrap();
+        let direct = code.matches(" Command::new(").count();
+        assert_eq!(direct, usize::from(name == "shell.rs"), "{name}: use program() instead of Command::new");
+    }
+}

@@ -1,6 +1,7 @@
 //! Running programs and shell scripts, here and on hc machines, and validating what goes into argv.
 
 use super::*;
+use std::ffi::{OsStr, OsString};
 
 pub(crate) fn validate_non_flag(val: &str, label: &str) -> Result<(), String> {
     let t = val.trim();
@@ -51,18 +52,76 @@ pub(crate) fn shell_quote_path(p: &str) -> String {
     }
 }
 
-pub(crate) fn run_cmd_bytes(program: &str, args: &[String]) -> Result<Vec<u8>, String> {
-    let out = Command::new(program)
+/// The file to start for another Sash: the program itself, or the AppImage file it was unpacked from.
+/// The program inside an AppImage has a path that is gone when Sash ends.
+pub(crate) fn own_exe(exe: PathBuf, var: impl Fn(&str) -> Option<OsString>) -> (PathBuf, Option<String>) {
+    match (var("APPDIR"), var("APPIMAGE")) {
+        // Another AppImage may have started this Sash: its variables then say nothing about us.
+        (Some(dir), Some(image)) if !dir.is_empty() && exe.starts_with(&dir) => {
+            (image.into(), Some(dir.to_string_lossy().into_owned()))
+        }
+        _ => (exe, None),
+    }
+}
+
+/// An AppImage starts Sash with its own libraries and settings in the environment. A shell, git or Python
+/// that Sash starts must not get them. Returns the variables to change: a new value, or None to remove it.
+pub(crate) fn appimage_env_changes(
+    appdir: &str,
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, Option<OsString>)> {
+    const ALWAYS: [&str; 7] =
+        ["APPDIR", "APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "ARGV0", "OWD", "GTK_THEME", "PYTHONDONTWRITEBYTECODE"];
+    vars.filter_map(|(key, value)| {
+        if ALWAYS.iter().any(|k| key == *k) {
+            return Some((key, None));
+        }
+        let text = value.to_str()?;
+        if !text.contains(appdir) {
+            return None;
+        }
+        let rest: Vec<&str> = text.split(':').filter(|p| !p.is_empty() && !p.starts_with(appdir)).collect();
+        Some((key, (!rest.is_empty()).then(|| rest.join(":").into())))
+    })
+    .collect()
+}
+
+/// What to change in the environment of started programs; empty unless Sash runs from an AppImage.
+pub(crate) fn env_changes() -> &'static [(OsString, Option<OsString>)] {
+    static CHANGES: OnceLock<Vec<(OsString, Option<OsString>)>> = OnceLock::new();
+    CHANGES.get_or_init(|| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        match own_exe(exe, |k| std::env::var_os(k)).1 {
+            Some(dir) => appimage_env_changes(&dir, std::env::vars_os()),
+            None => Vec::new(),
+        }
+    })
+}
+
+/// Use this instead of `Command::new`: it gives the program the user's own environment.
+pub(crate) fn program(name: impl AsRef<OsStr>) -> Command {
+    let mut cmd = Command::new(name);
+    for (key, value) in env_changes() {
+        match value {
+            Some(v) => cmd.env(key, v),
+            None => cmd.env_remove(key),
+        };
+    }
+    cmd
+}
+
+pub(crate) fn run_cmd_bytes(name: &str, args: &[String]) -> Result<Vec<u8>, String> {
+    let out = program(name)
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("failed to run {program}: {e}"))?;
+        .map_err(|e| format!("failed to run {name}: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let detail = if !err.is_empty() { err } else { stdout };
         return Err(if detail.is_empty() {
-            format!("{program} exited with {}", out.status)
+            format!("{name} exited with {}", out.status)
         } else {
             detail
         });
@@ -84,14 +143,14 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-pub(crate) fn run_cmd_stdin(program: &str, args: &[String], input: &[u8]) -> Result<String, String> {
-    let mut child = Command::new(program)
+pub(crate) fn run_cmd_stdin(name: &str, args: &[String], input: &[u8]) -> Result<String, String> {
+    let mut child = program(name)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("failed to spawn {program}: {e}"))?;
+        .map_err(|e| format!("failed to spawn {name}: {e}"))?;
 
     // Write stdin on a scoped thread while draining stdout/stderr so >64 KiB payloads can NEVER deadlock!
     let stdin = child.stdin.take();
@@ -105,12 +164,12 @@ pub(crate) fn run_cmd_stdin(program: &str, args: &[String], input: &[u8]) -> Res
         let _ = writer.join();
         res
     })
-    .map_err(|e| format!("failed waiting for {program}: {e}"))?;
+    .map_err(|e| format!("failed waiting for {name}: {e}"))?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if err.is_empty() {
-            format!("{program} exited with {}", out.status)
+            format!("{name} exited with {}", out.status)
         } else {
             err
         });

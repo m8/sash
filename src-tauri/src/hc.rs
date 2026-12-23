@@ -309,7 +309,7 @@ pub(crate) async fn known_agents(
                     &[],
                 )?
             } else {
-                Command::new("sh")
+                program("sh")
                     .args(["-lc", probe])
                     .stdin(Stdio::null())
                     .output()

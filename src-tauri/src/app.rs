@@ -91,7 +91,7 @@ pub(crate) fn workbench_relaunch(
         }
     }
     let extra_args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Err(e) = Command::new(&watch.exe_path)
+    if let Err(e) = program(&watch.exe_path)
         .args(extra_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -212,7 +212,7 @@ pub(crate) async fn notify_desktop(title: String, body: String) -> Result<(), St
     blocking(move || {
         #[cfg(target_os = "linux")]
         {
-            let _ = Command::new("notify-send")
+            let _ = program("notify-send")
                 .args(["-a", "Sash", "--", &t, &b])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

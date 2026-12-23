@@ -439,7 +439,7 @@ pub(crate) async fn file_download(
             let src = expand_local_path(src_trimmed);
             let meta = std::fs::metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?;
             if meta.is_dir() {
-                let status = Command::new("cp")
+                let status = program("cp")
                     .args([
                         "-rp",
                         "--",
@@ -463,7 +463,7 @@ pub(crate) async fn file_download(
         // Fast path: direct scp for plain SSH machines (handles arbitrarily large files & folders)
         if let Some(ssh_target) = resolve_hc_ssh_target(m_name) {
             let remote_spec = format!("{ssh_target}:{src_trimmed}");
-            let out = Command::new("scp")
+            let out = program("scp")
                 .args([
                     "-r",
                     "-p",
@@ -550,7 +550,7 @@ end repeat
 set AppleScript's text item delimiters to linefeed
 return out as text"#
             };
-            let out = Command::new("osascript")
+            let out = program("osascript")
                 .args(["-e", script])
                 .stdin(Stdio::null())
                 .output()
@@ -591,7 +591,7 @@ return out as text"#
                     .filter(|l| !l.is_empty())
                     .collect::<Vec<_>>()
             };
-            match Command::new("zenity")
+            match program("zenity")
                 .args(&zenity_args)
                 .stdin(Stdio::null())
                 .output()
@@ -618,7 +618,7 @@ return out as text"#
             } else {
                 &["--getopenfilename", &home, "--multiple", "--separate-output"]
             };
-            let kdialog_res = Command::new("kdialog").args(kdialog_args).stdin(Stdio::null()).output();
+            let kdialog_res = program("kdialog").args(kdialog_args).stdin(Stdio::null()).output();
             if let Ok(out) = kdialog_res {
                 if out.status.success() {
                     return Ok(picked(&out));
@@ -698,7 +698,7 @@ pub(crate) async fn file_upload(
                 }
                 if *is_dir {
                     let target_slash = format!("{}/", target_dir.to_string_lossy().trim_end_matches('/'));
-                    let status = Command::new("cp")
+                    let status = program("cp")
                         .args(["-rp", "--", &src.to_string_lossy(), &target_slash])
                         .status()
                         .map_err(|e| format!("cp failed: {e}"))?;
@@ -757,7 +757,7 @@ pub(crate) async fn file_upload(
                 scp_args.push(src.to_string_lossy().into_owned());
             }
             scp_args.push(remote_spec);
-            if let Ok(o) = Command::new("scp").args(&scp_args).stdin(Stdio::null()).output() {
+            if let Ok(o) = program("scp").args(&scp_args).stdin(Stdio::null()).output() {
                 if o.status.success() {
                     return Ok(sources.iter().map(|(_, base, _)| join_remote(base)).collect());
                 }

@@ -17,7 +17,14 @@ sudo apt install ./sash.deb
 
 `apt` also installs the system libraries that Sash needs. To remove Sash, run `sudo apt remove sash`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
 
-On other systems, build it from source:
+On another Linux with glibc 2.39 or newer, take the AppImage. It is one file that needs no installation. It is about 83 MB, because it brings its own copy of WebKitGTK:
+
+```bash
+wget -O Sash.AppImage https://github.com/m8/sash/releases/latest/download/sash_x86_64.AppImage &&
+chmod +x Sash.AppImage && ./Sash.AppImage
+```
+
+Or build it from source:
 
 ```bash
 git clone https://github.com/m8/sash.git && sash/install.sh

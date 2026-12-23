@@ -257,6 +257,12 @@ pub(crate) async fn pty_open(
             }
             c
         };
+        for (key, value) in env_changes() {
+            match value {
+                Some(v) => cmd.env(key, v),
+                None => cmd.env_remove(key),
+            }
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
 

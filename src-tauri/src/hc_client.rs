@@ -1,9 +1,9 @@
-use crate::PtyEmitMsg;
+use crate::{shell::program, PtyEmitMsg};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -108,7 +108,7 @@ impl HcConn {
         hc_bin: &str,
         slot: &Arc<Mutex<Option<Arc<HcConn>>>>,
     ) -> Result<Arc<Self>, String> {
-        let mut child = Command::new(hc_bin)
+        let mut child = program(hc_bin)
             .arg("connect")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -826,6 +826,7 @@ pub fn normalize_terminal_list(mut val: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::io::Cursor;
 
     #[test]

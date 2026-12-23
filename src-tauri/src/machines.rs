@@ -173,21 +173,21 @@ pub(crate) fn open_url_external(url: &str) -> Result<(), String> {
         return Err("invalid URL".into());
     }
     #[cfg(target_os = "linux")]
-    let spawn_res = Command::new("xdg-open")
+    let spawn_res = program("xdg-open")
         .arg(trimmed)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
     #[cfg(target_os = "macos")]
-    let spawn_res = Command::new("open")
+    let spawn_res = program("open")
         .arg(trimmed)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
     #[cfg(target_os = "windows")]
-    let spawn_res = Command::new("cmd")
+    let spawn_res = program("cmd")
         .args(["/C", "start", "", trimmed])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -257,7 +257,7 @@ pub(crate) async fn hc_machine_reconnect(
             }
         }
 
-        let mut child = match Command::new("ssh")
+        let mut child = match program("ssh")
             .args([
                 "-o",
                 "ControlPath=none",

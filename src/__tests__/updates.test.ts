@@ -69,6 +69,14 @@ describe("update check", () => {
     );
   });
 
+  it("an AppImage is replaced only after the whole download", () => {
+    const url = "https://github.com/m8/sash/releases/latest/download/sash_x86_64.AppImage";
+    expect(updateCommand("/home/dev/it's/Sash.AppImage")).toBe(
+      `wget -O '/home/dev/it'\\''s/Sash.AppImage'.new ${url} && chmod +x '/home/dev/it'\\''s/Sash.AppImage'.new && ` +
+        `mv '/home/dev/it'\\''s/Sash.AppImage'.new '/home/dev/it'\\''s/Sash.AppImage'`,
+    );
+  });
+
   it("the Sash page shows the version, checks on demand and copies the command", async () => {
     vi.spyOn(api, "sashExePath").mockResolvedValue("/usr/bin/sash");
     const copy = vi.spyOn(api, "clipboardWrite").mockResolvedValue();

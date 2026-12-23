@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds the Ubuntu package on this computer and publishes it as a GitHub release.
+# Builds the Ubuntu package and the AppImage on this computer and publishes them as a GitHub release.
 #
 #   ./make_release.sh          the version in tauri.conf.json
 #   ./make_release.sh 0.2.0    sets this version first, in a commit of its own
 #
 # It releases the last commit; changes that are not committed stay out. Everything runs locally
 # until the question at the end. Only the answer "yes" pushes the commits and publishes.
-# Needs Docker, git, npm and gh. The build runs in Ubuntu 24.04, so the package also runs on newer ones.
+# Needs Docker, git, npm and gh. The build runs in Ubuntu 24.04, so both files also run on newer systems.
 set -eu
 cd "$(dirname "$0")"
 
@@ -67,7 +67,7 @@ say "Building and testing Sash $version"
 rm -rf "$OUT"
 mkdir "$OUT"
 docker run --rm --init --cpu-shares 256 --user "$(id -u):$(id -g)" \
-  -e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e COMMIT="$commit" \
+  -e APPIMAGE_EXTRACT_AND_RUN=1 -e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e COMMIT="$commit" \
   -v "$PWD/.git:/repo.git:ro" -v "$PWD/$OUT:/out" -v sash-release-cache:/cache \
   "$IMAGE" sh -euc '
     mkdir -p "$HOME"
@@ -78,8 +78,9 @@ docker run --rm --init --cpu-shares 256 --user "$(id -u):$(id -g)" \
     npx tsc --noEmit
     npm run test:all
     rm -rf "$CARGO_TARGET_DIR/release/bundle"
-    npm run tauri build -- --bundles deb --config "{\"bundle\":{\"active\":true}}"
-    cp "$CARGO_TARGET_DIR"/release/bundle/deb/*.deb /out/sash_amd64.deb'
+    npm run tauri build -- --bundles deb,appimage --config "{\"bundle\":{\"active\":true}}"
+    cp "$CARGO_TARGET_DIR"/release/bundle/deb/*.deb /out/sash_amd64.deb
+    cp "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage /out/sash_x86_64.AppImage'
 
 say "Installing the package in a clean Ubuntu 24.04"
 docker run --rm -v "$PWD/$OUT:/out:ro" ubuntu:24.04 sh -euc '
@@ -87,6 +88,21 @@ docker run --rm -v "$PWD/$OUT:/out:ro" ubuntu:24.04 sh -euc '
   apt-get install -y -qq /out/sash_amd64.deb >/tmp/log 2>&1 || { tail -20 /tmp/log; exit 1; }
   if ldd /usr/bin/sash | grep "not found"; then exit 1; fi
   dpkg-query -W sash'
+
+say "Starting the AppImage in a clean Ubuntu 24.04"
+# The packages are what every desktop has and an AppImage therefore leaves out: X11, OpenGL, fonts.
+docker run --rm --init -v "$PWD/$OUT:/out:ro" ubuntu:24.04 sh -euc '
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends xvfb xauth procps dbus \
+    libegl1 libgl1 libgles2 libgbm1 fontconfig fonts-dejavu-core libfribidi0 libharfbuzz0b libfreetype6 >/tmp/log 2>&1 || { tail -20 /tmp/log; exit 1; }
+  export APPIMAGE_EXTRACT_AND_RUN=1
+  xvfb-run -a dbus-run-session -- /out/sash_x86_64.AppImage >/tmp/log 2>&1 &
+  for i in $(seq 30); do
+    if pgrep -f WebKitWebProcess >/dev/null && [ -s "$HOME/.config/sash/sash.log" ]; then echo "The window opened."; exit 0; fi
+    sleep 1
+  done
+  tail -20 /tmp/log
+  exit 1'
 
 # --- private words: this computer and this user, and in the commits also unknown home folders ---
 words=$(
@@ -107,11 +123,12 @@ in_package() { grep -inwF -e "$words" "$work/package" || true; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git log -p --text origin/main.."$commit" >"$work/commits"
+# The AppImage holds the same program; the rest of it comes from Ubuntu.
 dpkg-deb -R "$OUT/sash_amd64.deb" "$work/deb"
 find "$work/deb" -type f -exec strings -n 6 {} + >"$work/package"
 
-say "Ready: Sash $version, $(du -h "$OUT/sash_amd64.deb" | cut -f1)"
-echo "Package:  $PWD/$OUT/sash_amd64.deb"
+say "Ready: Sash $version"
+du -h "$PWD/$OUT"/*
 echo "Commits that would be pushed to $REPO:"
 git log --format='  %h %s' origin/main.."$commit"
 [ -n "$(git status --porcelain)" ] && echo "Not in this release, because not committed:" && git status --short
@@ -128,5 +145,5 @@ if [ "$answer" != yes ]; then
   exit 0
 fi
 git push -q origin "$commit:main"
-gh release create "v$version" "$OUT/sash_amd64.deb" --repo "$REPO" --target "$commit" \
-  --title "Sash $version" --notes "Package for Ubuntu 24.04 or newer (64-bit Intel or AMD)."
+gh release create "v$version" "$OUT/sash_amd64.deb" "$OUT/sash_x86_64.AppImage" --repo "$REPO" --target "$commit" \
+  --title "Sash $version" --notes "sash_amd64.deb: Ubuntu 24.04 or newer. sash_x86_64.AppImage: other Linux systems with glibc 2.39 or newer. Both for 64-bit Intel or AMD."

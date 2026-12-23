@@ -1,3 +1,4 @@
+use crate::shell::program;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -158,7 +159,7 @@ fn curl_get_json_with_headers(
     headers: &[(&str, &str)],
     timeout_secs: u64,
 ) -> Result<(u16, Value), String> {
-    let mut child = Command::new("curl")
+    let mut child = program("curl")
         .args([
             "-sS",
             "--max-time",
@@ -278,7 +279,7 @@ fn probe_antigravity() -> SubscriptionProvider {
         return no_quota("antigravity", "Antigravity", None, "unavailable", None);
     };
 
-    let mut cmd = Command::new(agy_bin);
+    let mut cmd = program(agy_bin);
     cmd.args(["usage", "--json"]);
     match run_command_with_timeout(&mut cmd, Duration::from_secs(10)) {
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {

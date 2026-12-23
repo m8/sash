@@ -61,6 +61,7 @@ pub fn run() {
     let raw_exe = std::env::current_exe().unwrap_or_default();
     let exe_str = raw_exe.to_string_lossy();
     let exe_path = PathBuf::from(exe_str.strip_suffix(" (deleted)").unwrap_or(&exe_str));
+    let (exe_path, _) = own_exe(exe_path, |k| std::env::var_os(k));
     let initial_sig = binary_file_sig(&exe_path)
         .map(|(s, _, _)| s)
         .unwrap_or_default();
