@@ -86,6 +86,9 @@ export function registerDiffPane() {
         renderSideBySide: true,
         automaticLayout: false,
         minimap: { enabled: false },
+        glyphMargin: false,
+        renderMarginRevertIcon: false, // it needs the empty column
+        lineNumbersMinChars: 3,
         smoothScrolling: false, // as in the editor
         dragAndDrop: false, // Sash does not load Monaco's drag and drop: a drag inside a selection would do nothing
         scrollBeyondLastLine: false,

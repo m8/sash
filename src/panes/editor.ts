@@ -144,6 +144,9 @@ export function registerEditorPane() {
         fontLigatures: s0.fontLigatures,
         lineHeight: 20,
         minimap: { enabled: false },
+        glyphMargin: false, // Sash has no breakpoints: an empty column before the numbers
+        lineNumbersMinChars: 3, // grows with the file
+        lineDecorationsWidth: 4, // the change bar; Monaco adds 16 px for the fold arrows
         // Off, as in VS Code: on a wheel Monaco would animate each step for 125 ms, and the text trails the hand.
         smoothScrolling: false,
         scrollBeyondLastLine: false,
