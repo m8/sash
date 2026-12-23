@@ -16,33 +16,6 @@ interface RegisteredLangEntry {
 }
 
 // Core mappings only for grammars bundled in Sash's slim Monaco build.
-const BUILTIN_LABELS: Record<string, string> = {
-  cpp: "C++",
-  c: "C",
-  rust: "Rust",
-  python: "Python",
-  typescript: "TypeScript",
-  javascript: "JavaScript",
-  go: "Go",
-  shell: "Shell",
-  json: "JSON",
-  yaml: "YAML",
-  ini: "INI",
-  markdown: "Markdown",
-  dockerfile: "Dockerfile",
-  protobuf: "Protobuf",
-  systemverilog: "SystemVerilog",
-  wgsl: "WGSL",
-  lua: "Lua",
-  sql: "SQL",
-  css: "CSS",
-  scss: "SCSS",
-  less: "Less",
-  html: "HTML",
-  xml: "XML",
-  plaintext: "Plain Text",
-};
-
 const BUILTIN_EXT_MAP: Record<string, string> = {
   c: "c",
   h: "c",
@@ -189,12 +162,6 @@ export function registerExtensionLanguage(spec: ExtensionLanguageSpec): () => vo
     extLangs.delete(spec.id);
     emitLanguagesChanged();
   };
-}
-
-export function languageLabel(langId: string): string {
-  const ext = extLangs.get(langId);
-  if (ext) return ext.spec.label;
-  return BUILTIN_LABELS[langId] ?? langId.toUpperCase();
 }
 
 export function langForPath(path: string): string {

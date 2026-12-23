@@ -21,6 +21,8 @@ export interface PaneTab extends TabRef {
   icon: string;
   front: boolean;
   preview?: boolean;
+  /** The folder of a file, when another tab of the row has the same name. */
+  folder?: string;
   /** "working", "blocked" or "done", for an agent. */
   stage?: string;
 }
@@ -42,6 +44,11 @@ const docIcon = (doc: DocItem) => {
 export function tabsOf(view: ViewModel, paneId: string, stage: TabActions["stage"] = () => ""): PaneTab[] {
   const { terminals, views } = store.state;
   const leaf = findLeaf(view.root, paneId) ?? { kind: "leaf" as const, paneId };
+  const names = leafPanes(leaf).flatMap((id) => {
+    const p = view.panes[id];
+    return p?.type === "docs" ? p.docs.map((d) => d.title) : [];
+  });
+  const isDouble = (name: string) => names.indexOf(name) !== names.lastIndexOf(name);
   return leafPanes(leaf).flatMap((id): PaneTab[] => {
     const p = view.panes[id];
     const shown = id === leaf.paneId;
@@ -55,6 +62,7 @@ export function tabsOf(view: ViewModel, paneId: string, stage: TabActions["stage
         icon: docIcon(d),
         front: shown && d.id === p.activeDocId,
         preview: Boolean(d.preview),
+        folder: isDouble(d.title) ? d.path.split("/").at(-2) : undefined,
       }));
     }
     if (isHelpersPane(p)) {
@@ -155,6 +163,7 @@ export function createTabBar(viewId: string, paneId: string, actions: TabActions
       h("span", `doc-tab-icon ${t.stage ?? ""}`.trim(), { innerHTML: t.icon }),
       h("span", "doc-tab-title", { textContent: t.title }),
     );
+    if (t.folder) tab.append(h("span", "doc-tab-folder", { textContent: t.folder }));
     tab.onclick = () => selectTab(viewId, t);
     if (t.docId) tab.ondblclick = () => store.pinDoc(viewId, t.paneId, t.docId!);
     tab.oncontextmenu = (e) => {

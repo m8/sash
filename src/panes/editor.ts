@@ -9,7 +9,6 @@ import {
   bindMonacoLanguages,
   getExtensionThemeRules,
   langForPath,
-  languageLabel,
   subscribeLanguages,
 } from "./languages";
 import { uiIcon } from "../ui/icons";
@@ -112,24 +111,21 @@ export function registerEditorPane() {
 
       const wrap = h("div", "editor-pane");
 
-      const bar = h("div", "editor-toolbar");
+      // The tab shows the name, the path and unsaved text. This row appears only with a message.
+      const bar = h("div", "editor-toolbar", { hidden: true });
 
-      const status = h("span", "editor-status", { textContent: "Loading…" });
+      const status = h("span", "editor-status");
 
       const spacer = document.createElement("div");
       spacer.style.flex = "1";
 
-      const saveBtn = h("button", "icon-btn", { textContent: "Save", title: "Save (Ctrl+S)", disabled: true });
+      const saveBtn = h("button", "icon-btn", { textContent: "Save", title: "Save (Ctrl+S)", hidden: true });
 
       const langId = langForPath(path);
-      const langBadge = h("span", "editor-lang-badge", {
-        textContent: languageLabel(langId),
-        title: `Syntax highlighting: ${languageLabel(langId)} (${langId})`,
-      });
 
       const reloadBtn = h("button", "icon-btn", { innerHTML: uiIcon("refresh", 14), title: "Reload from disk" });
 
-      bar.append(status, spacer, langBadge, saveBtn, reloadBtn);
+      bar.append(status, spacer, saveBtn, reloadBtn);
 
       const host = h("div", "editor-host");
 
@@ -191,18 +187,21 @@ export function registerEditorPane() {
         dirty = model.getValue() !== savedText;
         if (dirty !== was) markTab(pane.id, dirty);
         if (dirty) _ctx.pinSelf?.();
-        saveBtn.disabled = !dirty || saving;
-        saveBtn.textContent = saving ? "Saving…" : dirty ? "Save ●" : "Saved";
+        saveBtn.disabled = saving;
+        saveBtn.hidden = !dirty;
       };
 
-      const showPath = () => {
-        status.textContent = status.title = machine ? `${machine}:${path}` : path;
-        status.style.color = "";
+      const say = (text: string, color = "", tip = "") => {
+        status.textContent = text;
+        status.title = tip;
+        status.style.color = color;
+        bar.hidden = !text;
       };
 
       const loadFile = async () => {
         loading = true;
-        if (!loadFailed) showPath(); // a retry keeps the reason on the screen until it works
+        // Only for a slow read, so that the text does not jump. A retry keeps the reason until it works.
+        const slow = loadFailed ? 0 : window.setTimeout(() => !disposed && say("Loading…"), 400);
         editor.updateOptions({ readOnly: true });
         try {
           const text = await (loaded ? api.fileReadText(path, machine) : takeText(path, machine));
@@ -215,7 +214,7 @@ export function registerEditorPane() {
           openDone(path);
           savedText = model.getValue();
           loaded = true;
-          if (loadFailed) showPath();
+          say("");
           loadFailed = false;
           updateDirty();
           if (initialLine > 0) {
@@ -225,11 +224,10 @@ export function registerEditorPane() {
         } catch (err) {
           if (!disposed) {
             loadFailed = true;
-            status.textContent = fileErrorText(err);
-            status.title = errorText(err);
-            status.style.color = "var(--red)";
+            say(fileErrorText(err), "var(--red)", errorText(err));
           }
         } finally {
+          window.clearTimeout(slow);
           loading = false;
           if (!disposed) editor.updateOptions({ readOnly: !loaded });
         }
@@ -249,14 +247,10 @@ export function registerEditorPane() {
           updateDirty();
         },
         conflict: (on) => {
-          if (!on) return showPath();
-          status.textContent = "Changed on disk. Your unsaved text is kept; saving will ask first.";
-          status.style.color = "var(--yellow)";
+          say(on ? "Changed on disk. Your unsaved text is kept; saving will ask first." : "", "var(--yellow)");
         },
         missing: (on) => {
-          if (!on) return showPath();
-          status.textContent = "Deleted on disk. The text here is kept.";
-          status.style.color = "var(--yellow)";
+          say(on ? "Deleted on disk. The text here is kept." : "", "var(--yellow)");
         },
         retry: () => {
           if (machine && loadFailed && !loading) void loadFile();
@@ -275,17 +269,11 @@ export function registerEditorPane() {
           savedText = text;
           diskText = text;
           bars.refresh();
-          status.textContent = `Saved ${path.split("/").pop()}`;
-          status.style.color = "var(--green)";
-          window.setTimeout(() => {
-            if (!disposed) showPath();
-          }, 1500);
+          say("");
           return true;
         } catch (err) {
           if (!disposed) {
-            status.textContent = `Not saved: ${fileErrorText(err)}`;
-            status.title = errorText(err);
-            status.style.color = "var(--red)";
+            say(`Not saved: ${fileErrorText(err)}`, "var(--red)", errorText(err));
           }
           return false;
         } finally {
@@ -300,8 +288,6 @@ export function registerEditorPane() {
         if (model.getLanguageId() !== nextLang) {
           monaco.editor.setModelLanguage(model, nextLang);
         }
-        langBadge.textContent = languageLabel(nextLang);
-        langBadge.title = `Syntax highlighting: ${languageLabel(nextLang)} (${nextLang})`;
       });
 
       const changeDisp = model.onDidChangeContent(updateDirty);
@@ -352,7 +338,8 @@ export function registerEditorPane() {
         }
         bars.refresh();
       };
-      const commitActions = [
+      const actions = [
+        editor.addAction?.({ id: "sash.reload", label: "Reload from Disk", contextMenuGroupId: "9_sash", contextMenuOrder: 3, run: () => reload() }),
         editor.addAction?.({
           id: "sash.commitPushLines",
           label: "Commit and Push This Change…",
@@ -370,7 +357,8 @@ export function registerEditorPane() {
       ];
       const removeSaveKey = onSaveKey(wrap, () => void doSave());
       saveBtn.onclick = () => doSave();
-      reloadBtn.onclick = () => void guardUnsaved([pane.id], () => void loadFile());
+      const reload = () => void guardUnsaved([pane.id], () => void loadFile());
+      reloadBtn.onclick = reload;
       const untrack = trackDoc(pane.id, { title: path.split("/").pop() || path, isDirty: () => dirty, save: doSave });
       const detachAddons = attachEditorAddons({ editor, el: wrap, save: doSave, close: () => _ctx.closeSelf() });
 
@@ -406,7 +394,7 @@ export function registerEditorPane() {
           disk.dispose();
           window.removeEventListener(REPO_CHANGED, onRepoChanged);
           bars.dispose();
-          commitActions.forEach((a) => a?.dispose());
+          actions.forEach((a) => a?.dispose());
           untrack();
           removeSaveKey();
           detachAddons();

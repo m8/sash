@@ -53,6 +53,13 @@ describe("document tab menu", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows the folder only for files with the same name", () => {
+    const folders = () => [...group.frame.querySelectorAll(".doc-tab-folder")].map((f) => f.textContent);
+    expect(folders()).toEqual([]);
+    store.openDoc({ kind: "editor", title: "a.ts", path: "/work/proj/tests/a.ts", machine: "box" }, { spaceId: store.activeView()!.spaceId });
+    expect(folders()).toEqual(["src", "tests"]);
+  });
+
   it("copies the full path and the path inside the Space", async () => {
     const copy = vi.spyOn(api, "clipboardWrite").mockResolvedValue(undefined as never);
     await choose("b.ts", "Copy Path");

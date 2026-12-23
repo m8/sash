@@ -57,7 +57,6 @@ vi.mock("../panes/languages", () => ({
   bindMonacoLanguages() {},
   getExtensionThemeRules: () => [],
   langForPath: () => "plaintext",
-  languageLabel: () => "Text",
   subscribeLanguages: () => () => {},
 }));
 
@@ -183,6 +182,8 @@ describe("unsaved and changed files", () => {
         await vi.advanceTimersByTimeAsync(2100);
       };
       const { inst, save, type } = await open();
+      const row = document.querySelector<HTMLElement>(".editor-toolbar")!;
+      expect(row.hidden).toBe(true); // a second row only when there is something to say
       mon.edits = 0;
       await agentWrites("a\nB\nc");
       expect(mon.text).toBe("a\nB\nc");
@@ -204,15 +205,18 @@ describe("unsaved and changed files", () => {
       await agentWrites("agent");
       expect(mon.text).toBe("mine");
       expect(document.querySelector(".editor-status")!.textContent).toContain("Changed on disk");
+      expect(row.hidden).toBe(false);
+      expect(save.hidden).toBe(false);
       save.click();
       await flush();
       button("Overwrite").click();
       await flush();
       expect(disk).toBe("mine");
+      expect(row.hidden).toBe(true);
       await agentWrites("agent 2");
       expect(mon.text).toBe("agent 2");
       inst.dispose();
-      expect(vi.getTimerCount()).toBeLessThanOrEqual(1); // at most the "Saved" message
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }

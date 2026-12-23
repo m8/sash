@@ -25,7 +25,6 @@ import {
   bindMonacoLanguages,
   getExtensionThemeRules,
   langForPath,
-  languageLabel,
   subscribeLanguages,
 } from "../panes/languages";
 
@@ -68,7 +67,6 @@ describe("Extra languages", () => {
     expect(langForPath("/work/build.zig")).toBe("zig");
     expect(langForPath("/work/flake.nix")).toBe("nix");
     expect(langForPath("/work/fix.patch")).toBe("diff");
-    expect(languageLabel("cuda")).toBe("CUDA");
     expect(getExtensionThemeRules().some((r) => r.token === "cuda.qualifier")).toBe(true);
     expect(onLangChange).toHaveBeenCalled();
 

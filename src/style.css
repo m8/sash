@@ -1977,6 +1977,12 @@ body.is-dragging-space * {
   white-space: nowrap;
 }
 
+.doc-tab-folder {
+  flex-shrink: 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
 .doc-tab.preview .doc-tab-title {
   font-style: italic;
 }
@@ -2042,6 +2048,11 @@ body.is-dragging-space * {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--muted);
+}
+
+.editor-toolbar[hidden],
+.editor-toolbar [hidden] {
+  display: none;
 }
 
 .editor-status {
@@ -3931,17 +3942,6 @@ body.is-dragging-pane * {
   border: 1px solid var(--border);
   color: var(--muted);
   flex-shrink: 0;
-}
-
-.editor-lang-badge {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: var(--hover);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  user-select: none;
 }
 
 /* --- Performance Diagnostics extension (ext:perf) --- */
