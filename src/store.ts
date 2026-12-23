@@ -65,8 +65,11 @@ export type PaneModel =
 /** Whether the pane can shrink to its title bar. */
 export const canFold = (p: PaneModel): p is Exclude<PaneModel, { type: "docs" }> => p.type === "terminal" || isHelpersPane(p);
 
+/** One place in the layout. With `tabs`, several panes share it, and `paneId` is the one in front. */
+export type LayoutLeaf = { kind: "leaf"; paneId: string; tabs?: string[] };
+
 export type LayoutNode =
-  | { kind: "leaf"; paneId: string }
+  | LayoutLeaf
   | { kind: "split"; id: string; dir: "row" | "col"; ratio: number; a: LayoutNode; b: LayoutNode };
 
 export type SnapZone =
@@ -75,6 +78,8 @@ export type SnapZone =
   | "top"
   | "bottom"
   | "swap"
+  /** Into the tabs of the pane. */
+  | "tab"
   | "outer-left"
   | "outer-right"
   | "outer-top"
@@ -218,24 +223,75 @@ function nextSpaceColor(spaces: SpaceModel[]): string {
   return SPACE_COLORS.find((c) => !used.has(c)) || SPACE_COLORS[spaces.length % SPACE_COLORS.length];
 }
 
+/** What a tab shows: a pane, or one file or one started agent of a pane that has several. */
+export interface TabRef {
+  paneId: string;
+  docId?: string;
+  address?: string;
+}
+
 /** Two tabs that show the same thing. */
 export const sameDoc = (a: Omit<DocItem, "id">, b: Omit<DocItem, "id">) =>
   a.kind === b.kind && a.path === b.path && a.machine === b.machine && (a.rev ?? "") === (b.rev ?? "");
 
 // --- Binary Layout Tree helpers ---
 
+/** The panes of one place, in the order of their tabs. */
+export const leafPanes = (leaf: LayoutLeaf): string[] => leaf.tabs ?? [leaf.paneId];
+
+const makeLeaf = (panes: string[], front: string): LayoutLeaf =>
+  panes.length > 1 ? { kind: "leaf", paneId: front, tabs: panes } : { kind: "leaf", paneId: front };
+
+export function collectLeaves(node: LayoutNode | null): LayoutLeaf[] {
+  if (!node) return [];
+  return node.kind === "leaf" ? [node] : [...collectLeaves(node.a), ...collectLeaves(node.b)];
+}
+
+/** The place of a pane, also when another tab is in front of it. */
+export const findLeaf = (node: LayoutNode | null, paneId: string | null | undefined): LayoutLeaf | undefined =>
+  collectLeaves(node).find((l) => leafPanes(l).includes(paneId ?? ""));
+
+/** All panes of a layout, also those behind another tab. */
+export const collectPaneIds = (node: LayoutNode | null): string[] => collectLeaves(node).flatMap(leafPanes);
+
+/** The panes in front. */
+export const visiblePanes = (view: ViewModel): PaneModel[] =>
+  collectLeafIds(view.root).flatMap((id) => view.panes[id] ?? []);
+
+/** Changes the place that holds a pane; null takes it out of the layout. */
+function editLeaf(
+  node: LayoutNode | null,
+  paneId: string,
+  fn: (leaf: LayoutLeaf) => LayoutLeaf | null,
+): LayoutNode | null {
+  if (!node) return null;
+  if (node.kind === "leaf") return leafPanes(node).includes(paneId) ? fn(node) : node;
+  const a = editLeaf(node.a, paneId, fn);
+  const b = editLeaf(node.b, paneId, fn);
+  if (!a || !b) return a ?? b;
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/** Takes one pane out. Its place stays while it has other tabs: the next one comes to the front. */
+const removeTab = (node: LayoutNode | null, paneId: string) =>
+  editLeaf(node, paneId, (leaf) => {
+    const panes = leafPanes(leaf);
+    const rest = panes.filter((id) => id !== paneId);
+    if (rest.length === 0) return null;
+    return makeLeaf(rest, leaf.paneId === paneId ? rest[Math.min(panes.indexOf(paneId), rest.length - 1)] : leaf.paneId);
+  });
+
 function insertSplit(
   node: LayoutNode | null,
   targetPaneId: string | null,
-  newPaneId: string,
+  newLeaf: LayoutLeaf,
   dir: "row" | "col",
   side: "after" | "before" = "after",
   ratio = 0.5,
 ): LayoutNode {
-  const newLeaf: LayoutNode = { kind: "leaf", paneId: newPaneId };
   if (!node) return newLeaf;
   if (node.kind === "leaf") {
-    if (!targetPaneId || node.paneId === targetPaneId) {
+    if (!targetPaneId || leafPanes(node).includes(targetPaneId)) {
       return {
         kind: "split",
         id: uid("sp"),
@@ -247,26 +303,15 @@ function insertSplit(
     }
     return node;
   }
-  const nextA = insertSplit(node.a, targetPaneId, newPaneId, dir, side, ratio);
+  const nextA = insertSplit(node.a, targetPaneId, newLeaf, dir, side, ratio);
   if (nextA !== node.a) return { ...node, a: nextA };
-  const nextB = insertSplit(node.b, targetPaneId, newPaneId, dir, side, ratio);
+  const nextB = insertSplit(node.b, targetPaneId, newLeaf, dir, side, ratio);
   if (nextB !== node.b) return { ...node, b: nextB };
   return node;
 }
 
-function removeLeaf(node: LayoutNode | null, paneId: string): LayoutNode | null {
-  if (!node) return null;
-  if (node.kind === "leaf") {
-    return node.paneId === paneId ? null : node;
-  }
-  const nextA = removeLeaf(node.a, paneId);
-  const nextB = removeLeaf(node.b, paneId);
-  if (!nextA && !nextB) return null;
-  if (!nextA) return nextB;
-  if (!nextB) return nextA;
-  if (nextA === node.a && nextB === node.b) return node;
-  return { ...node, a: nextA, b: nextB };
-}
+/** Takes a place out with all its tabs. */
+const removeLeaf = (node: LayoutNode | null, paneId: string) => editLeaf(node, paneId, () => null);
 
 function updateSplitRatio(node: LayoutNode | null, splitId: string, ratio: number): LayoutNode | null {
   if (!node || node.kind === "leaf") return node;
@@ -285,19 +330,13 @@ function firstLeafId(node: LayoutNode | null): string | null {
   return firstLeafId(node.a) ?? firstLeafId(node.b);
 }
 
-function swapLeafIds(node: LayoutNode | null, idA: string, idB: string): LayoutNode | null {
+function swapLeaves(node: LayoutNode | null, a: LayoutLeaf, b: LayoutLeaf): LayoutNode | null {
   if (!node) return null;
-  if (node.kind === "leaf") {
-    if (node.paneId === idA) return { kind: "leaf", paneId: idB };
-    if (node.paneId === idB) return { kind: "leaf", paneId: idA };
-    return node;
-  }
-  const nextA = swapLeafIds(node.a, idA, idB);
-  const nextB = swapLeafIds(node.b, idA, idB);
-  if (nextA === node.a && nextB === node.b) return node;
-  return { ...node, a: nextA!, b: nextB! };
+  if (node.kind === "leaf") return node === a ? b : node === b ? a : node;
+  return { ...node, a: swapLeaves(node.a, a, b)!, b: swapLeaves(node.b, a, b)! };
 }
 
+/** The pane in front at each place. */
 export function collectLeafIds(node: LayoutNode | null, out: string[] = []): string[] {
   if (!node) return out;
   if (node.kind === "leaf") {
@@ -337,7 +376,7 @@ export function columnWidths(view: ViewModel): number[] {
   const cols = layoutColumns(view.root);
   if (cols.length === 1) return [1];
   return cols.map((c) => {
-    const id = collectLeafIds(c).find((p) => view.columnWidths?.[p] !== undefined);
+    const id = collectPaneIds(c).find((p) => view.columnWidths?.[p] !== undefined);
     return id ? view.columnWidths![id] : DEFAULT_COLUMN_WIDTH;
   });
 }
@@ -349,19 +388,20 @@ export function columnWidths(view: ViewModel): number[] {
 function insertPane(
   view: ViewModel,
   targetId: string | null,
-  paneId: string,
+  pane: string | LayoutLeaf,
   dir: "row" | "col",
   side: "after" | "before" = "after",
   ratio = 0.5,
 ) {
+  const leaf = typeof pane === "string" ? makeLeaf([pane], pane) : pane;
   if (!view.scrolling || dir !== "row" || !view.root) {
-    view.root = insertSplit(view.root, targetId, paneId, dir, side, ratio);
+    view.root = insertSplit(view.root, targetId, leaf, dir, side, ratio);
     return;
   }
   const cols = layoutColumns(view.root);
-  const hit = cols.findIndex((c) => targetId !== null && collectLeafIds(c).includes(targetId));
+  const hit = cols.findIndex((c) => targetId !== null && collectPaneIds(c).includes(targetId));
   const at = hit < 0 ? cols.length : side === "before" ? hit : hit + 1;
-  cols.splice(at, 0, { kind: "leaf", paneId });
+  cols.splice(at, 0, leaf);
   view.root = buildEqualLine(cols, "row");
 }
 
@@ -913,7 +953,21 @@ class Store {
     return () => this.listeners.delete(fn);
   }
 
+  /** The active pane is always the tab in front. Every way to a pane goes through here. */
+  private showActiveTabs() {
+    for (const v of this.state.views) {
+      const id = v.activePaneId;
+      const leaf = findLeaf(v.root, id);
+      if (!id || !leaf || leaf.paneId === id) continue;
+      v.root = editLeaf(v.root, id, (l) => ({ ...l, paneId: id }));
+      const p = v.panes[id];
+      if (p && canFold(p)) p.folded = false; // the user wants to see it
+      if (v.zoomedPaneId && leafPanes(leaf).includes(v.zoomedPaneId)) v.zoomedPaneId = id;
+    }
+  }
+
   private emit(save = true) {
+    this.showActiveTabs();
     if (save) this.persist();
     for (const fn of this.listeners) fn();
   }
@@ -1606,7 +1660,7 @@ class Store {
   /** Sets the width of the scrolling column that contains `paneId`. */
   setColumnWidth(viewId: string, paneId: string, width: number) {
     const v = this.state.views.find((x) => x.id === viewId);
-    const col = layoutColumns(v?.root ?? null).map((c) => collectLeafIds(c)).find((ids) => ids.includes(paneId));
+    const col = layoutColumns(v?.root ?? null).map((c) => collectPaneIds(c)).find((ids) => ids.includes(paneId));
     if (!v || !col) return;
     const kept = Object.entries(v.columnWidths ?? {}).filter(([id]) => v.panes[id] && !col.includes(id));
     v.columnWidths = { ...Object.fromEntries(kept), [col[0]]: Math.min(1, Math.max(0.2, width)) };
@@ -1625,6 +1679,8 @@ class Store {
       agent?: string | null;
       dir?: "row" | "col";
       targetPaneId?: string | null;
+      /** As a tab of the target pane. */
+      asTab?: boolean;
       forceNewView?: boolean;
     },
   ) {
@@ -1660,6 +1716,11 @@ class Store {
       agent: opts.agent ?? null,
     };
     view.panes[paneId] = pane;
+
+    if (opts.asTab && opts.targetPaneId && findLeaf(view.root, opts.targetPaneId)) {
+      this.showPane(view, this.joinTabs(view, paneId, opts.targetPaneId));
+      return;
+    }
 
     const existingIds = Object.keys(view.panes).filter((id) => id !== paneId);
     // Smart balanced grid tiling:
@@ -1730,7 +1791,7 @@ class Store {
       } else if (view.scrolling) {
         insertPane(view, view.activePaneId, paneId, "row");
       } else {
-        view.root = insertSplit(view.root, firstLeafId(view.root), paneId, "row", "before", 0.56);
+        view.root = insertSplit(view.root, firstLeafId(view.root), makeLeaf([paneId], paneId), "row", "before", 0.56);
       }
       view.zoomedPaneId = null;
     }
@@ -1804,37 +1865,70 @@ class Store {
     this.emit();
   }
 
-  /**
-   * Moves a tab: next to a pane as its own pane, or (`swap`) into the tabs of another document pane.
-   * The tab keeps its id, so its viewer moves too, with unsaved text.
-   */
-  moveDoc(viewId: string, paneId: string, docId: string, targetId: string | null, zone: SnapZone) {
-    const v = this.state.views.find((x) => x.id === viewId);
-    const from = v?.panes[paneId];
-    if (!v || from?.type !== "docs") return;
-    const idx = from.docs.findIndex((d) => d.id === docId);
-    const to = targetId ? v.panes[targetId] : undefined;
-    if (idx < 0) return;
-    const join = zone === "swap" && to?.type === "docs";
-    if (!join && from.docs.length === 1) return this.movePane(viewId, paneId, targetId, zone);
-    if (zone === "swap" ? !join || to === from : targetId && !to) return;
-
-    const [doc] = from.docs.splice(idx, 1);
-    doc.preview = false;
-    if (from.activeDocId === docId) from.activeDocId = from.docs[Math.min(idx, from.docs.length - 1)]?.id ?? null;
-    if (join) {
-      to.docs.push(doc);
-      to.activeDocId = docId;
-      v.activePaneId = to.id;
-      v.zoomedPaneId = null;
-      if (from.docs.length === 0) this.closePane(viewId, paneId);
-      else this.emit();
-      return;
+  /** Adds a pane that has no place to the tabs of another. Files join the files there. Returns the pane that has it now. */
+  private joinTabs(v: ViewModel, paneId: string, targetId: string): string {
+    const pane = v.panes[paneId];
+    const files = leafPanes(findLeaf(v.root, targetId)!).map((id) => v.panes[id]).find((p) => p?.type === "docs");
+    if (pane.type === "docs" && files?.type === "docs") {
+      files.docs.push(...pane.docs);
+      files.activeDocId = pane.activeDocId;
+      delete v.panes[paneId];
+      return files.id;
     }
-    const id = uid("pane");
-    v.panes[id] = { id, type: "docs", docs: [doc], activeDocId: docId };
-    v.root = insertSplit(v.root, paneId, id, "row");
-    this.movePane(viewId, id, targetId, zone);
+    v.root = editLeaf(v.root, targetId, (leaf) => makeLeaf([...leafPanes(leaf), paneId], paneId));
+    return paneId;
+  }
+
+  /**
+   * Moves a tab: next to a pane, to an edge of the View, or (`tab`) into the tabs of another pane. A file
+   * and a terminal keep their ids, so the editor with unsaved text and the connection move along.
+   */
+  moveTab(viewId: string, tab: TabRef, targetId: string | null, zone: SnapZone) {
+    const v = this.state.views.find((x) => x.id === viewId);
+    const p = v?.panes[tab.paneId];
+    const from = findLeaf(v?.root ?? null, tab.paneId);
+    const to = targetId ? findLeaf(v?.root ?? null, targetId) : undefined;
+    if (!v || !p || !from || (targetId && !to)) return;
+    const doc = p.type === "docs" ? p.docs.find((d) => d.id === tab.docId) : undefined;
+    const helper = isHelpersPane(p) ? this.state.terminals.find((t) => t.address === tab.address) : undefined;
+    if ((p.type === "docs" && !doc) || (isHelpersPane(p) && !helper)) return;
+    // A file among others, or a started agent, leaves its pane; anything else is a pane that moves.
+    const part = Boolean(helper) || (p.type === "docs" && p.docs.length > 1);
+    const alone = !part && !from.tabs;
+    const join = zone === "tab";
+    if (zone === "swap" || (join && (!to || to === from))) return;
+    if (alone && (to === from || from === v.root)) return;
+    if (v.scrolling && (zone === "outer-top" || zone === "outer-bottom")) return;
+
+    let id = p.id;
+    if (doc) doc.preview = false;
+    if (doc && part && p.type === "docs") {
+      const at = p.docs.indexOf(doc);
+      p.docs.splice(at, 1);
+      if (p.activeDocId === doc.id) p.activeDocId = p.docs[Math.min(at, p.docs.length - 1)].id;
+      id = uid("pane");
+      v.panes[id] = { id, type: "docs", docs: [doc], activeDocId: doc.id };
+    } else if (helper) {
+      id = uid("pane");
+      v.panes[id] = {
+        id,
+        type: "terminal",
+        title: helper.name || helper.address,
+        address: helper.address,
+        machine: machineOf(helper.address),
+        cwd: helper.cwd ?? null,
+        isAgent: true,
+        agent: helper.agent ?? null,
+      };
+    } else {
+      v.root = removeTab(v.root, p.id);
+    }
+    const moved = v.panes[id];
+    if (canFold(moved)) moved.folded = false;
+    const target = to === from ? (part ? p.id : leafPanes(from).find((x) => x !== p.id)!) : targetId;
+    if (join) id = this.joinTabs(v, id, target!);
+    else this.placeLeaf(v, makeLeaf([id], id), target, zone);
+    this.showPane(v, id);
   }
 
   /** Folds a terminal pane, or the pane of started agents, down to its title bar, or opens it again. */
@@ -1844,7 +1938,7 @@ class Store {
     if (!view || !pane || !canFold(pane)) return;
     pane.folded = !pane.folded;
     // A View of title bars only would be an empty area: folding the last open pane opens another one.
-    const all = Object.values(view.panes);
+    const all = visiblePanes(view);
     if (pane.folded && all.every((p) => canFold(p) && p.folded)) {
       const other = all.find((p) => p.id !== paneId);
       if (other && canFold(other)) other.folded = false;
@@ -1852,7 +1946,7 @@ class Store {
     }
     // The keyboard goes back to the agent that started them.
     if (pane.folded && isHelpersPane(pane) && view.activePaneId === paneId) {
-      view.activePaneId = all.find((p) => p.type === "terminal" && p.address === pane.props.parent)?.id ?? paneId;
+      view.activePaneId = Object.values(view.panes).find((p) => p.type === "terminal" && p.address === pane.props.parent)?.id ?? paneId;
     }
     this.emit();
   }
@@ -1860,7 +1954,7 @@ class Store {
   toggleZoomPane(viewId?: string) {
     const v = viewId ? this.state.views.find((x) => x.id === viewId) : this.activeView();
     if (!v || !v.activePaneId) return;
-    if (Object.keys(v.panes).length <= 1) {
+    if (collectLeaves(v.root).length <= 1) {
       v.zoomedPaneId = null;
     } else {
       v.zoomedPaneId = v.zoomedPaneId === v.activePaneId ? null : v.activePaneId;
@@ -1870,72 +1964,72 @@ class Store {
 
   swapPanes(viewId: string, idA: string, idB: string) {
     const v = this.state.views.find((x) => x.id === viewId);
-    if (!v || !v.root || idA === idB) return;
-    v.root = swapLeafIds(v.root, idA, idB);
+    const [a, b] = [findLeaf(v?.root ?? null, idA), findLeaf(v?.root ?? null, idB)];
+    if (!v || !a || !b || a === b) return;
+    v.root = swapLeaves(v.root, a, b);
     this.emit();
   }
 
-  // Drag-and-drop snap a pane to any edge of a target pane, swap with it, or snap to the outer edge of the View.
+  /** Moves a pane with all its tabs: to an edge of a pane or of the View, into the tabs of a pane, or swaps the two. */
   movePane(viewId: string, sourceId: string, targetId: string | null, zone: SnapZone) {
     const v = this.state.views.find((x) => x.id === viewId);
-    if (!v || !v.root || !v.panes[sourceId]) return;
+    const from = findLeaf(v?.root ?? null, sourceId);
+    const to = targetId ? findLeaf(v?.root ?? null, targetId) : undefined;
+    if (!v || !from || from === v.root || to === from) return;
+    if (!to && !zone.startsWith("outer-")) return;
+    // A pane above or below all columns would end the strip.
+    if (v.scrolling && (zone === "outer-top" || zone === "outer-bottom")) return;
 
+    let front = from.paneId;
     if (zone === "swap") {
-      if (!targetId || targetId === sourceId || !v.panes[targetId]) return;
-      v.root = swapLeafIds(v.root, sourceId, targetId);
-      v.activePaneId = sourceId;
-      v.zoomedPaneId = null;
-      this.emit();
+      v.root = swapLeaves(v.root, from, to!);
+    } else {
+      v.root = removeLeaf(v.root, sourceId);
+      if (zone === "tab") {
+        for (const id of leafPanes(from)) {
+          const now = this.joinTabs(v, id, to!.paneId);
+          if (id === from.paneId) front = now;
+        }
+      } else {
+        this.placeLeaf(v, from, targetId, zone);
+      }
+    }
+    this.showPane(v, front);
+  }
+
+  /** Puts a place that is not in the layout at an edge of a pane or of the whole View. */
+  private placeLeaf(v: ViewModel, leaf: LayoutLeaf, targetId: string | null, zone: SnapZone) {
+    const dir = /left|right/.test(zone) ? "row" : "col";
+    const side = /left|top/.test(zone) ? "before" : "after";
+    if (!zone.startsWith("outer-") || !v.root) {
+      insertPane(v, targetId, leaf, dir, side);
       return;
     }
-
-    if (zone.startsWith("outer-")) {
-      // A pane above or below all columns would end the strip.
-      if (v.scrolling && (zone === "outer-top" || zone === "outer-bottom")) return;
-      const without = removeLeaf(v.root, sourceId);
-      if (!without) return;
-      const dir: "row" | "col" = zone === "outer-left" || zone === "outer-right" ? "row" : "col";
-      const side: "before" | "after" = zone === "outer-left" || zone === "outer-top" ? "before" : "after";
-      const existingTracks = countAxisTracks(without, dir);
-      const ratio = side === "before" ? 1 / (existingTracks + 1) : existingTracks / (existingTracks + 1);
-      const leaf: LayoutNode = { kind: "leaf", paneId: sourceId };
-      v.root = {
-        kind: "split",
-        id: uid("sp"),
-        dir,
-        ratio: Math.min(0.85, Math.max(0.15, ratio)),
-        a: side === "before" ? leaf : without,
-        b: side === "before" ? without : leaf,
-      };
-      v.activePaneId = sourceId;
-      v.zoomedPaneId = null;
-      this.emit();
-      return;
-    }
-
-    if (!targetId || targetId === sourceId || !v.panes[targetId]) return;
-    const without = removeLeaf(v.root, sourceId);
-    if (!without) return;
-    const dir: "row" | "col" = zone === "left" || zone === "right" ? "row" : "col";
-    const side: "before" | "after" = zone === "left" || zone === "top" ? "before" : "after";
-    v.root = without;
-    insertPane(v, targetId, sourceId, dir, side);
-    v.activePaneId = sourceId;
-    v.zoomedPaneId = null;
-    this.emit();
+    const tracks = countAxisTracks(v.root, dir);
+    const ratio = side === "before" ? 1 / (tracks + 1) : tracks / (tracks + 1);
+    v.root = {
+      kind: "split",
+      id: uid("sp"),
+      dir,
+      ratio: Math.min(0.85, Math.max(0.15, ratio)),
+      a: side === "before" ? leaf : v.root,
+      b: side === "before" ? v.root : leaf,
+    };
   }
 
   // Snap all panes in a View into a crisp balanced grid preset without losing any live PTY or document.
   applyGridLayout(viewId: string, preset: GridLayoutPreset) {
     const v = this.state.views.find((x) => x.id === viewId);
     if (!v) return;
+    const old = v.root;
+    const leafOf = (paneId: string) => findLeaf(old, paneId)!;
     if (preset === "scroll") {
       v.scrolling = !v.scrolling;
       v.zoomedPaneId = null;
       // Rows would be one single column, so every pane gets its own.
       if (v.scrolling && v.root?.kind === "split" && v.root.dir === "col") {
         v.root = buildEqualLine(
-          collectLeafIds(v.root).map((paneId) => ({ kind: "leaf", paneId })),
+          collectLeafIds(v.root).map(leafOf),
           "row",
         );
       }
@@ -1961,7 +2055,7 @@ class Store {
 
     if (preset === "cols") {
       v.root = buildEqualLine(
-        ids.map((paneId) => ({ kind: "leaf", paneId })),
+        ids.map(leafOf),
         "row",
       );
       this.emit();
@@ -1970,7 +2064,7 @@ class Store {
 
     if (preset === "rows") {
       v.root = buildEqualLine(
-        ids.map((paneId) => ({ kind: "leaf", paneId })),
+        ids.map(leafOf),
         "col",
       );
       this.emit();
@@ -1984,7 +2078,7 @@ class Store {
         (v.activePaneId && ids.includes(v.activePaneId) ? v.activePaneId : ids[0]);
       const rest = ids.filter((id) => id !== primaryId);
       const stack = buildEqualLine(
-        rest.map((paneId) => ({ kind: "leaf", paneId })),
+        rest.map(leafOf),
         "col",
       )!;
       v.root = {
@@ -1992,7 +2086,7 @@ class Store {
         id: uid("sp"),
         dir: "row",
         ratio: 0.55,
-        a: { kind: "leaf", paneId: primaryId },
+        a: leafOf(primaryId),
         b: stack,
       };
       this.emit();
@@ -2012,7 +2106,7 @@ class Store {
       const slice = ids.slice(cursor, cursor + countInRow);
       cursor += countInRow;
       const rowNode = buildEqualLine(
-        slice.map((paneId) => ({ kind: "leaf", paneId })),
+        slice.map(leafOf),
         "row",
       );
       if (rowNode) rowNodes.push(rowNode);
@@ -2108,7 +2202,7 @@ class Store {
 
   private insertHelpersPane(view: ViewModel, belowPaneId: string, parent: string, fold = false): string {
     const id = uid("pane");
-    const folded = fold && Object.values(view.panes).some((p) => !canFold(p) || !p.folded); // not title bars only
+    const folded = fold && visiblePanes(view).some((p) => !canFold(p) || !p.folded); // not title bars only
     view.panes[id] = { id, type: "custom", pluginType: HELPERS_PANE, title: "Agents", props: { parent }, folded };
     insertPane(view, belowPaneId, id, "col", "after", 0.6);
     return id;
@@ -2153,28 +2247,34 @@ class Store {
         .filter((p) => p.type === "custom" && p.pluginType === pluginType)
         .map((p) => p.id);
       for (const pid of toClose) {
-        delete v.panes[pid];
-        v.root = removeLeaf(v.root, pid);
-        if (v.zoomedPaneId === pid) v.zoomedPaneId = null;
-        if (v.activePaneId === pid) v.activePaneId = firstLeafId(v.root);
+        this.removePane(v, pid);
         changed = true;
       }
     }
     if (changed) this.emit();
   }
 
-  closePane(viewId: string, paneId: string) {
-    const v = this.state.views.find((x) => x.id === viewId);
-    if (!v || !v.panes[paneId]) return;
+  private removePane(v: ViewModel, paneId: string) {
     // On a strip, go on with the pane before the closed one instead of jumping to the far left.
     const ids = collectLeafIds(v.root);
     const before = v.scrolling ? ids[ids.indexOf(paneId) - 1] : undefined;
+    const mate = leafPanes(findLeaf(v.root, paneId) ?? makeLeaf([paneId], paneId)).find((id) => id !== paneId);
+    const closed = v.panes[paneId];
+    const wasFront = findLeaf(v.root, paneId)?.paneId === paneId;
     delete v.panes[paneId];
-    v.root = removeLeaf(v.root, paneId);
-    if (v.zoomedPaneId === paneId) v.zoomedPaneId = null;
-    if (v.activePaneId === paneId) {
-      v.activePaneId = before ?? firstLeafId(v.root);
-    }
+    v.root = removeTab(v.root, paneId);
+    const next = mate && findLeaf(v.root, mate)?.paneId; // the tab that is in front now
+    const shown = next && v.panes[next];
+    if (wasFront && shown && canFold(shown)) shown.folded = canFold(closed) && closed.folded; // the place stays as it was
+    if (v.zoomedPaneId === paneId) v.zoomedPaneId = next ?? null;
+    if (v.activePaneId === paneId) v.activePaneId = next ?? before ?? firstLeafId(v.root);
+    if (mate && v.columnWidths?.[paneId] !== undefined) v.columnWidths[mate] ??= v.columnWidths[paneId];
+  }
+
+  closePane(viewId: string, paneId: string) {
+    const v = this.state.views.find((x) => x.id === viewId);
+    if (!v || !v.panes[paneId]) return;
+    this.removePane(v, paneId);
     // A View without panes has no use: close it too, unless it is the only View of its Space.
     if (!v.root && this.viewsInSpace(v.spaceId).length > 1) {
       this.closeView(viewId);
@@ -2228,7 +2328,7 @@ class Store {
       const p = old.panes[id];
       return p.type === "terminal" && p.address ? open.get(p.address) : undefined;
     };
-    const wanted = paneId ? [paneId] : collectLeafIds(old.root);
+    const wanted = paneId ? [paneId] : collectPaneIds(old.root);
     const back = wanted.filter((id) => !openAgain(id));
     if (back.length === 0) {
       const at = openAgain(wanted[0])!;
@@ -2240,7 +2340,16 @@ class Store {
     if (paneId && live) {
       live.panes[paneId] = old.panes[paneId];
       // The same split as before, unless the layout changed meanwhile.
-      if (JSON.stringify(removeLeaf(old.root, paneId)) === JSON.stringify(live.root)) {
+      const place = findLeaf(old.root, paneId);
+      const mate = place && leafPanes(place).find((id) => id !== paneId && findLeaf(live.root, id));
+      if (place && mate) {
+        // Back among its tabs, in the same order.
+        live.root = editLeaf(live.root, mate, (leaf) => {
+          const panes = leafPanes(leaf).slice();
+          panes.splice(leafPanes(place).indexOf(paneId), 0, paneId);
+          return makeLeaf(panes, paneId);
+        });
+      } else if (JSON.stringify(removeTab(old.root, paneId)) === JSON.stringify(live.root)) {
         live.root = old.root;
         if (old.columnWidths) live.columnWidths = { ...old.columnWidths, ...live.columnWidths };
       } else {
@@ -2251,7 +2360,7 @@ class Store {
     }
 
     let root = old.root;
-    for (const id of collectLeafIds(old.root)) if (!back.includes(id)) root = removeLeaf(root, id);
+    for (const id of collectPaneIds(old.root)) if (!back.includes(id)) root = removeTab(root, id);
     const panes = Object.fromEntries(back.map((id) => [id, old.panes[id]]));
     const view: ViewModel = { ...old, id: live ? uid("view") : old.id, root, panes };
     // Closing the only View of a Space left an empty one in its place.

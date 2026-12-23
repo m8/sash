@@ -36,7 +36,7 @@ describe("document tab menu", () => {
     const view = store.activeView()!;
     viewId = view.id;
     paneId = view.activePaneId!;
-    group = createDocGroupPane(viewId, paneId, { openPdf: () => {}, onSplit: () => {} });
+    group = createDocGroupPane(viewId, paneId, { openPdf: () => {}, onSplit: () => {}, onNewTab: () => {}, tabs: { stage: () => "", closePane: () => {}, paneMenu: () => {} } });
     const sync = () => {
       const p = pane();
       if (p) group.sync(p, true);

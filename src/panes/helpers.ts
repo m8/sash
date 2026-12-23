@@ -4,7 +4,7 @@ import { h } from "../ui/dom";
 import { getPanePlugin, registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
 
 /**
- * The pane below an agent, with one tab for each agent that it started. hc says who started whom, so
+ * The pane below an agent, with one tab for each agent that it started (drawn by pane_tabs.ts). hc says who started whom, so
  * the tabs follow `store.state.terminals`; only `props.parent` and `props.active` are stored.
  */
 export const HELPERS_PANE = "helpers";
@@ -52,13 +52,10 @@ export function registerHelpersPane() {
     type: HELPERS_PANE,
     label: "Agents",
     mount(container: HTMLElement, pane: PluginPaneInput, ctx: PaneContext): PaneInstance {
-      const tabs = h("div", "helper-tabs");
-      (ctx.titleBar ?? container).append(tabs);
       const mounted = new Map<string, { slot: HTMLElement; inst: PaneInstance }>();
       let visible = true;
       let active = "";
       let wasOpen = false;
-      let lastSig = "";
 
       const mountTerminal = (t: HcTerminal) => {
         const slot = h("div", "doc-slot");
@@ -89,29 +86,6 @@ export function registerHelpersPane() {
         const open = visible && !isFolded(view, p);
         const helpers = helpersOf(String(p.props.parent), store.state.terminals, store.state.views);
         const front = activeHelper(p, helpers);
-
-        const rows = helpers.map((t) => ({
-          address: t.address,
-          name: t.name || t.address,
-          stage: t.status === "error" ? "blocked" : (t.status ?? "idle"),
-          title: [t.title, agentShortName(t.agent), t.address, t.status].filter(Boolean).join(" · "),
-        }));
-        // Only when they change: a rebuild between mouse press and release loses the click.
-        const sig = JSON.stringify([front?.address, rows]);
-        if (sig !== lastSig) {
-          lastSig = sig;
-          tabs.replaceChildren(
-            ...rows.map((r) => {
-              const tab = h("button", `helper-tab${r.address === front?.address ? " active" : ""}`, { type: "button", title: r.title });
-              tab.append(h("span", `helper-dot ${r.stage}`), h("span", "helper-name", { textContent: r.name }));
-              tab.onclick = (e) => {
-                e.stopPropagation();
-                store.selectHelper(ctx.viewId, pane.id, r.address);
-              };
-              return tab;
-            }),
-          );
-        }
 
         for (const [address, rec] of mounted) {
           if (helpers.some((t) => t.address === address)) continue;
@@ -153,7 +127,6 @@ export function registerHelpersPane() {
             slot.remove();
           }
           mounted.clear();
-          tabs.remove();
         },
       };
     },

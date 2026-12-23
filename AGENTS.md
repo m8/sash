@@ -7,11 +7,11 @@ Simplicity is the main feature. Keep one binary of about 9 MB and a small core. 
 ## Where things are
 
 - `src/main.ts` app shell and pane mounting; `src/store.ts` all state; `src/api.ts` one wrapper per Tauri command; `src/settings.ts` settings.
-- `src/panes/` terminal, editor and diff (Monaco, lazy), tab group, image, `helpers` (the agents that an agent started); `src/ui/` sidebar, explorer, Ctrl+P, settings, shortcuts.
+- `src/panes/` terminal, editor and diff (Monaco, lazy), tab group, image, `helpers` (the agents that an agent started), `pane_tabs` (the one row of tabs of each pane: files, terminals, started agents); `src/ui/` sidebar, explorer, Ctrl+P, settings, shortcuts.
 - `src/extensions/sdk.ts` extension API; `builtins/` pdf, vim, quota, memory, tailscale.
 - `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (a Space that can change one folder, bubblewrap), `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
 
-Data flow: UI event → `store` mutation → `renderAll()`. Mounted terminals and editors are cached and moved, never rebuilt.
+Data flow: UI event → `store` mutation → `renderAll()`. Mounted terminals and editors are cached and moved, never rebuilt. A place in the layout (`LayoutLeaf`) holds one pane or several as tabs; `paneId` is the one in front.
 
 ## Workflow
 
@@ -50,6 +50,7 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 - Mount xterm in the unpadded `.term-mount`, and keep `.term-host` and `.term-mount` absolutely positioned; otherwise fit is off by a row or the terminal is blank.
 - Moving a terminal in the DOM resets its scroll; `terminal.ts` snaps back unless the user scrolled.
 - A width change makes agent TUIs redraw everything; do not resize terminals without need.
+- WebKitGTK drops the picture and the scroll place of an element that moves in the page: use `willReadFrequently` for a canvas, and `ui/scroll_place.ts`.
 - `monaco-vim` must share Monaco through the aliases in `vite.config.ts`.
 - Do not import Monaco `languages/features/*` or workers; new grammars go to `panes/language_grammars.ts`.
 - `scrollIntoView` and `focus` need `preventScroll`, or WebKitGTK cuts off the title bar.

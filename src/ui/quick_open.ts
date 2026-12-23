@@ -1,7 +1,7 @@
 import { agentShortName, api, isAgentTerminal, machineOf, type HcTerminal, type SearchHit } from "../api";
 import { extensions } from "../extensions/sdk";
 import { settings } from "../settings";
-import { store, type SpaceModel } from "../store";
+import { collectLeaves, store, type SpaceModel } from "../store";
 import { THEMES } from "../theme";
 import { escapeHtml } from "./html";
 import { fileTypeIcon, uiIcon, type UiIconName } from "./icons";
@@ -29,6 +29,7 @@ export interface QuickOpenActions {
   onCloseView: () => void;
   onClosePane: () => void;
   onUndoClose: () => void;
+  onNewTab: () => void;
   onSplitPane: (dir: "row" | "col") => void;
   onLaunchAgent: (cmd: string, label: string) => void;
   onRefreshHc: () => void;
@@ -443,6 +444,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
     cmd("view.last", "View: Switch to Last View (MRU)", "sidebarExplorer", () => store.toggleLastView(), keyLabel("view.last")),
 
+    cmd("term.tab", "Terminal: New Tab in This Pane", "plus", actions.onNewTab),
     cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), keyLabel("pane.split:right")),
     cmd("term.split_down", "Terminal: New Split Down", "splitDown", () => actions.onSplitPane("col"), keyLabel("pane.split:down")),
     cmd("agent.agy", "Agent: Launch Antigravity", "agent", () => actions.onLaunchAgent("agy", "Antigravity")),
@@ -582,7 +584,7 @@ function buildSpaceAndViewItems(): PaletteItem[] {
   for (const v of store.state.views) {
     const sp = spaceById.get(v.spaceId);
     if (!sp) continue;
-    const paneCount = Object.keys(v.panes).length;
+    const paneCount = collectLeaves(v.root).length;
     items.push({
       id: `view:${v.id}`,
       label: `${sp.name} / ${viewName(v)}`,

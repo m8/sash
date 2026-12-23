@@ -1,12 +1,10 @@
 import { store, type DocItem, type PaneModel } from "../store";
 import { getPanePlugin, type PaneContext, type PaneInstance } from "./registry";
-import { fileTypeIcon, uiIcon } from "../ui/icons";
+import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { h } from "../ui/dom";
 import { restoreScroll } from "../ui/scroll_place";
-import { keyLabel } from "../ui/keymap";
-import { createMenu } from "../ui/menu";
-import { api } from "../api";
+import { closeDocs, createTabBar, type TabActions } from "./pane_tabs";
 
 export interface DocGroupHandle {
   frame: HTMLDivElement;
@@ -43,6 +41,8 @@ export function createDocGroupPane(
   cbs: {
     openPdf: (path: string, machine: string | null, split?: boolean) => void;
     onSplit: (dir: "row" | "col") => void;
+    onNewTab: () => void;
+    tabs: TabActions;
   },
 ): DocGroupHandle {
   const frame = h("div", "pane-frame");
@@ -51,7 +51,7 @@ export function createDocGroupPane(
 
   const header = h("div", "doc-tabs-bar");
 
-  const tabsScroll = h("div", "doc-tabs-scroll");
+  const tabBar = createTabBar(viewId, paneId, cbs.tabs);
 
   const zoomPill = h("button", "pane-zoom-pill", { type: "button" });
   zoomPill.style.display = "none";
@@ -62,6 +62,12 @@ export function createDocGroupPane(
   };
 
   const actions = h("div", "pane-actions");
+
+  const newTab = h("button", "icon-btn pane-act", { innerHTML: uiIcon("plus", 13), title: "New terminal tab" });
+  newTab.onclick = (e) => {
+    e.stopPropagation();
+    cbs.onNewTab();
+  };
 
   const splitR = h("button", "icon-btn pane-act", {
     innerHTML: uiIcon("splitRight", 13),
@@ -92,7 +98,7 @@ export function createDocGroupPane(
     store.toggleZoomPane(viewId);
   };
 
-  const closePaneBtn = h("button", "icon-btn pane-act", { innerHTML: uiIcon("close", 13), title: "Close pane" });
+  const closePaneBtn = h("button", "icon-btn pane-act pane-close", { innerHTML: uiIcon("close", 13), title: "Close pane" });
   closePaneBtn.onclick = (e) => {
     e.stopPropagation();
     void guardUnsaved([...mountedDocs.keys()], () => {
@@ -101,8 +107,8 @@ export function createDocGroupPane(
     });
   };
 
-  actions.append(splitR, splitD, zoomBtn, closePaneBtn);
-  header.append(tabsScroll, zoomPill, actions);
+  actions.append(newTab, splitR, splitD, zoomBtn, closePaneBtn);
+  header.append(tabBar.el, zoomPill, actions);
   header.addEventListener("dblclick", (ev) => {
     if ((ev.target as HTMLElement)?.closest("button, .doc-tab")) return;
     store.focusPane(viewId, paneId);
@@ -114,28 +120,15 @@ export function createDocGroupPane(
   frame.append(header, body);
 
   const mountedDocs = new Map<string, MountedDoc>();
-  let tabsSig = "";
   let activeDocId: string | null = null;
   let lastSyncedActiveDocId: string | null = null;
   let groupVisible = true;
-
-  const closeDocs = (ids: string[]) =>
-    void guardUnsaved(ids, () => {
-      const pane = store.state.views.find((v) => v.id === viewId)?.panes[paneId];
-      if (pane?.type === "docs" && pane.docs.every((d) => ids.includes(d.id))) {
-        store.rememberClosed(viewId, paneId); // all tabs at once: undo close brings all of them back
-        store.closePane(viewId, paneId);
-        return;
-      }
-      for (const id of ids) store.closeDoc(viewId, paneId, id);
-    });
-  const closeDoc = (docId: string) => closeDocs([docId]);
 
   const own = (docId: string, mounted: MountedDoc) => {
     mountedDocs.set(docId, mounted);
     owners.set(docId, {
       paneId,
-      close: () => closeDoc(docId),
+      close: () => closeDocs(viewId, paneId, [docId]),
       release: () => {
         mountedDocs.delete(docId);
         return mounted;
@@ -151,52 +144,6 @@ export function createDocGroupPane(
     try {
       md.instance.dispose();
     } catch {}
-  };
-
-  let tabMenu: HTMLElement | null = null;
-  const closeTabMenu = () => {
-    tabMenu?.remove();
-    tabMenu = null;
-    window.removeEventListener("click", closeTabMenu);
-  };
-
-  const showTabMenu = (x: number, y: number, docId: string) => {
-    document.querySelectorAll(".ctx-menu").forEach((el) => el.remove());
-    closeTabMenu();
-    const view = store.state.views.find((v) => v.id === viewId);
-    const pane = view?.panes[paneId];
-    if (pane?.type !== "docs") return;
-    const at = pane.docs.findIndex((d) => d.id === docId);
-    if (at < 0) return;
-    const { id: _id, ...doc } = pane.docs[at];
-    const ids = pane.docs.map((d) => d.id);
-    const { el, item, sep } = createMenu(closeTabMenu, { left: Math.min(x, window.innerWidth - 205), top: y });
-
-    if (doc.preview) item("Keep Open", () => store.pinDoc(viewId, paneId, docId));
-    if (ids.length > 1) item("Move to Own Pane", () => store.moveDoc(viewId, paneId, docId, paneId, "right"));
-    item("Open in Split", () => store.openDoc(doc, { spaceId: view!.spaceId, splitNewPane: true }));
-    sep();
-    item("Copy Path", () => void api.clipboardWrite(doc.path));
-    const root = store.state.spaces.find((s) => s.id === view!.spaceId)?.cwd.replace(/\/+$/, "");
-    if (root && doc.path.startsWith(`${root}/`)) {
-      item("Copy Relative Path", () => void api.clipboardWrite(doc.path.slice(root.length + 1)));
-    }
-    sep();
-    item("Close", () => closeDoc(docId), "", keyLabel("doc.close"));
-    if (ids.length > 1) item("Close Others", () => closeDocs(ids.filter((id) => id !== docId)));
-    if (at < ids.length - 1) item("Close to the Right", () => closeDocs(ids.slice(at + 1)));
-    if (ids.length > 1) item("Close All", () => closeDocs(ids));
-
-    document.body.appendChild(el);
-    el.style.top = `${Math.min(y, Math.max(8, window.innerHeight - el.offsetHeight - 8))}px`;
-    tabMenu = el;
-    window.addEventListener("click", closeTabMenu);
-  };
-
-  const docIcon = (doc: DocItem) => {
-    if (doc.kind === "pdf") return uiIcon("filePdf", 13);
-    if (doc.kind === "diff") return uiIcon("diff", 13);
-    return fileTypeIcon(doc.title, false, false);
   };
 
   const mountDoc = (doc: DocItem) => {
@@ -266,14 +213,8 @@ export function createDocGroupPane(
       if (!liveIds.has(did)) drop(did, md);
     }
 
-    // Rebuild the tabs only when they change: a rebuild between mouse press and release loses the click.
-    const sig = JSON.stringify([
-      pane.activeDocId,
-      pane.docs.map((d) => [d.id, d.title, d.path, d.machine, Boolean(d.preview), docIcon(d)]),
-    ]);
-    const rebuildTabs = sig !== tabsSig;
-    tabsSig = sig;
-    if (rebuildTabs) tabsScroll.innerHTML = "";
+    // Each tab has its own close button. One for the pane would also close the terminals next to the files.
+    header.classList.toggle("tabbed", tabBar.sync().some((t) => t.paneId !== paneId));
     for (const doc of pane.docs) {
       // The viewer's extension was switched on or off since this tab was mounted: mount it again.
       const old = mountedDocs.get(doc.id);
@@ -296,42 +237,6 @@ export function createDocGroupPane(
         rec.lastLine = doc.line;
         rec.instance.revealLine?.(doc.line);
       }
-      if (!rebuildTabs) continue;
-
-      const tab = h("div", `doc-tab${isAct ? " active" : ""}${doc.preview ? " preview" : ""}`, {
-        title: `${doc.machine ? `${doc.machine}:${doc.path}` : doc.path}${doc.preview ? "\nPreview tab · double-click to pin" : ""}`,
-      });
-      tab.dataset.docId = doc.id;
-
-      const ic = h("span", "doc-tab-icon", { innerHTML: docIcon(doc) });
-
-      const lbl = h("span", "doc-tab-title", { textContent: doc.title });
-
-      const close = h("button", "tab-close", { innerHTML: uiIcon("close", 11) });
-      close.onclick = (e) => {
-        e.stopPropagation();
-        closeDoc(doc.id);
-      };
-
-      tab.append(ic, lbl, close);
-      tab.onclick = () => store.selectDoc(viewId, paneId, doc.id);
-      tab.ondblclick = () => store.pinDoc(viewId, paneId, doc.id);
-      tab.oncontextmenu = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        showTabMenu(e.clientX, e.clientY, doc.id);
-      };
-      // Middle-click closes the document tab
-      tab.onmousedown = (e) => {
-        if (e.button === 1) e.preventDefault();
-      };
-      tab.onauxclick = (e) => {
-        if (e.button !== 1) return;
-        e.preventDefault();
-        e.stopPropagation();
-        closeDoc(doc.id);
-      };
-      tabsScroll.appendChild(tab);
     }
 
     if (activeDocId && activeDocId !== lastSyncedActiveDocId) {
@@ -359,7 +264,7 @@ export function createDocGroupPane(
       }
     },
     dispose: () => {
-      closeTabMenu();
+      tabBar.dispose();
       for (const [did, md] of mountedDocs) drop(did, md);
       frame.remove();
     },

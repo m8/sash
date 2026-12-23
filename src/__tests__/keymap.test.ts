@@ -40,7 +40,7 @@ const actions = () => ({
   onCloseView: vi.fn(),
   onUndoClose: vi.fn(),
   onClosePane: vi.fn(),
-  onSplitPane: vi.fn(),
+  onNewTab: vi.fn(), onSplitPane: vi.fn(),
   onOpenAgent: vi.fn(),
   onOpenSettings: vi.fn(),
 });

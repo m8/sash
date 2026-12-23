@@ -1048,7 +1048,7 @@ body.is-dragging-space * {
   color: var(--fg);
 }
 
-.tab-icon:is(.working, .blocked, .done)::after {
+:is(.tab-icon, .doc-tab-icon):is(.working, .blocked, .done)::after {
   content: "";
   position: absolute;
   right: -3px;
@@ -1056,18 +1056,18 @@ body.is-dragging-space * {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--tab-bg);
+  box-shadow: 0 0 0 2px var(--tab-bg, var(--panel));
 }
 
-.tab-icon.working::after {
+:is(.tab-icon, .doc-tab-icon).working::after {
   background: var(--yellow);
 }
 
-.tab-icon.blocked::after {
+:is(.tab-icon, .doc-tab-icon).blocked::after {
   background: var(--red);
 }
 
-.tab-icon.done::after {
+:is(.tab-icon, .doc-tab-icon).done::after {
   background: var(--accent);
 }
 
@@ -1855,77 +1855,22 @@ body.is-dragging-space * {
   overflow: hidden;
 }
 
-/* --- Tabs of the agents that an agent started, in the title bar of their pane --- */
-.helper-tabs {
-  display: flex;
-  gap: 2px;
-  overflow-x: auto;
-  scrollbar-width: none;
+/* The tabs take the place of the name. Tab bars and title bars have one height: changing the tab moves nothing. */
+.pane-header.tabbed {
+  gap: 4px;
+  padding-left: 4px;
 }
 
-.helper-tabs::-webkit-scrollbar {
+.tabbed > .pane-actions > .pane-close,
+.pane-header.tabbed > :is(.pane-ic, .pane-name, .pane-sub),
+.pane-header:not(.tabbed, .with-tabs) > .doc-tabs-scroll,
+.pane-header.with-tabs > .pane-sub {
   display: none;
 }
 
-.helper-tab {
-  all: unset;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  max-width: 190px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 5px;
-  color: var(--muted);
-  font: 12px var(--font-ui);
-  cursor: pointer;
-}
-
-.helper-tab:hover {
-  background: var(--hover);
-  color: var(--fg);
-}
-
-.helper-tab.active {
-  background: var(--selected);
-  color: var(--bright);
-}
-
-.helper-tab:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-
-.helper-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.helper-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dim);
-}
-
-.helper-dot.working {
-  background: var(--yellow);
-}
-
-.helper-dot.blocked {
-  background: var(--red);
-}
-
-.helper-dot.done {
-  background: var(--accent);
-}
-
-/* --- Document Group Sub-tabs (p.pdf | AGENTS.md | routes.rs) --- */
+/* --- Tabs of a pane (p.pdf | AGENTS.md | an agent | a shell) --- */
 .doc-tabs-bar {
-  height: 32px;
+  height: 30px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1951,6 +1896,7 @@ body.is-dragging-space * {
 }
 
 .doc-tab {
+  position: relative;
   height: 27px;
   display: inline-flex;
   align-items: center;
@@ -1972,13 +1918,33 @@ body.is-dragging-space * {
   color: var(--fg);
 }
 
+.doc-tab .tab-close {
+  top: 4px;
+  right: 4px;
+  background: var(--hover);
+}
+
+.doc-tab.active .tab-close {
+  background: var(--surface);
+}
+
+.doc-tab:hover .tab-close {
+  visibility: visible;
+}
+
+.doc-tab .tab-close:hover {
+  background: var(--border);
+}
+
 .doc-tab.active {
+  --tab-bg: var(--surface);
   background: var(--surface);
   color: var(--bright);
   border-color: var(--border);
 }
 
 .doc-tab-icon {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
 }

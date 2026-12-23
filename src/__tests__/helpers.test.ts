@@ -3,6 +3,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channe
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcMachine, HcTerminal } from "../api";
 import { isHelpersPane, registerHelpersPane } from "../panes/helpers";
+import { createTabBar, tabsOf } from "../panes/pane_tabs";
 import { getPanePlugin, registerPane, type PaneContext } from "../panes/registry";
 import { collectLeafIds, store } from "../store";
 import { viewStage } from "../ui/view_label";
@@ -112,6 +113,14 @@ describe("the pane of started agents", () => {
 });
 
 describe("its tabs", () => {
+  it("can be dragged out as a pane of their own", () => {
+    tick([agent("box3/t1"), agent("box3/t2", "box3/t1", { name: "review" }), agent("box3/t3", "box3/t1")]);
+    const p = helperPane()!;
+    store.moveTab(view().id, { paneId: p.id, address: "box3/t2" }, parentPane, "right");
+    expect(view().panes[view().activePaneId!]).toMatchObject({ type: "terminal", address: "box3/t2", title: "review", isAgent: true });
+    expect(tabsOf(view(), p.id).map((t) => t.address)).toEqual(["box3/t3"]);
+  });
+
   it("connect only the tab in front, keep it when hidden, and free all in the end", () => {
     const log: string[] = [];
     registerPane({
@@ -128,14 +137,16 @@ describe("its tabs", () => {
     tick(list);
     const p = helperPane()!;
     const body = document.createElement("div");
-    const titleBar = document.createElement("span");
+    const bar = createTabBar(view().id, p.id, { stage: (t) => t.status ?? "", closePane: () => {}, paneMenu: () => {} });
+    bar.sync();
+    const unsub = store.subscribe(() => bar.sync());
     const inst = getPanePlugin("helpers")!.mount(
       body, { id: p.id, type: "helpers", title: p.title, props: p.props },
-      { viewId: view().id, titleBar, openPdf: () => {}, closeSelf: () => {} } as PaneContext,
+      { viewId: view().id, openPdf: () => {}, closeSelf: () => {} } as PaneContext,
     );
-    const tabs = () => [...titleBar.querySelectorAll<HTMLElement>(".helper-tab")];
+    const tabs = () => [...bar.el.querySelectorAll<HTMLElement>(".doc-tab")];
     expect(tabs().map((t) => t.textContent)).toEqual(["review", "box3/t3"]);
-    expect(titleBar.querySelector(".helper-dot.done")).not.toBeNull();
+    expect(bar.el.querySelector(".doc-tab-icon.done")).not.toBeNull();
     expect(log).toEqual([]); // folded: nothing is connected
     store.togglePaneFold(view().id, p.id);
     expect(log).toEqual(["mount box3/t2", "show box3/t2"]);
@@ -155,6 +166,6 @@ describe("its tabs", () => {
     inst.dispose();
     store.setHcData([], up);
     expect(log).toEqual(["dispose box3/t2"]);
-    expect(titleBar.children).toHaveLength(0);
+    unsub();
   });
 });

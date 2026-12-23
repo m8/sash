@@ -30,7 +30,7 @@ describe("moving a tab to another pane", () => {
     }
     for (const p of Object.values(view().panes)) {
       if (p.type !== "docs") continue;
-      if (!groups.has(p.id)) groups.set(p.id, createDocGroupPane(view().id, p.id, { openPdf: () => {}, onSplit: () => {} }));
+      if (!groups.has(p.id)) groups.set(p.id, createDocGroupPane(view().id, p.id, { openPdf: () => {}, onSplit: () => {}, onNewTab: () => {}, tabs: { stage: () => "", closePane: () => {}, paneMenu: () => {} } }));
       groups.get(p.id)!.sync(p, true);
     }
   };
@@ -66,7 +66,7 @@ describe("moving a tab to another pane", () => {
   it("gives the tab its own pane and keeps its viewer", () => {
     document.body.append(groups.get(first)!.frame);
     const el = document.querySelector('[data-viewer="b.pdf"]');
-    store.moveDoc(view().id, first, tab(first, "b.pdf"), first, "right");
+    store.moveTab(view().id, { paneId: first, docId: tab(first, "b.pdf") }, first, "right");
     const own = view().activePaneId!;
     expect(collectLeafIds(view().root)).toEqual([first, own]);
     expect([titles(first), titles(own)]).toEqual([["a.pdf", "c.pdf"], ["b.pdf"]]);
@@ -80,10 +80,10 @@ describe("moving a tab to another pane", () => {
   });
 
   it("joins the tabs of another pane, and an empty pane closes", () => {
-    store.moveDoc(view().id, first, tab(first, "c.pdf"), first, "left");
+    store.moveTab(view().id, { paneId: first, docId: tab(first, "c.pdf") }, first, "left");
     const own = view().activePaneId!;
     expect(collectLeafIds(view().root)).toEqual([own, first]);
-    store.moveDoc(view().id, own, tab(own, "c.pdf"), first, "swap");
+    store.moveTab(view().id, { paneId: own, docId: tab(own, "c.pdf") }, first, "tab");
     expect(Object.keys(view().panes)).toEqual([first]);
     expect(titles(first)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
     expect(docs(first).docs.find((d) => d.id === docs(first).activeDocId)?.title).toBe("c.pdf");
@@ -92,13 +92,13 @@ describe("moving a tab to another pane", () => {
 
   it("does nothing in the middle of its own pane or of a pane without tabs", () => {
     const before = JSON.stringify(view());
-    store.moveDoc(view().id, first, tab(first, "a.pdf"), first, "swap");
-    store.moveDoc(view().id, first, tab(first, "a.pdf"), "gone", "left");
+    store.moveTab(view().id, { paneId: first, docId: tab(first, "a.pdf") }, first, "tab");
+    store.moveTab(view().id, { paneId: first, docId: tab(first, "a.pdf") }, "gone", "left");
     expect(JSON.stringify(view())).toBe(before);
   });
 
   it("ends every viewer once when its tab closes", () => {
-    store.moveDoc(view().id, first, tab(first, "a.pdf"), null, "outer-right");
+    store.moveTab(view().id, { paneId: first, docId: tab(first, "a.pdf") }, null, "outer-right");
     store.closePane(view().id, view().activePaneId!);
     store.closePane(view().id, first);
     expect([...disposed].sort()).toEqual(["a.pdf", "b.pdf", "c.pdf"]);

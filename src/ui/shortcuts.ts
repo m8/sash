@@ -2,6 +2,7 @@ import { guardUnsaved } from "./unsaved_guard";
 import { isAgentTerminal, type HcTerminal } from "../api";
 import { extensions } from "../extensions/sdk";
 import { activeHelper, helpersOf, isHelpersPane } from "../panes/helpers";
+import { selectTab, tabsOf } from "../panes/pane_tabs";
 import { settings } from "../settings";
 import { store } from "../store";
 import { promptDialog } from "./dialogs";
@@ -102,17 +103,17 @@ export function findNeighborPane(dir: Direction): string | null {
 }
 
 // Smart directional navigation (matches Herdr's essentials.go_*):
-// left/right first step through the tabs of a document pane; then move to an adjacent split pane;
+// left/right first step through the tabs of the pane; then move to an adjacent split pane;
 // at the edge (or single-pane view), continue to the previous/next View (left/right) or Space (up/down).
 export function smartNavigate(dir: Direction): void {
   const view = store.activeView();
   if (view) {
-    const pane = view.activePaneId ? view.panes[view.activePaneId] : undefined;
-    if (pane?.type === "docs" && (dir === "left" || dir === "right")) {
-      const at = pane.docs.findIndex((d) => d.id === pane.activeDocId);
-      const next = pane.docs[at + (dir === "left" ? -1 : 1)];
+    if (view.activePaneId && (dir === "left" || dir === "right")) {
+      const tabs = tabsOf(view, view.activePaneId);
+      const at = tabs.findIndex((t) => t.front);
+      const next = tabs[at + (dir === "left" ? -1 : 1)];
       if (at >= 0 && next) {
-        store.selectDoc(view.id, pane.id, next.id);
+        selectTab(view.id, next);
         return;
       }
     }

@@ -5,7 +5,7 @@ import {
   type HcTerminal,
 } from "../api";
 import { paneAddresses } from "../panes/helpers";
-import { store, type SpaceModel } from "../store";
+import { store, visiblePanes, type SpaceModel } from "../store";
 import { settings } from "../settings";
 import { SANDBOX_REMOVE_DETAIL, sandboxOf, sandboxRemovedWith } from "../sandbox";
 import { choiceDialog, confirmDialog, showToast } from "./dialogs";
@@ -612,7 +612,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
     const now = Date.now();
     const activeViewAddrs = new Set<string>();
     if (activeView) {
-      for (const p of Object.values(activeView.panes)) {
+      for (const p of visiblePanes(activeView)) {
         for (const a of paneAddresses(p, st.terminals, st.views)) activeViewAddrs.add(a);
       }
     }

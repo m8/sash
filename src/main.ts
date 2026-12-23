@@ -12,6 +12,10 @@ import {
 import {
   canFold,
   collectLeafIds,
+  collectLeaves,
+  findLeaf,
+  leafPanes,
+  visiblePanes,
   columnWidths,
   layoutColumns,
   sameDoc,
@@ -19,7 +23,9 @@ import {
   type GridLayoutPreset,
   type LayoutNode,
   type PaneModel,
+  type LayoutLeaf,
   type SnapZone,
+  type TabRef,
   type SpaceModel,
   type ViewModel,
 } from "./store";
@@ -34,12 +40,13 @@ import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
-import { viewIcon, viewName, viewStage } from "./ui/view_label";
+import { agentStage, viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
 import { guardUnsaved } from "./ui/unsaved_guard";
 import { restoreScroll } from "./ui/scroll_place";
+import { createTabBar, type TabActions, type TabBar } from "./panes/pane_tabs";
 import { unsavedDocs } from "./panes/unsaved";
 import { openPeekModal } from "./ui/peek_modal";
 import { openWorktreeModal } from "./ui/worktree_modal";
@@ -87,6 +94,7 @@ interface MountedCustom {
   titleEl: HTMLSpanElement;
   zoomPill: HTMLButtonElement;
   zoomBtn: HTMLButtonElement;
+  tabs: TabBar;
   instance: PaneInstance;
 }
 
@@ -217,7 +225,7 @@ async function main() {
 
   const openNewTerminal = async (
     space?: SpaceModel,
-    opts: { dir?: "row" | "col"; targetPaneId?: string | null; newView?: boolean } = {},
+    opts: { dir?: "row" | "col"; targetPaneId?: string | null; asTab?: boolean; newView?: boolean } = {},
   ) => {
     const sp = space ?? store.activeSpace();
     // The new View appears together with its terminal. Created earlier, it shows the empty screen
@@ -239,6 +247,7 @@ async function main() {
           isAgent: false,
           dir: opts.dir,
           targetPaneId: opts.targetPaneId,
+          asTab: opts.asTab,
         });
         refreshHc();
         return;
@@ -263,6 +272,7 @@ async function main() {
       isAgent: false,
       dir: opts.dir,
       targetPaneId: opts.targetPaneId,
+      asTab: opts.asTab,
     });
   };
 
@@ -320,6 +330,7 @@ async function main() {
         agent: old.agent,
         dir: "row",
         targetPaneId: paneId,
+        asTab: Boolean(findLeaf(view.root, paneId)?.tabs),
       });
       store.closePane(viewId, paneId);
       refreshHc();
@@ -807,7 +818,7 @@ async function main() {
     closePresetMenu();
     if (already) return;
     const v = store.activeView();
-    const paneCount = v ? Object.keys(v.panes).length : 0;
+    const paneCount = v ? collectLeaves(v.root).length : 0;
     const rect = gridBtn.getBoundingClientRect();
     const { el: menu, item } = createMenu(closePresetMenu, {
       left: Math.min(rect.right - 228, window.innerWidth - 236),
@@ -1039,14 +1050,15 @@ async function main() {
   const dragChip = h("div", "pane-drag-chip");
   document.body.appendChild(dragChip);
 
-  /** Height of `.doc-tabs-bar`. */
-  const TAB_BAR = 32;
+  /** Height of a title bar or tab bar. */
+  const TAB_BAR = 30;
   const ZONE_LABELS: Record<SnapZone, string> = {
     left: "Snap Left",
     right: "Snap Right",
     top: "Snap Top",
     bottom: "Snap Bottom",
     swap: "Swap Panes",
+    tab: "Add as Tab",
     "outer-left": "Full Left",
     "outer-right": "Full Right",
     "outer-top": "Full Top",
@@ -1054,16 +1066,23 @@ async function main() {
   };
 
   /** A tab dropped on a pane that shows the same file already: that tab stays, and this one closes. */
-  const moveTab = (viewId: string, paneId: string, docId: string, targetId: string | null, zone: SnapZone) => {
-    const panes = store.state.views.find((v) => v.id === viewId)?.panes ?? {};
-    const [from, to] = [panes[paneId], panes[targetId ?? ""]];
-    const doc = from?.type === "docs" ? from.docs.find((d) => d.id === docId) : undefined;
-    const twin = zone === "swap" && doc && to?.type === "docs" ? to.docs.find((d) => sameDoc(d, doc)) : undefined;
-    if (!twin) return store.moveDoc(viewId, paneId, docId, targetId, zone);
-    void guardUnsaved([docId], () => {
-      store.closeDoc(viewId, paneId, docId);
-      store.selectDoc(viewId, targetId!, twin.id);
-    });
+  const moveTab = (viewId: string, tab: TabRef, targetId: string | null, zone: SnapZone) => {
+    const v = store.state.views.find((x) => x.id === viewId);
+    const from = v?.panes[tab.paneId];
+    const doc = from?.type === "docs" ? from.docs.find((d) => d.id === tab.docId) : undefined;
+    const leaf = findLeaf(v?.root ?? null, targetId);
+    if (v && doc && leaf && zone === "tab" && !leafPanes(leaf).includes(tab.paneId)) {
+      for (const p of leafPanes(leaf).map((id) => v.panes[id])) {
+        const twin = p?.type === "docs" ? p.docs.find((d) => sameDoc(d, doc)) : undefined;
+        if (!twin) continue;
+        void guardUnsaved([doc.id], () => {
+          store.closeDoc(viewId, tab.paneId, doc.id);
+          store.selectDoc(viewId, p.id, twin.id);
+        });
+        return;
+      }
+    }
+    store.moveTab(viewId, tab, targetId, zone);
   };
 
   const attachPaneDrag = (
@@ -1079,11 +1098,13 @@ async function main() {
 
       const view = store.state.views.find((v) => v.id === viewId);
       if (!view || view.zoomedPaneId) return;
-      // One of several tabs moves alone; the only tab of a pane moves with its pane.
-      const docId = tgt?.closest<HTMLElement>(".doc-tab")?.dataset.docId;
-      const source = view.panes[paneId];
-      const oneOfMany = Boolean(docId) && source?.type === "docs" && source.docs.length > 1;
-      if (Object.keys(view.panes).length <= 1 && !oneOfMany) return;
+      // A tab moves alone. The free part of the title bar moves the pane with all its tabs.
+      const tabEl = tgt?.closest<HTMLElement>(".doc-tab");
+      const tab: TabRef | undefined = tabEl
+        ? { paneId: tabEl.dataset.tabPane!, docId: tabEl.dataset.docId, address: tabEl.dataset.address }
+        : undefined;
+      const oneOfMany = Boolean(tab?.address) || (tabEl?.parentElement?.childElementCount ?? 0) > 1;
+      if (collectLeaves(view.root).length <= 1 && !oneOfMany) return;
 
       const startX = ev.clientX;
       const startY = ev.clientY;
@@ -1092,8 +1113,6 @@ async function main() {
       let canvasRect: DOMRect | null = null;
       let paneRects: Array<{ id: string; rect: DOMRect }> = [];
       let sourceFrame: HTMLElement | null = null;
-
-      const joins = (id?: string | null) => Boolean(docId) && id !== paneId && view.panes[id ?? ""]?.type === "docs";
 
       const hideSnapUi = () => {
         snapPreview.style.display = "none";
@@ -1107,7 +1126,7 @@ async function main() {
         snapPreview.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
         snapPreview.style.width = `${Math.max(24, Math.round(w))}px`;
         snapPreview.style.height = `${Math.max(24, Math.round(h))}px`;
-        snapLabel.textContent = docId && zone === "swap" && joins(dropTarget?.targetId) ? "Move Tab Here" : ZONE_LABELS[zone];
+        snapLabel.textContent = ZONE_LABELS[zone];
       };
 
       const onMove = (m: MouseEvent) => {
@@ -1122,8 +1141,7 @@ async function main() {
           sourceFrame = frames.find((el) => el.dataset.paneId === paneId) ?? null;
           if (!oneOfMany) sourceFrame?.classList.add("dragging-source");
           document.body.classList.add("is-dragging-pane");
-          const tab = docId && source?.type === "docs" ? source.docs.find((d) => d.id === docId) : undefined;
-          dragChip.textContent = tab?.title ?? getLabel();
+          dragChip.textContent = tabEl?.querySelector(".doc-tab-title")?.textContent || getLabel();
           dragChip.style.display = "block";
         }
 
@@ -1151,16 +1169,17 @@ async function main() {
         const hit = paneRects.find(
           ({ rect }) => cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom,
         );
-        // 0. A tab over the tabs of a document pane: join them, or stay.
-        if (docId && hit && view.panes[hit.id]?.type === "docs" && cy - hit.rect.top <= TAB_BAR) {
-          dropTarget = joins(hit.id) ? { targetId: hit.id, zone: "swap" } : null;
-          if (dropTarget) paintPreview(hit.rect.left + pad, hit.rect.top + pad, hit.rect.width - pad * 2, hit.rect.height - pad * 2, "swap");
+        // 0. Over the title bar of a pane: become its tab. A tab over its own bar stays.
+        if (hit && (tab || hit.id !== paneId) && cy - hit.rect.top <= TAB_BAR) {
+          dropTarget = hit.id !== paneId ? { targetId: hit.id, zone: "tab" } : null;
+          if (dropTarget) paintPreview(hit.rect.left + pad, hit.rect.top + pad, hit.rect.width - pad * 2, hit.rect.height - pad * 2, "tab");
           else snapPreview.style.display = "none";
           return;
         }
 
         // 1. Outer View Edge zones (24px margin around the entire canvas)
         const EDGE = 24;
+        const EDGE_TOP = 8; // below it are the title bars
         if (cx - canvasRect.left <= EDGE) {
           dropTarget = { targetId: null, zone: "outer-left" };
           paintPreview(
@@ -1184,7 +1203,7 @@ async function main() {
           );
           return;
         }
-        if (!view.scrolling && cy - canvasRect.top <= EDGE) {
+        if (!view.scrolling && cy - canvasRect.top <= EDGE_TOP) {
           dropTarget = { targetId: null, zone: "outer-top" };
           paintPreview(
             canvasRect.left + pad,
@@ -1242,11 +1261,13 @@ async function main() {
           ph = r.height / 2 - pad * 1.5;
         }
 
-        // The middle takes a tab only when the pane there has tabs.
-        if (oneOfMany && zone === "swap" && !joins(hit.id)) {
-          dropTarget = null;
-          snapPreview.style.display = "none";
-          return;
+        if (tab && zone === "swap") {
+          if (hit.id === paneId) {
+            dropTarget = null;
+            snapPreview.style.display = "none";
+            return;
+          }
+          zone = "tab";
         }
 
         dropTarget = { targetId: hit.id, zone };
@@ -1278,7 +1299,7 @@ async function main() {
         const committed = dragging ? dropTarget : null;
         cleanup();
         if (committed) {
-          if (docId) moveTab(viewId, paneId, docId, committed.targetId, committed.zone);
+          if (tab) moveTab(viewId, tab, committed.targetId, committed.zone);
           else store.movePane(viewId, paneId, committed.targetId, committed.zone);
           requestAnimationFrame(resizeActiveViewPanes);
         }
@@ -1350,6 +1371,13 @@ async function main() {
 
   // --- Mount & sync panes ---
 
+  const newTab = (paneId: string) => void openNewTerminal(store.activeSpace(), { targetPaneId: paneId, asTab: true });
+  const tabActions = (viewId: string): TabActions => ({
+    stage: (t) => agentStage([t], sidebar.isUnseen),
+    closePane: (id) => closePaneSmart(viewId, id),
+    paneMenu: (id, x, y) => showPaneMenu(viewId, id, x, y),
+  });
+
   /** The frame of a terminal or extension pane: header with title, zoom, split and close buttons. */
   const createPaneFrame = (
     viewId: string,
@@ -1383,6 +1411,7 @@ async function main() {
     zoomPill.type = "button";
     zoomPill.style.display = "none";
     const subEl = h("span", "pane-sub");
+    const tabs = createTabBar(viewId, pane.id, tabActions(viewId));
     const zoomBtn = button("icon-btn pane-act", uiIcon("winMax", 12), "Zoom pane (Ctrl+Shift+Z)", zoom);
     zoomBtn.style.display = "none";
     const fold = () => {
@@ -1391,32 +1420,92 @@ async function main() {
     };
     const actions = h("div", "pane-actions");
     actions.append(
+      button("icon-btn pane-act", uiIcon("plus", 13), "New terminal tab", () => newTab(pane.id)),
       ...(canFold(pane) ? [button("icon-btn pane-act pane-fold-btn", uiIcon("minus", 13), "Fold to the title bar", fold)] : []),
       button("icon-btn pane-act", uiIcon("splitRight", 13), "Split right", split("row")),
       button("icon-btn pane-act", uiIcon("splitDown", 13), "Split down", split("col")),
       zoomBtn,
-      button("icon-btn pane-act", uiIcon("close", 13), opts.closeTitle, opts.onClose),
+      button("icon-btn pane-act pane-close", uiIcon("close", 13), opts.closeTitle, opts.onClose),
     );
-    header.append(ic, titleEl, zoomPill, subEl, actions);
+    header.append(ic, titleEl, tabs.el, zoomPill, subEl, actions);
 
     const body = h("div", "pane-body");
     frame.append(header, body);
     attachPaneDrag(header, viewId, pane.id, () => titleEl.textContent || pane.title);
     header.addEventListener("dblclick", (ev) => {
-      if (!(ev.target as HTMLElement)?.closest("button")) zoom();
+      if (!(ev.target as HTMLElement)?.closest("button, .doc-tab")) zoom();
     });
     // A folded pane opens again with a click on its title bar.
     header.addEventListener("click", (ev) => {
-      if (frame.classList.contains("folded") && !(ev.target as HTMLElement)?.closest("button")) fold();
+      // Not when the click brought another tab to the front: then this frame has left the layout.
+      if (frame.classList.contains("folded") && frame.closest(".view-layer") && !(ev.target as HTMLElement)?.closest("button")) fold();
     });
-    return { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom };
+    return { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
+  };
+
+  /** The menu of a terminal: on its title bar and on its tab. */
+  const showPaneMenu = (viewId: string, paneId: string, x: number, y: number) => {
+    const view = store.state.views.find((v) => v.id === viewId);
+    const pane = view?.panes[paneId];
+    if (!view || pane?.type !== "terminal") return;
+    document.querySelectorAll(".ctx-menu").forEach((el) => el.remove());
+    const { el: menu, item: add } = createMenu(() => menu.remove(), {
+      left: Math.min(x, window.innerWidth - 220),
+      top: Math.min(y, window.innerHeight - 220),
+    });
+    add(
+      "Find in Terminal",
+      () => {
+        store.focusPane(viewId, paneId); // it may be behind another tab
+        frameOf(paneId)?.querySelector(".term-host")?.dispatchEvent(new CustomEvent("sash:term-find", { bubbles: true }));
+      },
+      "",
+      "Alt+F",
+    );
+    const inTabs = Boolean(findLeaf(view.root, paneId)?.tabs);
+    if (inTabs) add("Move to Own Pane", () => store.moveTab(viewId, { paneId }, paneId, "right"));
+    if (pane.address) {
+      const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
+      add("Send to Background (Park)", () => parkPane(viewId, pane.id));
+      add(
+        hcTerm?.keep ? "✓ Keep Alive on Crash" : "Keep Alive on Crash",
+        async () => {
+          await api.hcTerminalKeep(pane.address!, !hcTerm?.keep).catch(() => {});
+          void refreshHc();
+        },
+      );
+      add("Copy Address", () => api.clipboardWrite(pane.address!));
+      const { terminals, views } = store.state;
+      const shown = views.some((v) => Object.values(v.panes).some((p) => isHelpersPane(p) && p.props.parent === pane.address));
+      if (!shown && helpersOf(pane.address, terminals, views).length > 0) {
+        add("Show Started Agents", () => store.openHelpersPane(viewId, pane.id));
+      }
+    }
+    // Only when the shell works in another folder than its Space.
+    const space = store.state.spaces.find((sp) => sp.id === store.state.views.find((v) => v.id === viewId)?.spaceId);
+    const { cwd } = resolveLivePaneCwd(pane, space);
+    if (cwd !== "/" && cwd !== (space?.cwd || "").replace(/\/+$/, "")) {
+      add(`Convert View to Space "${basename(cwd)}"`, () => convertViewToSpace(viewId, pane.id));
+    }
+    const zoom = () => {
+      store.focusPane(viewId, paneId);
+      store.toggleZoomPane(viewId);
+    };
+    add("Toggle Zoom", zoom, "", keyLabel("pane.zoom"));
+    add(inTabs ? "Close Tab" : "Close Pane", () => closePaneSmart(viewId, pane.id), "danger", keyLabel("pane.close"));
+    document.body.appendChild(menu);
+    const dismiss = () => {
+      menu.remove();
+      window.removeEventListener("click", dismiss);
+    };
+    window.setTimeout(() => window.addEventListener("click", dismiss), 0);
   };
 
   const ensureTermPane = (viewId: string, pane: Extract<PaneModel, { type: "terminal" }>): MountedTerm => {
     const existing = mountedTerms.get(pane.id);
     if (existing) return existing;
 
-    const { frame, header, titleEl, zoomPill, subEl, zoomBtn, actions, body, zoom } = createPaneFrame(viewId, pane, {
+    const { frame, header, titleEl, zoomPill, subEl, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
       icon: pane.isAgent ? "agent" : "terminal",
       closeTitle: pane.isAgent ? "Detach agent pane (keeps running)" : "Close & stop shell",
       onClose: () => closePaneSmart(viewId, pane.id),
@@ -1425,48 +1514,7 @@ async function main() {
     header.oncontextmenu = (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      document.querySelectorAll(".ctx-menu").forEach((el) => el.remove());
-      const { el: menu, item: add } = createMenu(() => menu.remove(), {
-        left: Math.min(ev.clientX, window.innerWidth - 220),
-        top: Math.min(ev.clientY, window.innerHeight - 220),
-      });
-      add(
-        "Find in Terminal",
-        () => body.querySelector(".term-host")?.dispatchEvent(new CustomEvent("sash:term-find", { bubbles: true })),
-        "",
-        "Alt+F",
-      );
-      if (pane.address) {
-        const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
-        add("Send to Background (Park)", () => parkPane(viewId, pane.id));
-        add(
-          hcTerm?.keep ? "✓ Keep Alive on Crash" : "Keep Alive on Crash",
-          async () => {
-            await api.hcTerminalKeep(pane.address!, !hcTerm?.keep).catch(() => {});
-            void refreshHc();
-          },
-        );
-        add("Copy Address", () => api.clipboardWrite(pane.address!));
-        const { terminals, views } = store.state;
-        const shown = views.some((v) => Object.values(v.panes).some((p) => isHelpersPane(p) && p.props.parent === pane.address));
-        if (!shown && helpersOf(pane.address, terminals, views).length > 0) {
-          add("Show Started Agents", () => store.openHelpersPane(viewId, pane.id));
-        }
-      }
-      // Only when the shell works in another folder than its Space.
-      const space = store.state.spaces.find((sp) => sp.id === store.state.views.find((v) => v.id === viewId)?.spaceId);
-      const { cwd } = resolveLivePaneCwd(pane, space);
-      if (cwd !== "/" && cwd !== (space?.cwd || "").replace(/\/+$/, "")) {
-        add(`Convert View to Space "${basename(cwd)}"`, () => convertViewToSpace(viewId, pane.id));
-      }
-      add("Toggle Zoom", zoom, "", keyLabel("pane.zoom"));
-      add("Close Pane", () => closePaneSmart(viewId, pane.id), "danger", keyLabel("pane.close"));
-      document.body.appendChild(menu);
-      const dismiss = () => {
-        menu.remove();
-        window.removeEventListener("click", dismiss);
-      };
-      window.setTimeout(() => window.addEventListener("click", dismiss), 0);
+      showPaneMenu(viewId, pane.id, ev.clientX, ev.clientY);
     };
 
     const plugin = getPanePlugin("terminal");
@@ -1505,7 +1553,7 @@ async function main() {
         )
       : { dispose: () => {} };
 
-    const rec: MountedTerm = { frame, titleEl, subEl, zoomPill, zoomBtn, instance };
+    const rec: MountedTerm = { frame, titleEl, subEl, zoomPill, zoomBtn, instance, tabs };
     mountedTerms.set(pane.id, rec);
     return rec;
   };
@@ -1516,6 +1564,8 @@ async function main() {
     const handle = createDocGroupPane(viewId, paneId, {
       openPdf,
       onSplit: (dir) => openNewTerminal(store.activeSpace(), { dir, targetPaneId: paneId }),
+      onNewTab: () => newTab(paneId),
+      tabs: tabActions(viewId),
     });
     attachPaneDrag(handle.header, viewId, paneId, () => {
       const v = store.state.views.find((x) => x.id === viewId);
@@ -1546,7 +1596,7 @@ async function main() {
     }
 
     const helpers = pane.pluginType === HELPERS_PANE;
-    const { frame, titleEl, zoomPill, subEl, zoomBtn, body } = createPaneFrame(viewId, pane, {
+    const { frame, titleEl, zoomPill, zoomBtn, body, tabs } = createPaneFrame(viewId, pane, {
       icon: helpers ? "agent" : "puzzle",
       closeTitle: helpers ? "Close pane (the agents keep running)" : "Close pane",
       onClose: () => {
@@ -1560,7 +1610,7 @@ async function main() {
       ? plugin.mount(
           body,
           { id: pane.id, type: pane.pluginType, title: pane.title, props: pane.props },
-          { viewId, openPdf, openFile, peekTerminal: peekAddress, titleBar: subEl, closeSelf: () => store.closePane(viewId, pane.id) },
+          { viewId, openPdf, openFile, peekTerminal: peekAddress, closeSelf: () => store.closePane(viewId, pane.id) },
         )
       : {
           dispose: () => {},
@@ -1569,7 +1619,7 @@ async function main() {
       body.innerHTML = `<div class="pdf-status">Extension pane "${escapeHtml(pane.pluginType)}" is disabled.</div>`;
     }
 
-    const rec: MountedCustom = { frame, titleEl, zoomPill, zoomBtn, instance, hasPlugin: Boolean(plugin) };
+    const rec: MountedCustom = { frame, titleEl, zoomPill, zoomBtn, instance, tabs, hasPlugin: Boolean(plugin) };
     mountedCustoms.set(pane.id, rec);
     return rec;
   };
@@ -1579,7 +1629,7 @@ async function main() {
   const resizeActiveViewPanes = () => {
     const v = store.activeView();
     if (!v) return;
-    for (const p of Object.values(v.panes)) {
+    for (const p of visiblePanes(v)) {
       if (p.type === "terminal") mountedTerms.get(p.id)?.instance.resize?.();
       else if (p.type === "docs") mountedDocs.get(p.id)?.resize();
       else mountedCustoms.get(p.id)?.instance.resize?.();
@@ -1588,7 +1638,7 @@ async function main() {
 
   /** Title, focus, zoom and folder of a terminal or extension pane. */
   const syncPaneFrame = (view: ViewModel, pane: Exclude<PaneModel, { type: "docs" }>, mounted: MountedCustom) => {
-    const totalPanes = Object.keys(view.panes).length;
+    const totalPanes = collectLeaves(view.root).length;
     const isZoomed = view.zoomedPaneId === pane.id && totalPanes > 1;
     const { frame, titleEl, zoomPill, zoomBtn } = mounted;
     frame.classList.toggle("focused", view.activePaneId === pane.id);
@@ -1601,6 +1651,11 @@ async function main() {
     }
     frame.classList.toggle("folded", folded);
     titleEl.textContent = pane.title;
+    const several = Boolean(findLeaf(view.root, pane.id)?.tabs);
+    mounted.tabs.sync();
+    const header = titleEl.parentElement!;
+    header.classList.toggle("tabbed", several);
+    header.classList.toggle("with-tabs", !several && isHelpersPane(pane)); // its name, then its tabs
     zoomPill.style.display = isZoomed ? "inline-flex" : "none";
     if (isZoomed) zoomPill.innerHTML = `${uiIcon("unzoom", 11)}<span>Zoomed · ${totalPanes} panes</span>`;
     zoomBtn.style.display = totalPanes > 1 ? "inline-flex" : "none";
@@ -1618,7 +1673,7 @@ async function main() {
   };
 
   const syncDocPane = (view: ViewModel, pane: Extract<PaneModel, { type: "docs" }>, handle: DocGroupHandle) => {
-    const totalPanes = Object.keys(view.panes).length;
+    const totalPanes = collectLeaves(view.root).length;
     const zoomed = view.zoomedPaneId === pane.id && totalPanes > 1;
     handle.sync(pane, view.activePaneId === pane.id, { zoomed, totalPanes });
   };
@@ -1726,6 +1781,8 @@ async function main() {
   interface MountedView {
     el: HTMLDivElement;
     layoutSig: string;
+    /** The element that holds each place of the layout, by `leafKey`. */
+    slots: Map<string, HTMLElement>;
     folds?: string;
     strip?: ScrollStrip;
   }
@@ -1739,8 +1796,10 @@ async function main() {
   let lastActiveViewId = "";
   let lastRevealed = "";
 
+  /** Names a place in the layout. It stays the same when another tab comes to the front. */
+  const leafKey = (l: LayoutLeaf) => leafPanes(l)[0];
   const serializeLayout = (n: LayoutNode): string =>
-    n.kind === "leaf" ? n.paneId : `(${n.id}:${n.dir}:${serializeLayout(n.a)},${serializeLayout(n.b)})`;
+    n.kind === "leaf" ? leafKey(n) : `(${n.id}:${n.dir}:${serializeLayout(n.a)},${serializeLayout(n.b)})`;
   const computeViewLayoutSig = (v: ViewModel): string =>
     v.root ? `${v.zoomedPaneId ?? ""}|${serializeLayout(v.root)}` : "empty";
 
@@ -1771,7 +1830,7 @@ async function main() {
 
   const parkPanes = (paneIds: string[]) => {
     for (const pid of paneIds) {
-      const frame = mountedTerms.get(pid)?.frame ?? mountedDocs.get(pid)?.frame ?? mountedCustoms.get(pid)?.frame;
+      const frame = frameOf(pid);
       if (frame?.parentElement) parking.appendChild(frame);
     }
   };
@@ -1781,7 +1840,7 @@ async function main() {
     const frames: PaneFrames = new Map();
     const layer = mountedViews.get(view.id)?.el;
     for (const pid of Object.keys(view.panes)) {
-      const frame = mountedTerms.get(pid)?.frame ?? mountedDocs.get(pid)?.frame ?? mountedCustoms.get(pid)?.frame;
+      const frame = frameOf(pid);
       if (frame && layer?.contains(frame)) frames.set(pid, frame);
     }
     return frames;
@@ -1790,6 +1849,30 @@ async function main() {
   const mapTitle = (pane: PaneModel): string =>
     (pane.type === "docs" ? (pane.docs.find((d) => d.id === pane.activeDocId) ?? pane.docs[0])?.title : pane.title) ||
     "Pane";
+
+  const frameOf = (paneId: string) =>
+    mountedTerms.get(paneId)?.frame ?? mountedDocs.get(paneId)?.frame ?? mountedCustoms.get(paneId)?.frame;
+
+  /** Puts the tab in front into each place. Only that place changes, so no other terminal moves. */
+  const syncFrontTabs = (view: ViewModel, mv: MountedView): boolean => {
+    let changed = false;
+    for (const leaf of collectLeaves(view.root)) {
+      const key = leafKey(leaf);
+      const frame = frameOf(leaf.paneId);
+      if (frame && mv.el.contains(frame)) {
+        mv.slots.set(key, frame.parentElement!);
+        continue;
+      }
+      const slot = mv.slots.get(key);
+      if (!slot || (slot !== mv.el && !mv.el.contains(slot))) continue;
+      const old = slot.querySelector<HTMLElement>(":scope > .pane-frame");
+      if (old) parking.appendChild(old);
+      slot.prepend(buildNodeEl(view, leaf));
+      restoreScroll(slot);
+      changed = true;
+    }
+    return changed;
+  };
 
   /** Draws a View as scrolling columns. Columns that stay are not touched, so their panes keep their size. */
   const renderStrip = (view: ViewModel, mv: MountedView) => {
@@ -1820,7 +1903,7 @@ async function main() {
     const changed = mv.strip.sync(cols, () => parkPanes(Object.keys(view.panes).filter((p) => !mv.strip!.holds(p))));
     syncVisiblePaneMetadata(view);
     if (changed) restoreScroll(mv.el);
-    return changed;
+    return syncFrontTabs(view, mv) || changed;
   };
 
   const syncVisiblePaneMetadata = (view: ViewModel) => {
@@ -1858,7 +1941,7 @@ async function main() {
     const viewTabsSig = JSON.stringify([
       activeView?.id,
       spaceViews.map((v) => {
-        const n = Object.keys(v.panes).length;
+        const n = collectLeaves(v.root).length;
         return [v.id, viewName(v), viewIcon(v), n, Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), stageOf(v)];
       }),
     ]);
@@ -1870,7 +1953,7 @@ async function main() {
         title: `${viewName(v)}\nClick to switch · Double-click to rename`,
       });
 
-      const paneCount = Object.keys(v.panes).length;
+      const paneCount = collectLeaves(v.root).length;
       const viewZoomed = Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && paneCount > 1);
 
       // One icon with the state as a badge on it, the name, and a slot for the pane count.
@@ -1958,6 +2041,7 @@ async function main() {
       if (!allLivePaneIds.has(pid)) {
         mountedTerms.delete(pid);
         mt.frame.remove();
+        mt.tabs.dispose();
         try {
           mt.instance.dispose();
         } catch {}
@@ -1976,6 +2060,7 @@ async function main() {
       if (!allLivePaneIds.has(pid)) {
         mountedCustoms.delete(pid);
         mc.frame.remove();
+        mc.tabs.dispose();
         try {
           mc.instance.dispose();
         } catch {}
@@ -1995,7 +2080,7 @@ async function main() {
       if (!mv) {
         const layer = h("div", "view-layer active");
         canvasHost.appendChild(layer);
-        mv = { el: layer, layoutSig: "" };
+        mv = { el: layer, layoutSig: "", slots: new Map() };
         mountedViews.set(activeView.id, mv);
       }
       mv.el.classList.add("active");
@@ -2060,14 +2145,17 @@ async function main() {
             : activeView.root;
         mv.el.appendChild(buildNodeEl(activeView, renderNode));
         restoreScroll(mv.el);
+        mv.slots.clear();
+        syncFrontTabs(activeView, mv);
         syncFolds(mv.el);
         if (before) animatePanes(before, paneFrames(activeView));
         requestAnimationFrame(resizeActiveViewPanes);
       } else {
         // View already mounted with identical split tree: zero DOM rebuild, just sync metadata & ratios in place!
+        const tabChanged = !activeView.zoomedPaneId && syncFrontTabs(activeView, mv);
         syncVisiblePaneMetadata(activeView);
         const ratioChanged = !activeView.zoomedPaneId && syncRatiosIn(activeView.root, mv.el);
-        if (ratioChanged || lastActiveViewId !== activeView.id) {
+        if (tabChanged || ratioChanged || lastActiveViewId !== activeView.id) {
           requestAnimationFrame(resizeActiveViewPanes);
         }
       }
@@ -2096,7 +2184,7 @@ async function main() {
       if (activeView.zoomedPaneId && activeView.panes[activeView.zoomedPaneId]) {
         visiblePaneIds.add(activeView.zoomedPaneId);
       } else {
-        for (const pid of Object.keys(activeView.panes)) visiblePaneIds.add(pid);
+        for (const pid of collectLeafIds(activeView.root)) visiblePaneIds.add(pid);
       }
     }
     for (const [pid, mt] of mountedTerms) mt.instance.setVisible?.(visiblePaneIds.has(pid));
@@ -2198,6 +2286,11 @@ async function main() {
       if (v?.activePaneId) closePaneSmart(v.id, v.activePaneId);
     },
     onUndoClose: () => void undoClose(),
+    onNewTab: () => {
+      const id = store.activeView()?.activePaneId;
+      if (id) newTab(id);
+      else void openNewTerminal(store.activeSpace());
+    },
     onSplitPane: (dir: "row" | "col") => {
       const v = store.activeView();
       openNewTerminal(store.activeSpace(), { dir, targetPaneId: v?.activePaneId ?? null });
