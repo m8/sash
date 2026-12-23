@@ -114,19 +114,14 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   // Body container
   const body = h("div", "explorer-body");
 
-  // Footer: git/jj branch + ahead/behind + collapse
+  // Footer: git/jj branch + ahead/behind + refresh
   const foot = h("div", "explorer-foot");
 
   const branchSpan = h("span", "branch-info", { innerHTML: `${uiIcon("gitBranch", 13)}<span>—</span>` });
 
   const footRefresh = h("button", "icon-btn", { innerHTML: uiIcon("refresh", 14), title: "Refresh files & status" });
 
-  const footCollapse = h("button", "icon-btn", {
-    innerHTML: uiIcon("chevronsLeft", 14),
-    title: "Collapse explorer (Alt+E)",
-  });
-
-  foot.append(branchSpan, footRefresh, footCollapse);
+  foot.append(branchSpan, footRefresh);
   el.append(topBar, body, foot);
 
   let mode: ExplorerTab = "files";
@@ -210,7 +205,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   let secReposOpen = true;
   let expandedCommits = new Set<string>();
   let commitFilesCache = new Map<string, RepoFile[]>();
-  let commitDraft = "";
+  /** Commit messages that are not used yet, by repository: they wait while another Space is open. */
+  const drafts = new Map<string, string>();
+  const draftKey = () => `${currentMachine ?? ""}:${activeRepoCwd || currentCwd}`;
   let vcsBusy = false;
   let vcsMsg = "";
   let vcsMsgErr = false;
@@ -714,12 +711,6 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       void startInlineCreate(resolveCreateParent(), false);
     };
 
-    const btnRefresh = h("button", "icon-btn", {
-      innerHTML: uiIcon("refresh", 14),
-      title: "Refresh explorer",
-      onclick: () => refreshAll(),
-    });
-
     const btnMore = h("button", "icon-btn", {
       type: "button",
       innerHTML: uiIcon("more", 14),
@@ -731,7 +722,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       showListMenu(btnMore, resolveCreateParent());
     };
 
-    head.append(title, btnFile, btnRefresh, btnMore);
+    head.append(title, btnFile, btnMore);
     body.appendChild(head);
 
     const list = h("div", "tree-list");
@@ -1245,17 +1236,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         return "Pushed";
       });
 
-    const refreshBtn = h("button", "icon-btn", {
-      innerHTML: uiIcon("refresh", 13),
-      title: "Refresh Source Control & Repositories",
-    });
-    refreshBtn.onclick = () => {
-      expandedCommits.clear();
-      commitFilesCache.clear();
-      refreshStatus(rootGen, true).then(renderVcs);
-    };
-
-    head.append(title, pullBtn, pushBtn, refreshBtn);
+    head.append(title, pullBtn, pushBtn);
     body.appendChild(head);
 
     // Multi-repo / submodule picker (shown automatically when Space has >1 git/jj repo)
@@ -1301,7 +1282,6 @@ export function createExplorer(cbs: ExplorerCallbacks) {
             commitFilesCache.clear();
             vcsMsg = "";
             vcsMsgErr = false;
-            commitDraft = "";
             refreshStatus(rootGen, false).then(renderVcs);
           };
           list.appendChild(row);
@@ -1333,14 +1313,17 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       discoveredRepos.length > 1 && activeRepo && activeRepo.rel !== "."
         ? ` in ${activeRepo.rel}`
         : "";
-    textarea.placeholder = `Message (Ctrl+Enter to commit${repoScope}${repoStatus.branch ? ` on ${repoStatus.branch}` : ""})`;
-    textarea.value = commitDraft;
+    textarea.placeholder = `Message${repoStatus.branch ? ` on ${repoStatus.branch}` : ""}`;
+    const key = draftKey();
+    textarea.value = drafts.get(key) ?? "";
     textarea.oninput = () => {
-      commitDraft = textarea.value;
+      if (textarea.value) drafts.set(key, textarea.value);
+      else drafts.delete(key);
+      commitBtn.disabled = vcsBusy || !textarea.value.trim();
     };
 
     const doCommit = async () => {
-      const msg = commitDraft.trim();
+      const msg = (drafts.get(key) ?? "").trim();
       if (!msg || vcsBusy) return;
       const gen = rootGen;
       const machine = currentMachine;
@@ -1376,7 +1359,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       const stageAll = now.all;
       await runVcs("Committing…", async () => {
         await api.repoCommit(repoCwd, msg, stageAll, machine);
-        commitDraft = "";
+        drafts.delete(key);
         expandedCommits.clear();
         commitFilesCache.clear();
         return "Committed";
@@ -1392,7 +1375,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     });
 
     const commitBtn = h("button", "btn primary vcs-commit-btn", {
-      disabled: vcsBusy,
+      disabled: vcsBusy || !textarea.value.trim(),
+      title: `Commit${repoScope} (Ctrl+Enter)`,
       innerHTML: `${uiIcon("check", 13)}<span>${vcsBusy ? "Working…" : "Commit"}</span>`,
       onclick: doCommit,
     });
@@ -1915,13 +1899,16 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     store.toggleExplorer("vcs");
     if (willOpen) refreshStatus().then(renderBody);
   };
-  footRefresh.onclick = () => refreshAll();
+  footRefresh.onclick = () => {
+    expandedCommits.clear();
+    commitFilesCache.clear();
+    void refreshAll();
+  };
   branchSpan.onclick = (e) => {
     if (!branchSpan.classList.contains("clickable")) return;
     e.stopPropagation();
     void showBranchMenu(branchSpan, activeRepoCwd || currentCwd);
   };
-  footCollapse.onclick = () => store.closeExplorer();
 
   // Native OS drag-and-drop onto Explorer to upload local files/folders to the active Space or hovered folder
   const dropBanner = h("div", "explorer-drop-banner");
@@ -2026,7 +2013,6 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       searchQuery = "";
       searchHits = [];
       searching = false;
-      commitDraft = "";
       inlineEdit = null;
       selectedPath = "";
       vcsMsg = "";

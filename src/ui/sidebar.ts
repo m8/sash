@@ -195,13 +195,11 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const closeMenu = () => {
     activeMenu?.remove();
     activeMenu = null;
-    el.querySelector(".rail-host-btn")?.classList.remove("open");
     for (const s of extSections.values()) s.closePopover?.();
   };
   const onBeforeOpenPopover = () => {
     activeMenu?.remove();
     activeMenu = null;
-    el.querySelector(".rail-host-btn")?.classList.remove("open");
   };
   window.addEventListener("click", closeMenu);
 
@@ -377,99 +375,25 @@ export function createSidebar(cbs: SidebarCallbacks) {
     title: "New Space… (choose a folder)",
     onclick: () => cbs.onNewSpace(store.activeSpace().machine),
   });
-  topHead.append(topTitle, newSpaceBtn);
+  const hideBtn = h("button", "icon-btn section-add", {
+    innerHTML: uiIcon("sidebarLeft", 15),
+    title: "Hide Spaces (Ctrl+Shift+B)",
+    onclick: () => store.toggleSidebar(),
+  });
+  topHead.append(topTitle, newSpaceBtn, hideBtn);
 
   // --- Spaces grouped by machine ---
   const spacesScroll = h("div", "rail-spaces");
 
   // --- Footer ---
   const foot = h("div", "rail-bottom");
-  const hostStatus = h("button", "rail-host-btn", { type: "button", title: "Switch machine or manage remote hosts" });
-
-  const showMachineMenu = (anchor: HTMLElement) => {
-    const alreadyOpen = activeMenu?.classList.contains("machine-menu");
-    closeMenu();
-    if (alreadyOpen) return;
-
-    const rect = anchor.getBoundingClientRect();
-    anchor.classList.add("open");
-    const { el: menu, item, sep } = createMenu(closeMenu, {
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - 235)),
-      bottom: Math.max(8, window.innerHeight - rect.top + 8),
-    }, "machine-menu");
-
-    const activeMachine = store.activeSpace().machine ?? null;
-    const hostList: Array<{ id: string | null; label: string; connected: boolean }> = [
-      { id: null, label: "This computer", connected: true },
-    ];
-    const seen = new Set<string>();
-    for (const m of store.state.machines) {
-      if (seen.has(m.name)) continue;
-      seen.add(m.name);
-      hostList.push({
-        id: m.name,
-        label: m.name,
-        connected: m.state === "connected" || m.state === "online",
-      });
-    }
-    for (const sp of store.state.spaces) {
-      if (sp.machine && !seen.has(sp.machine)) {
-        seen.add(sp.machine);
-        hostList.push({ id: sp.machine, label: sp.machine, connected: false });
-      }
-    }
-
-    for (const host of hostList) {
-      const isAct = host.id === activeMachine;
-      item(
-        {
-          innerHTML: `
-        <span class="ctx-icon">${uiIcon(sandboxOf(host.id) ? "box" : host.id ? "server" : "monitor", 13)}</span>
-        <span class="machine-menu-label">${escapeHtml(host.label)}</span>
-        ${host.id && !host.connected ? `<span class="machine-dot" title="Offline"></span>` : ""}
-        ${isAct ? `<span class="machine-menu-check">${uiIcon("check", 13)}</span>` : ""}
-      `,
-        },
-        () => {
-          const visible = store.spacesForHost(host.id);
-          const target = visible[0] ?? store.state.spaces.find((s) => s.machine === host.id);
-          if (target) store.selectSpace(target.id);
-          else cbs.onNewSpace(host.id);
-        },
-        `ctx-row machine-menu-item${isAct ? " active" : ""}`,
-      );
-    }
-    sep();
-    const iconItem = (icon: "plus" | "settings", label: string, fn: () => void) =>
-      item({ innerHTML: `<span class="ctx-icon">${uiIcon(icon, 13)}</span><span>${label}</span>` }, fn, "ctx-row");
-    iconItem("plus", "Add machine", () => cbs.onOpenSettings("herdr", { focusAddMachine: true }));
-    iconItem("settings", "Manage machines", () => cbs.onOpenSettings("herdr"));
-
-    document.body.appendChild(menu);
-    activeMenu = menu;
-  };
-
-  hostStatus.onclick = (e) => {
-    e.stopPropagation();
-    showMachineMenu(hostStatus);
-  };
-
-  const footActions = h("div", "pane-actions");
-
   const settingsBtn = h("button", "icon-btn", {
     innerHTML: uiIcon("settings", 14),
     title: "Settings (Ctrl+,)",
     onclick: () => cbs.onOpenSettings(),
   });
 
-  const collapseBtn = h("button", "icon-btn", {
-    innerHTML: uiIcon("chevronsLeft", 14),
-    title: "Collapse sidebar (Ctrl+Shift+B)",
-    onclick: () => store.toggleSidebar(),
-  });
-
-  footActions.append(settingsBtn, collapseBtn);
-  foot.append(hostStatus, footActions);
+  foot.append(settingsBtn);
 
   el.append(topHead, spacesScroll, foot);
 
@@ -954,19 +878,6 @@ export function createSidebar(cbs: SidebarCallbacks) {
         spacesScroll.appendChild(hGrp);
       }
     }
-
-    // 2. Per-View Agents monitor grouped into Working / Done (unread) / Idle (+ Detached hc agents)
-    // 2. Footer connection summary
-    const sp = store.activeSpace();
-    const mach = sp.machine;
-    const machRec = mach ? st.machines.find((m) => m.name === mach) : null;
-    const isConnected = !mach || machRec?.state === "connected" || machRec?.state === "online";
-    hostStatus.innerHTML = `
-      <span class="rail-host-ic">${uiIcon(sandboxOf(mach) ? "box" : mach ? "server" : "monitor", 13)}</span>
-      <span class="rail-host-label">${escapeHtml(mach ?? "This computer")}</span>
-      <span class="machine-dot${isConnected ? " online" : ""}"></span>
-      <span class="rail-host-chev">${uiIcon("chevronDown", 11)}</span>
-    `;
   };
 
   settings.subscribe(() => render());

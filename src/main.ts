@@ -718,9 +718,10 @@ async function main() {
   const topbar = h("header", "tabbar");
   topbar.setAttribute("data-tauri-drag-region", "");
 
+  // Only while the sidebar is hidden: the open sidebar has the button in its own header.
   const sidebarBtn = h("button", "icon-btn", {
     innerHTML: uiIcon("sidebarLeft", 15),
-    title: "Toggle Spaces sidebar (Ctrl+Shift+B)",
+    title: "Show Spaces (Ctrl+Shift+B)",
     onclick: () => store.toggleSidebar(),
   });
 
@@ -1961,7 +1962,7 @@ async function main() {
     const activeView = store.activeView();
 
     // Sync top bar buttons
-    sidebarBtn.classList.toggle("active", !st.sidebarCollapsed);
+    sidebarBtn.hidden = !st.sidebarCollapsed;
     explorerBtn.classList.toggle("active", Boolean(activeView?.explorerMode));
 
     // Render View tabs for active Space
@@ -2337,8 +2338,8 @@ async function main() {
   installShortcuts({
     ...paneActions,
     onOpenAgent: (term) => openExistingAgent(term),
-    onOpenSettings: () => openSettings("behavior"),
     isUnseen: sidebar.isUnseen,
+    onOpenSettings: () => openSettings("behavior"),
     onQuickOpen: (prefix) => toggleQuickOpen(prefix, quickOpenActions),
   });
 

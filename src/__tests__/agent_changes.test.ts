@@ -135,6 +135,34 @@ describe("Source Control", () => {
   });
 });
 
+describe("The commit box", () => {
+  it("is ready only with a message, and keeps the message while another Space is open", async () => {
+    await start("vcs");
+    const first = store.activeSpace().id;
+    const box = () => explorer.el.querySelector<HTMLTextAreaElement>(".vcs-commit-input")!;
+    const ready = () => !explorer.el.querySelector<HTMLButtonElement>(".vcs-commit-btn")!.disabled;
+    expect(ready()).toBe(false);
+    box().value = "Half a message";
+    box().dispatchEvent(new Event("input"));
+    expect(ready()).toBe(true);
+
+    const atlas = repos;
+    repos = [{ path: "/home/dev/birch", rel: ".", name: "birch", branch: "main", is_jj: false, dirty_count: 0 }];
+    const other = store.addSpace("birch", null, "/home/dev/birch");
+    store.selectSpace(other.id);
+    store.activeView()!.explorerMode = "vcs";
+    explorer.render();
+    await later();
+    expect(box().value).toBe("");
+    repos = atlas;
+    store.selectSpace(first);
+    explorer.render();
+    await later();
+    expect(box().value).toBe("Half a message");
+    expect(ready()).toBe(true);
+  });
+});
+
 describe("Files", () => {
   it("shows a new file of an agent, and says why a delete failed", async () => {
     await start("files");

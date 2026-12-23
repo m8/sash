@@ -15,7 +15,6 @@ export type UiIconName =
   | "chevronDown"
   | "chevronUp"
   | "chevronLeft"
-  | "chevronsLeft"
   | "sidebarLeft"
   | "sidebarExplorer"
   | "plus"
@@ -71,7 +70,6 @@ const UI_PATHS: Record<UiIconName, string> = {
   chevronDown: `<path d="M3.5 6L8 10.5 12.5 6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronUp: `<path d="M3.5 10L8 5.5 12.5 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
   chevronLeft: `<path d="M10 3.5L5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
-  chevronsLeft: `<path d="M8.5 4L4.5 8l4 4M12.5 4l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>`,
   sidebarLeft: `<rect x="2" y="2.5" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.25"/><rect x="2.6" y="3.1" width="2.9" height="9.8" fill="currentColor" fill-opacity="0.25"/>`,
   sidebarExplorer: `<rect x="2" y="2.5" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M7.5 2.5v11M4 5.5h2M4 8h2M4 10.5h1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`,
   plus: `<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,

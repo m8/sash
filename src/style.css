@@ -213,9 +213,17 @@ body.is-resizing .explorer-body {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 4px;
   padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border);
+}
+
+.rail-top-head > .rail-title {
+  flex: 1;
+}
+
+.tabbar > [hidden] {
+  display: none;
 }
 
 .rail-title {
@@ -593,77 +601,8 @@ body.is-dragging-space * {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 0 4px;
+  padding: 0 6px;
   border-top: 1px solid var(--border);
-}
-
-/* Tight on purpose: "This computer" must fit at the default sidebar width. */
-.rail-host-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 168px;
-  height: 28px;
-  padding: 0 4px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: rgba(var(--tint), 0.03);
-  color: var(--fg);
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.rail-host-btn:hover,
-.rail-host-btn.open {
-  background: var(--hover);
-  border-color: var(--border);
-  color: var(--bright);
-}
-
-.rail-host-ic {
-  display: inline-flex;
-  color: var(--dim);
-  flex-shrink: 0;
-}
-
-.rail-host-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rail-host-chev {
-  display: inline-flex;
-  color: var(--dim);
-  opacity: 0.7;
-  flex-shrink: 0;
-  transition: transform var(--t) var(--ease);
-}
-
-.rail-host-btn.open .rail-host-chev {
-  transform: rotate(180deg);
-  opacity: 1;
-}
-
-.machine-menu {
-  min-width: 224px;
-  padding: 6px;
-  border-radius: 10px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, calc(0.55 * var(--shade)));
-  transform-origin: bottom left;
-}
-
-.machine-menu .ctx-item {
-  height: 31px;
-  padding: 0 10px;
-  gap: 9px;
-  border-radius: 6px;
-  font-size: 12.5px;
 }
 
 /* Compact subscription / token quota widget above .rail-bottom */
@@ -930,26 +869,6 @@ body.is-dragging-space * {
   color: var(--dim);
   padding-top: 6px;
   border-top: 1px solid var(--border);
-}
-
-.machine-menu-item.active {
-  background: var(--selected);
-  color: var(--bright);
-}
-
-.machine-menu-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.machine-menu-check {
-  display: inline-flex;
-  color: var(--fg);
-  margin-left: 8px;
-  flex-shrink: 0;
 }
 
 /* --- Main Column: Top View Bar + Content Row --- */
@@ -1853,6 +1772,17 @@ body.is-dragging-space * {
   padding: 0;
 }
 
+/* A pane at rest shows its name and its close button. The rest comes with the mouse, in its own place. */
+.pane-actions > .pane-act:not(.pane-close, .pane-fold-btn) {
+  opacity: 0;
+  transition: opacity var(--t);
+}
+
+:is(.pane-header, .doc-tabs-bar):hover > .pane-actions > .pane-act.pane-act,
+.pane-actions > .pane-act.pane-act:focus-visible {
+  opacity: 1;
+}
+
 .pane-body {
   flex: 1;
   min-height: 0;
@@ -1980,11 +1910,6 @@ body.is-dragging-space * {
 .doc-tab-folder {
   flex-shrink: 0;
   color: var(--dim);
-/* The map of changes beside a diff. Its handle fills the whole map when the file fits. */
-.editor-host .monaco-diff-editor .diffViewport {
-  background: rgba(var(--tint), 0.06);
-}
-
   font-size: 11px;
 }
 
@@ -2036,7 +1961,7 @@ body.is-dragging-space * {
 .editor-pane {
   display: flex;
   flex-direction: column;
-  margin-left: 6px; /* the longest line number does not touch the edge */
+  width: 100%;
   height: 100%;
   background: var(--surface);
 }
@@ -2053,6 +1978,11 @@ body.is-dragging-space * {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--muted);
+}
+
+/* The map of changes beside a diff. Its handle fills the whole map when the file fits. */
+.editor-host .monaco-diff-editor .diffViewport {
+  background: rgba(var(--tint), 0.06);
 }
 
 .editor-toolbar[hidden],
@@ -2091,7 +2021,7 @@ body.is-dragging-space * {
 .editor-host {
   flex: 1;
   min-height: 0;
-  width: 100%;
+  margin-left: 6px; /* the longest line number does not touch the edge */
 }
 
 .pdf-pane {
@@ -2331,12 +2261,6 @@ body.is-dragging-space * {
 }
 
 .dialog-msg {
-.toast-item.err {
-  pointer-events: auto;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
   font-size: 13px;
   color: var(--bright);
   line-height: 1.45;
@@ -2400,6 +2324,12 @@ body.is-dragging-space * {
 .toast-item.err {
   border-color: color-mix(in srgb, var(--red) 60%, transparent);
   color: var(--red);
+}
+
+.toast-item.err {
+  pointer-events: auto;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 
 .toast-item.fade {
@@ -2915,6 +2845,13 @@ body.is-dragging-space * {
   font-size: 12px;
 }
 
+.vcs-commit-btn:disabled {
+  background: var(--hover);
+  border-color: var(--border);
+  color: var(--dim);
+  cursor: default;
+}
+
 .vcs-msg {
   font-size: 11px;
   color: var(--green);
@@ -2988,7 +2925,7 @@ body.is-dragging-space * {
   height: 24px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   padding: 0 8px 0 6px;
   cursor: pointer;
   font-size: 11px;
@@ -3038,7 +2975,7 @@ body.is-dragging-space * {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px 0 12px;
+  padding: 0 8px 0 6px;
   cursor: pointer;
   font-family: var(--font-ui);
   font-size: 12.5px;
@@ -3114,7 +3051,7 @@ body.is-dragging-space * {
 .vcs-commit-row {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
   padding: 4px 8px 4px 10px;
   cursor: pointer;
   min-width: 0;
@@ -3178,12 +3115,13 @@ body.is-dragging-space * {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--dim);
 }
 
 .vcs-hash {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   color: var(--muted);
 }
 
@@ -3912,26 +3850,17 @@ body.is-dragging-pane * {
 }
 
 .qo-badge {
-  font-size: 10px;
-  font-family: var(--font-mono);
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--hover);
-  color: var(--muted);
-  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--dim);
   flex-shrink: 0;
 }
 
 .qo-badge-accent {
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .qo-badge-git {
   color: var(--yellow);
-  border-color: color-mix(in srgb, var(--yellow) 35%, var(--border));
-  background: color-mix(in srgb, var(--yellow) 10%, transparent);
 }
 
 .qo-hl {
