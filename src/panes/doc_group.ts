@@ -3,6 +3,7 @@ import { getPanePlugin, type PaneContext, type PaneInstance } from "./registry";
 import { fileTypeIcon, uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { h } from "../ui/dom";
+import { restoreScroll } from "../ui/scroll_place";
 import { keyLabel } from "../ui/keymap";
 import { createMenu } from "../ui/menu";
 import { api } from "../api";
@@ -20,6 +21,21 @@ export interface DocGroupHandle {
   setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
+
+interface MountedDoc {
+  el: HTMLDivElement;
+  instance: PaneInstance;
+  lastLine?: number;
+  hasPlugin: boolean;
+}
+
+/** The pane that holds the viewer of each open tab. A tab that moves takes its viewer along. */
+const owners = new Map<string, { paneId: string; close: () => void; release: () => MountedDoc | undefined }>();
+
+const isInOtherPane = (docId: string, paneId: string) =>
+  store.state.views.some((v) =>
+    Object.values(v.panes).some((p) => p.id !== paneId && p.type === "docs" && p.docs.some((d) => d.id === docId)),
+  );
 
 export function createDocGroupPane(
   viewId: string,
@@ -97,7 +113,7 @@ export function createDocGroupPane(
 
   frame.append(header, body);
 
-  const mountedDocs = new Map<string, { el: HTMLDivElement; instance: PaneInstance; lastLine?: number; hasPlugin: boolean }>();
+  const mountedDocs = new Map<string, MountedDoc>();
   let tabsSig = "";
   let activeDocId: string | null = null;
   let lastSyncedActiveDocId: string | null = null;
@@ -114,6 +130,28 @@ export function createDocGroupPane(
       for (const id of ids) store.closeDoc(viewId, paneId, id);
     });
   const closeDoc = (docId: string) => closeDocs([docId]);
+
+  const own = (docId: string, mounted: MountedDoc) => {
+    mountedDocs.set(docId, mounted);
+    owners.set(docId, {
+      paneId,
+      close: () => closeDoc(docId),
+      release: () => {
+        mountedDocs.delete(docId);
+        return mounted;
+      },
+    });
+  };
+  /** Ends the viewer of a closed tab. The viewer of a moved tab waits for its new pane. */
+  const drop = (docId: string, md: MountedDoc) => {
+    if (isInOtherPane(docId, paneId)) return;
+    mountedDocs.delete(docId);
+    if (owners.get(docId)?.paneId === paneId) owners.delete(docId);
+    md.el.remove();
+    try {
+      md.instance.dispose();
+    } catch {}
+  };
 
   let tabMenu: HTMLElement | null = null;
   const closeTabMenu = () => {
@@ -135,6 +173,7 @@ export function createDocGroupPane(
     const { el, item, sep } = createMenu(closeTabMenu, { left: Math.min(x, window.innerWidth - 205), top: y });
 
     if (doc.preview) item("Keep Open", () => store.pinDoc(viewId, paneId, docId));
+    if (ids.length > 1) item("Move to Own Pane", () => store.moveDoc(viewId, paneId, docId, paneId, "right"));
     item("Open in Split", () => store.openDoc(doc, { spaceId: view!.spaceId, splitNewPane: true }));
     sep();
     item("Copy Path", () => void api.clipboardWrite(doc.path));
@@ -161,6 +200,12 @@ export function createDocGroupPane(
   };
 
   const mountDoc = (doc: DocItem) => {
+    const moved = owners.get(doc.id)?.release();
+    if (moved) {
+      body.appendChild(moved.el);
+      own(doc.id, moved);
+      return;
+    }
     const slot = h("div", "doc-slot");
     body.appendChild(slot);
 
@@ -168,8 +213,8 @@ export function createDocGroupPane(
     const ctx: PaneContext = {
       viewId,
       openPdf: cbs.openPdf,
-      closeSelf: () => closeDoc(doc.id),
-      pinSelf: () => store.pinDoc(viewId, paneId, doc.id),
+      closeSelf: () => owners.get(doc.id)?.close(),
+      pinSelf: () => store.pinDoc(viewId, owners.get(doc.id)?.paneId ?? paneId, doc.id),
     };
     const instance: PaneInstance = plugin
       ? plugin.mount(
@@ -195,7 +240,7 @@ export function createDocGroupPane(
       slot.append(h("div", "pdf-status", { textContent: "The viewer for this file is off. Switch it on in Settings, Extensions." }));
     }
 
-    mountedDocs.set(doc.id, { el: slot, instance, lastLine: doc.line, hasPlugin: Boolean(plugin) });
+    own(doc.id, { el: slot, instance, lastLine: doc.line, hasPlugin: Boolean(plugin) });
   };
 
   const sync = (
@@ -218,13 +263,7 @@ export function createDocGroupPane(
 
     const liveIds = new Set(pane.docs.map((d) => d.id));
     for (const [did, md] of mountedDocs) {
-      if (!liveIds.has(did)) {
-        mountedDocs.delete(did);
-        md.el.remove();
-        try {
-          md.instance.dispose();
-        } catch {}
-      }
+      if (!liveIds.has(did)) drop(did, md);
     }
 
     // Rebuild the tabs only when they change: a rebuild between mouse press and release loses the click.
@@ -240,6 +279,7 @@ export function createDocGroupPane(
       const old = mountedDocs.get(doc.id);
       if (old && old.hasPlugin !== Boolean(getPanePlugin(doc.kind))) {
         mountedDocs.delete(doc.id);
+        owners.delete(doc.id);
         old.el.remove();
         try {
           old.instance.dispose();
@@ -261,6 +301,7 @@ export function createDocGroupPane(
       const tab = h("div", `doc-tab${isAct ? " active" : ""}${doc.preview ? " preview" : ""}`, {
         title: `${doc.machine ? `${doc.machine}:${doc.path}` : doc.path}${doc.preview ? "\nPreview tab · double-click to pin" : ""}`,
       });
+      tab.dataset.docId = doc.id;
 
       const ic = h("span", "doc-tab-icon", { innerHTML: docIcon(doc) });
 
@@ -295,6 +336,7 @@ export function createDocGroupPane(
 
     if (activeDocId && activeDocId !== lastSyncedActiveDocId) {
       lastSyncedActiveDocId = activeDocId;
+      restoreScroll(body); // the pane may have moved while this tab was hidden
       requestAnimationFrame(() => mountedDocs.get(activeDocId!)?.instance.resize?.());
     }
   };
@@ -318,11 +360,7 @@ export function createDocGroupPane(
     },
     dispose: () => {
       closeTabMenu();
-      for (const [, md] of mountedDocs) {
-        md.instance.dispose();
-        md.el.remove();
-      }
-      mountedDocs.clear();
+      for (const [did, md] of mountedDocs) drop(did, md);
       frame.remove();
     },
   };

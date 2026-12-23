@@ -218,6 +218,10 @@ function nextSpaceColor(spaces: SpaceModel[]): string {
   return SPACE_COLORS.find((c) => !used.has(c)) || SPACE_COLORS[spaces.length % SPACE_COLORS.length];
 }
 
+/** Two tabs that show the same thing. */
+export const sameDoc = (a: Omit<DocItem, "id">, b: Omit<DocItem, "id">) =>
+  a.kind === b.kind && a.path === b.path && a.machine === b.machine && (a.rev ?? "") === (b.rev ?? "");
+
 // --- Binary Layout Tree helpers ---
 
 function insertSplit(
@@ -1732,13 +1736,7 @@ class Store {
     }
 
     // Deduplicate same file + kind + rev inside this docs pane
-    const existing = docsPane.docs.find(
-      (d) =>
-        d.kind === doc.kind &&
-        d.path === doc.path &&
-        d.machine === doc.machine &&
-        (d.rev ?? "") === (doc.rev ?? ""),
-    );
+    const existing = docsPane.docs.find((d) => sameDoc(d, doc));
     if (existing) {
       if (doc.line) existing.line = doc.line;
       if (!isPreview) existing.preview = false;
@@ -1804,6 +1802,39 @@ class Store {
       p.activeDocId = p.docs[Math.min(idx, p.docs.length - 1)].id;
     }
     this.emit();
+  }
+
+  /**
+   * Moves a tab: next to a pane as its own pane, or (`swap`) into the tabs of another document pane.
+   * The tab keeps its id, so its viewer moves too, with unsaved text.
+   */
+  moveDoc(viewId: string, paneId: string, docId: string, targetId: string | null, zone: SnapZone) {
+    const v = this.state.views.find((x) => x.id === viewId);
+    const from = v?.panes[paneId];
+    if (!v || from?.type !== "docs") return;
+    const idx = from.docs.findIndex((d) => d.id === docId);
+    const to = targetId ? v.panes[targetId] : undefined;
+    if (idx < 0) return;
+    const join = zone === "swap" && to?.type === "docs";
+    if (!join && from.docs.length === 1) return this.movePane(viewId, paneId, targetId, zone);
+    if (zone === "swap" ? !join || to === from : targetId && !to) return;
+
+    const [doc] = from.docs.splice(idx, 1);
+    doc.preview = false;
+    if (from.activeDocId === docId) from.activeDocId = from.docs[Math.min(idx, from.docs.length - 1)]?.id ?? null;
+    if (join) {
+      to.docs.push(doc);
+      to.activeDocId = docId;
+      v.activePaneId = to.id;
+      v.zoomedPaneId = null;
+      if (from.docs.length === 0) this.closePane(viewId, paneId);
+      else this.emit();
+      return;
+    }
+    const id = uid("pane");
+    v.panes[id] = { id, type: "docs", docs: [doc], activeDocId: docId };
+    v.root = insertSplit(v.root, paneId, id, "row");
+    this.movePane(viewId, id, targetId, zone);
   }
 
   /** Folds a terminal pane, or the pane of started agents, down to its title bar, or opens it again. */

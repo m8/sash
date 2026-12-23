@@ -145,6 +145,7 @@ body.is-resizing .explorer-body {
 
 /* --- Common buttons & status dots --- */
 .icon-btn {
+  white-space: nowrap;
   border: none;
   background: transparent;
   color: var(--muted);

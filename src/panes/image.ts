@@ -5,6 +5,7 @@ import { escapeHtml } from "../ui/html";
 import { uiIcon } from "../ui/icons";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
 import { h } from "../ui/dom";
+import { trackScroll } from "../ui/scroll_place";
 import { createMenu } from "../ui/menu";
 
 const MIME: Record<string, string> = {
@@ -182,6 +183,7 @@ export function registerImagePane() {
         e.preventDefault();
         stepZoom(e.deltaY < 0 ? 1 : -1, e.clientX, e.clientY);
       };
+      const untrackScroll = trackScroll(scroll);
       scroll.addEventListener("wheel", onWheel, { passive: false });
       const onDblClick = (e: MouseEvent) => setZoom(zoom === null ? 1 : null, e.clientX, e.clientY);
       scroll.addEventListener("dblclick", onDblClick);
@@ -292,6 +294,7 @@ export function registerImagePane() {
           wrap.removeEventListener("keydown", onKeyDown);
           scroll.removeEventListener("contextmenu", onContextMenu);
           scroll.removeEventListener("wheel", onWheel);
+          untrackScroll();
           scroll.removeEventListener("dblclick", onDblClick);
           scroll.removeEventListener("mousedown", onDragStart);
           onDragEnd();

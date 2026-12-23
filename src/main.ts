@@ -14,6 +14,7 @@ import {
   collectLeafIds,
   columnWidths,
   layoutColumns,
+  sameDoc,
   store,
   type GridLayoutPreset,
   type LayoutNode,
@@ -38,6 +39,7 @@ import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
 import { guardUnsaved } from "./ui/unsaved_guard";
+import { restoreScroll } from "./ui/scroll_place";
 import { unsavedDocs } from "./panes/unsaved";
 import { openPeekModal } from "./ui/peek_modal";
 import { openWorktreeModal } from "./ui/worktree_modal";
@@ -1037,6 +1039,8 @@ async function main() {
   const dragChip = h("div", "pane-drag-chip");
   document.body.appendChild(dragChip);
 
+  /** Height of `.doc-tabs-bar`. */
+  const TAB_BAR = 32;
   const ZONE_LABELS: Record<SnapZone, string> = {
     left: "Snap Left",
     right: "Snap Right",
@@ -1047,6 +1051,19 @@ async function main() {
     "outer-right": "Full Right",
     "outer-top": "Full Top",
     "outer-bottom": "Full Bottom",
+  };
+
+  /** A tab dropped on a pane that shows the same file already: that tab stays, and this one closes. */
+  const moveTab = (viewId: string, paneId: string, docId: string, targetId: string | null, zone: SnapZone) => {
+    const panes = store.state.views.find((v) => v.id === viewId)?.panes ?? {};
+    const [from, to] = [panes[paneId], panes[targetId ?? ""]];
+    const doc = from?.type === "docs" ? from.docs.find((d) => d.id === docId) : undefined;
+    const twin = zone === "swap" && doc && to?.type === "docs" ? to.docs.find((d) => sameDoc(d, doc)) : undefined;
+    if (!twin) return store.moveDoc(viewId, paneId, docId, targetId, zone);
+    void guardUnsaved([docId], () => {
+      store.closeDoc(viewId, paneId, docId);
+      store.selectDoc(viewId, targetId!, twin.id);
+    });
   };
 
   const attachPaneDrag = (
@@ -1061,7 +1078,12 @@ async function main() {
       if (tgt?.closest("button, input, .doc-tab-close")) return;
 
       const view = store.state.views.find((v) => v.id === viewId);
-      if (!view || Object.keys(view.panes).length <= 1 || view.zoomedPaneId) return;
+      if (!view || view.zoomedPaneId) return;
+      // One of several tabs moves alone; the only tab of a pane moves with its pane.
+      const docId = tgt?.closest<HTMLElement>(".doc-tab")?.dataset.docId;
+      const source = view.panes[paneId];
+      const oneOfMany = Boolean(docId) && source?.type === "docs" && source.docs.length > 1;
+      if (Object.keys(view.panes).length <= 1 && !oneOfMany) return;
 
       const startX = ev.clientX;
       const startY = ev.clientY;
@@ -1070,6 +1092,8 @@ async function main() {
       let canvasRect: DOMRect | null = null;
       let paneRects: Array<{ id: string; rect: DOMRect }> = [];
       let sourceFrame: HTMLElement | null = null;
+
+      const joins = (id?: string | null) => Boolean(docId) && id !== paneId && view.panes[id ?? ""]?.type === "docs";
 
       const hideSnapUi = () => {
         snapPreview.style.display = "none";
@@ -1083,7 +1107,7 @@ async function main() {
         snapPreview.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
         snapPreview.style.width = `${Math.max(24, Math.round(w))}px`;
         snapPreview.style.height = `${Math.max(24, Math.round(h))}px`;
-        snapLabel.textContent = ZONE_LABELS[zone];
+        snapLabel.textContent = docId && zone === "swap" && joins(dropTarget?.targetId) ? "Move Tab Here" : ZONE_LABELS[zone];
       };
 
       const onMove = (m: MouseEvent) => {
@@ -1096,9 +1120,10 @@ async function main() {
             .map((el) => ({ id: el.dataset.paneId || "", rect: el.getBoundingClientRect() }))
             .filter((item) => item.id && item.rect.width > 0 && item.rect.height > 0);
           sourceFrame = frames.find((el) => el.dataset.paneId === paneId) ?? null;
-          sourceFrame?.classList.add("dragging-source");
+          if (!oneOfMany) sourceFrame?.classList.add("dragging-source");
           document.body.classList.add("is-dragging-pane");
-          dragChip.textContent = getLabel();
+          const tab = docId && source?.type === "docs" ? source.docs.find((d) => d.id === docId) : undefined;
+          dragChip.textContent = tab?.title ?? getLabel();
           dragChip.style.display = "block";
         }
 
@@ -1122,9 +1147,20 @@ async function main() {
           return;
         }
 
+        const pad = 4;
+        const hit = paneRects.find(
+          ({ rect }) => cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom,
+        );
+        // 0. A tab over the tabs of a document pane: join them, or stay.
+        if (docId && hit && view.panes[hit.id]?.type === "docs" && cy - hit.rect.top <= TAB_BAR) {
+          dropTarget = joins(hit.id) ? { targetId: hit.id, zone: "swap" } : null;
+          if (dropTarget) paintPreview(hit.rect.left + pad, hit.rect.top + pad, hit.rect.width - pad * 2, hit.rect.height - pad * 2, "swap");
+          else snapPreview.style.display = "none";
+          return;
+        }
+
         // 1. Outer View Edge zones (24px margin around the entire canvas)
         const EDGE = 24;
-        const pad = 4;
         if (cx - canvasRect.left <= EDGE) {
           dropTarget = { targetId: null, zone: "outer-left" };
           paintPreview(
@@ -1173,10 +1209,7 @@ async function main() {
         }
 
         // 2. Per-pane 5-zone snapping (left / right / top / bottom / center swap)
-        const hit = paneRects.find(
-          ({ rect }) => cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom,
-        );
-        if (!hit || hit.id === paneId) {
+        if (!hit || (hit.id === paneId && !oneOfMany)) {
           dropTarget = null;
           snapPreview.style.display = "none";
           return;
@@ -1209,6 +1242,13 @@ async function main() {
           ph = r.height / 2 - pad * 1.5;
         }
 
+        // The middle takes a tab only when the pane there has tabs.
+        if (oneOfMany && zone === "swap" && !joins(hit.id)) {
+          dropTarget = null;
+          snapPreview.style.display = "none";
+          return;
+        }
+
         dropTarget = { targetId: hit.id, zone };
         paintPreview(px, py, pw, ph, zone);
       };
@@ -1238,7 +1278,8 @@ async function main() {
         const committed = dragging ? dropTarget : null;
         cleanup();
         if (committed) {
-          store.movePane(viewId, paneId, committed.targetId, committed.zone);
+          if (docId) moveTab(viewId, paneId, docId, committed.targetId, committed.zone);
+          else store.movePane(viewId, paneId, committed.targetId, committed.zone);
           requestAnimationFrame(resizeActiveViewPanes);
         }
       };
@@ -1778,6 +1819,7 @@ async function main() {
     });
     const changed = mv.strip.sync(cols, () => parkPanes(Object.keys(view.panes).filter((p) => !mv.strip!.holds(p))));
     syncVisiblePaneMetadata(view);
+    if (changed) restoreScroll(mv.el);
     return changed;
   };
 
@@ -2017,6 +2059,7 @@ async function main() {
             ? { kind: "leaf", paneId: activeView.zoomedPaneId }
             : activeView.root;
         mv.el.appendChild(buildNodeEl(activeView, renderNode));
+        restoreScroll(mv.el);
         syncFolds(mv.el);
         if (before) animatePanes(before, paneFrames(activeView));
         requestAnimationFrame(resizeActiveViewPanes);

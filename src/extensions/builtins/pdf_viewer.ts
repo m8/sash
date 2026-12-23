@@ -5,6 +5,7 @@ import { api } from "../../api";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "../../panes/registry";
 import { uiIcon } from "../../ui/icons";
 import { h } from "../../ui/dom";
+import { trackScroll } from "../../ui/scroll_place";
 import { findInPage, foldPage, type PageText } from "./pdf_find";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -156,7 +157,7 @@ export function registerPdfPane() {
       };
 
       const computeScale = (pageWidthPts: number) => {
-        const avail = Math.max(320, scroll.clientWidth - 40);
+        const avail = Math.max(120, scroll.clientWidth - 40);
         return (avail / pageWidthPts) * zoomFactor;
       };
 
@@ -167,7 +168,7 @@ export function registerPdfPane() {
       };
 
       const currentRenderKey = () =>
-        `${Math.max(320, Math.round(scroll.clientWidth - 40))}:${zoomFactor.toFixed(2)}`;
+        `${Math.max(120, Math.round(scroll.clientWidth - 40))}:${zoomFactor.toFixed(2)}`;
 
       const updateToolbar = () => {
         const total = doc?.numPages ?? 0;
@@ -427,6 +428,9 @@ export function registerPdfPane() {
         const viewTop = scroll.scrollTop;
         const viewH = scroll.clientHeight;
         if (viewH < 40) return;
+        // The pane changed its width while the tab was hidden or moved. Size all pages first: drawing only the
+        // near ones at the new width would shift the page that the user reads.
+        if (scroll.clientWidth >= 100 && Math.abs(scroll.clientWidth - lastWidth) >= 6) return rerenderVisible();
         const viewBot = viewTop + viewH;
         const renderMargin = Math.max(500, viewH);
 
@@ -487,6 +491,7 @@ export function registerPdfPane() {
       };
 
       scroll.addEventListener("scroll", scheduleSyncVisible, { passive: true });
+      const untrackScroll = trackScroll(scroll);
 
       /** `y` is the distance from the top of the page in pixels. */
       const jumpToPage = (n: number, y = 0) => {
@@ -826,6 +831,7 @@ export function registerPdfPane() {
           if (searchTimer !== null) window.clearTimeout(searchTimer);
           if (scrollRaf) cancelAnimationFrame(scrollRaf);
           scroll.removeEventListener("scroll", scheduleSyncVisible);
+          untrackScroll();
           scroll.removeEventListener("copy", onScrollCopy);
           document.removeEventListener("pointerdown", onDocPointerDown);
           document.removeEventListener("pointerup", onDocPointerUp);
