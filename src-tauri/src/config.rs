@@ -166,10 +166,23 @@ pub(crate) fn atomic_write_file(path: &PathBuf, content: &[u8]) -> Result<(), St
     })
 }
 
+/// A JSON file that cannot be read, such as keys.json after a typing mistake, is kept as `<name>.bad`
+/// before the app writes its own version over it.
+pub(crate) fn keep_broken_json(path: &std::path::Path) {
+    if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        return;
+    }
+    let Ok(old) = std::fs::read(path) else { return };
+    if !old.is_empty() && serde_json::from_slice::<serde::de::IgnoredAny>(&old).is_err() {
+        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn workbench_save_file(name: String, content: String) -> Result<(), String> {
     blocking(move || {
         let path = workbench_config_path(&name)?;
+        keep_broken_json(&path);
         atomic_write_file(&path, content.as_bytes())
     }).await
 }

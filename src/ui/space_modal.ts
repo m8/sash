@@ -67,7 +67,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   sandboxRow.append(
     sandboxInput,
     h("span", "space-sandbox-label", { textContent: "Only this folder" }),
-    h("span", "space-sandbox-note", { textContent: "Agents cannot change the system or your other files." }),
+    h("span", "space-sandbox-note", { textContent: "Agents cannot change the system or your other projects. Their own logins and history are shared." }),
   );
   foot.append(sandboxRow, openBtn);
   let canSandbox = false;

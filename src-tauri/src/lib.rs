@@ -87,6 +87,7 @@ pub fn run() {
             hc_kill,
             hc_interrupt,
             hc_live_cwd,
+            hc_foreground,
             hc_terminal_keep,
             ssh_config_hosts,
             known_agents,

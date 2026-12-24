@@ -857,6 +857,12 @@ class Store {
 
     // Remove Spaces that were previously confirmed synced with Herdr if they were deleted in Herdr
     // (skipping any space with an in-flight local upsert, and always keeping >= 1 Space).
+    // An empty list is a new or reset Herdr, not a user who deleted everything. A Space with a live
+    // terminal in one of its Views stays too: the user works there.
+    for (const [mach, ids] of seenHerdrIdsByMachine) if (ids.size === 0) seenHerdrIdsByMachine.delete(mach);
+    const live = new Set(terminals.filter((t) => t.state === "live").map((t) => t.address));
+    const inUse = (spaceId: string) =>
+      this.state.views.some((v) => v.spaceId === spaceId && Object.values(v.panes).some((p) => p.type === "terminal" && p.address && live.has(p.address)));
     for (let i = this.state.spaces.length - 1; i >= 0; i--) {
       const sp = this.state.spaces[i];
       if (!sp.herdrId || !sp.herdrSynced || this.pendingHerdrIds.has(sp.herdrId) || this.state.spaces.length <= 1) {
@@ -864,7 +870,7 @@ class Store {
       }
       const mKey = sp.machine ?? "__local__";
       const liveSet = seenHerdrIdsByMachine.get(mKey);
-      if (liveSet && !liveSet.has(sp.herdrId) && !this.hasUnsaved(sp.id)) {
+      if (liveSet && !liveSet.has(sp.herdrId) && !this.hasUnsaved(sp.id) && !inUse(sp.id)) {
         if (sp.pinned) {
           // Pinned Spaces are persistent: re-create them in Herdr instead of dropping them.
           this.syncSpaceToHerdr("upsert", sp.machine, sp.herdrId, sp.name, sp.cwd, sp.id);

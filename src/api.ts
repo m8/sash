@@ -281,6 +281,8 @@ export const api = {
   hcKill: (address: string) => invoke<void>("hc_kill", { address }),
   hcInterrupt: (address: string) => invoke<void>("hc_interrupt", { address }),
   hcLiveCwd: (address: string) => invoke<string>("hc_live_cwd", { address }),
+  /** The program in front in a terminal now, such as "zsh" or "make". */
+  hcForeground: (address: string) => invoke<string>("hc_foreground", { address }),
   hcTerminalKeep: (address: string, keep: boolean) =>
     invoke<unknown>("hc_terminal_keep", { address, keep }),
   sshConfigHosts: () => invoke<SshConfigHost[]>("ssh_config_hosts"),

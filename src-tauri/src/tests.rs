@@ -1334,3 +1334,17 @@ fn upload_reports_existing_files_and_never_empties_the_source() {
     assert!(up(&["a", "a"], true).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Regression: changing one key in Settings replaced a keys.json with a typing mistake, and all own keys were lost.
+#[test]
+fn a_broken_json_file_is_kept() {
+    let dir = make_temp_dir("badjson");
+    let (keys, bad) = (dir.join("keys.json"), dir.join("keys.json.bad"));
+    std::fs::write(&keys, "{\"a\": [\"ctrl+x\"]}").unwrap();
+    keep_broken_json(&keys);
+    assert!(keys.exists() && !bad.exists());
+    std::fs::write(&keys, "{\"a\": [\"ctrl+x\"],,}").unwrap();
+    keep_broken_json(&keys);
+    assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{\"a\": [\"ctrl+x\"],,}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

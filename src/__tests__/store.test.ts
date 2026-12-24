@@ -108,6 +108,25 @@ describe("Store state, layout invariants & Herdr sync race protection", () => {
     syncSpy.mockRestore();
   });
 
+  // Regression: a reset Herdr answered with an empty list, and all Spaces but one were removed with their Views.
+  it("keeps Spaces when Herdr's list is empty, and a Space with a live terminal always", () => {
+    const syncSpy = vi.spyOn(api, "hcHerdrSyncSpace").mockResolvedValue("ok");
+    const rows = ["idle", "busy", "stays"].map((id) => ({ id: `herdr-${id}`, name: id, folder: `/home/test/${id}`, machine: "box" }));
+    store.importFromHerdr(makeHerdrPayload(rows), [], "/home/test");
+    const has = (id: string) => store.state.spaces.some((s) => s.herdrId === `herdr-${id}`);
+    const empty = makeHerdrPayload([{ ...rows[0] }]);
+    for (const m of Object.keys(empty.remotes)) empty.remotes[m] = [];
+    store.importFromHerdr(empty, [], "/home/test");
+    expect(["idle", "busy", "stays"].map(has)).toEqual([true, true, true]);
+
+    const busy = store.state.spaces.find((s) => s.herdrId === "herdr-busy")!;
+    store.openTerminalPane({ spaceId: busy.id, title: "t", address: "box/t9", machine: "box", cwd: "/x", isAgent: false });
+    const live = [{ address: "box/t9", state: "live" }];
+    store.importFromHerdr(makeHerdrPayload([rows[2]]), live as never, "/home/test");
+    expect(["idle", "busy", "stays"].map(has)).toEqual([false, true, true]);
+    syncSpy.mockRestore();
+  });
+
   it("keeps a pinned Space when Herdr drops it, and re-creates it in Herdr", () => {
     const syncSpy = vi.spyOn(api, "hcHerdrSyncSpace").mockResolvedValue("ok");
     const both = makeHerdrPayload([

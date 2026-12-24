@@ -1394,7 +1394,8 @@ export function registerTerminalPane() {
 
       const isSessionConfirmedDead = (): boolean => {
         if (!address) return true;
-        if (remoteHost && !isHostConnected()) return false;
+        // A machine that is not in the list (renamed, removed) says nothing about its terminals.
+        if (remoteHost && (!isHostConnected() || !store.state.machines.some((m) => m.name === remoteHost))) return false;
         if (store.state.terminals.length === 0) return false;
         return !isSessionLiveInHc();
       };

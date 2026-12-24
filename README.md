@@ -60,7 +60,8 @@ $ hc ls
 
 Switch on “Only this folder” for a new Space on this computer. Agents and shells in it can change that folder, but not the system or your other projects.
 
-- Your tools and the logins of Claude Code, Codex and OpenCode work inside it, without a container image. Settings, hooks and skills of the agents are read-only there.
+- Your tools and the logins of Claude Code, Codex and OpenCode work inside it, without a container image.
+- The agents share their real login and history folders with it, so a program inside can change or delete those. Most settings, hooks and skills are read-only there, but not a settings file that is a link or does not exist yet.
 - The rest of your home folder, such as SSH keys and other projects, is hidden. Tools and shell setup files stay readable.
 - It protects against mistakes, not against a hostile program: agents can still use the network and read their own login files.
 

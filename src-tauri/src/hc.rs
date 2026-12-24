@@ -130,34 +130,34 @@ pub(crate) async fn hc_interrupt(
     hc_terminal_action("interrupt", 8, address, app, &hc_client).await
 }
 
-#[tauri::command]
-pub(crate) async fn hc_live_cwd(
-    address: String,
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
-) -> Result<String, String> {
+fn terminal_get(app: &AppHandle, client: &HcClient, address: String) -> Result<Value, String> {
     validate_non_flag(&address, "terminal address")?;
+    let hc = find_hc();
+    let params = serde_json::json!({ "terminal": address });
+    if let Ok(v) = client.rpc(&hc, Some(app), "terminal.get", params, Duration::from_secs(5)) {
+        return Ok(v);
+    }
+    let out = run_cmd(&hc, &["get".into(), "--json".into(), "--".into(), address])?;
+    serde_json::from_str(&out).map_err(|e| format!("invalid hc get json: {e}"))
+}
+
+#[tauri::command]
+pub(crate) async fn hc_live_cwd(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
     let client = hc_client.inner().clone();
     blocking(move || {
-        let hc = find_hc();
-        let val: Value = if let Ok(v) = client.rpc(
-            &hc,
-            Some(&app),
-            "terminal.get",
-            serde_json::json!({ "terminal": address }),
-            Duration::from_secs(5),
-        ) {
-            v
-        } else {
-            let out = run_cmd(&hc, &["get".into(), "--json".into(), "--".into(), address])?;
-            serde_json::from_str(&out).map_err(|e| format!("invalid hc get json: {e}"))?
-        };
-        let fg_cwd = val
-            .get("foreground")
-            .and_then(|f| f.get("cwd"))
-            .and_then(|c| c.as_str());
-        let base_cwd = val.get("cwd").and_then(|c| c.as_str());
-        Ok(fg_cwd.or(base_cwd).unwrap_or("").to_string())
+        let val = terminal_get(&app, &client, address)?;
+        let cwd = val.pointer("/foreground/cwd").or_else(|| val.get("cwd"));
+        Ok(cwd.and_then(Value::as_str).unwrap_or("").to_string())
+    }).await
+}
+
+/// The program that runs in front in a terminal now, such as "zsh" or "make".
+#[tauri::command]
+pub(crate) async fn hc_foreground(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
+    let client = hc_client.inner().clone();
+    blocking(move || {
+        let val = terminal_get(&app, &client, address)?;
+        Ok(val.pointer("/foreground/name").and_then(Value::as_str).unwrap_or("").to_string())
     }).await
 }
 

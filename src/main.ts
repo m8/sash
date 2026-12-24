@@ -38,6 +38,7 @@ import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
+import { listWork, runningWork } from "./ui/running_work";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { attachTitleBarClicks } from "./ui/pane_fold";
@@ -137,7 +138,11 @@ async function main() {
     api.getHome().catch(() => "/"),
     settings.hydrateFromDisk(),
     store.hydrateFromDisk(),
-    loadKeys().then((err) => err && logger.warn("keys", err)),
+    loadKeys().then((err) => {
+      if (!err) return;
+      logger.warn("keys", err);
+      showToast(`Your own keys are off: ${err}`, "error");
+    }),
   ]);
   store.ensureHomeDir(homeDir);
 
@@ -411,18 +416,38 @@ async function main() {
     );
   };
 
-  const closePaneSmart = (viewId: string, paneId: string, undoable = true) => {
+  /** What ends with these terminals. The list can be seconds old, so hc is asked; a slow machine does not hold up closing. */
+  const workNow = async (addresses: string[]): Promise<string[]> => {
+    const late = new Promise<string>((ok) => window.setTimeout(() => ok(""), 500));
+    const now = new Map(await Promise.all(addresses.map(async (a) => [a, await Promise.race([api.hcForeground(a).catch(() => ""), late])] as const)));
+    const all = store.state.terminals.map((t) => (now.get(t.address) ? { ...t, foreground: { ...t.foreground, name: now.get(t.address) } } : t));
+    return runningWork(addresses, all);
+  };
+
+  /** Closing stops only an idle shell. A shell with a running program goes on in the background, like an agent. */
+  const idleShells = async (panes: PaneModel[]) => {
+    const shells = panes.filter((p) => p.type === "terminal" && Boolean(p.address) && !p.isAgent) as Extract<PaneModel, { type: "terminal" }>[];
+    const works = await Promise.all(shells.map((p) => workNow([p.address!])));
+    const work = works.flat();
+    return {
+      idle: shells.filter((p, i) => works[i].length === 0 && !isAgentPane(p, store.state.terminals)),
+      tell: () => work.length > 0 && showToast(`Still running in the background: ${listWork(work)}. ${keyLabel("app.undo_close")} brings it back.`),
+    };
+  };
+
+  /** `ended`: the shell ended or its connection is gone. Then nothing is stopped. */
+  const closePaneSmart = async (viewId: string, paneId: string, ended = false) => {
     const v = store.state.views.find((x) => x.id === viewId);
     const pane = v?.panes[paneId];
-    const agent = Boolean(pane && isAgentPane(pane, store.state.terminals)); // also one typed into a shell
+    const { idle, tell } = ended || !pane ? { idle: [], tell: () => {} } : await idleShells([pane]);
     void guardUnsaved(store.docIds({ viewId, paneId }), () => {
-      if (undoable && v && pane) store.rememberClosed(viewId, paneId, shellFolders(v, [pane]));
+      if (!ended && v && pane) store.rememberClosed(viewId, paneId, shellFolders(v, idle));
       store.closePane(viewId, paneId);
+      tell();
     });
-    // Kill plain shells automatically so zombie zsh/bash sessions don't accumulate;
-    // AI agents detach cleanly so they stay tracked in the left Agents monitor.
-    if (pane?.type === "terminal" && !agent && pane.address) {
-      api.hcKill(pane.address).catch(() => {});
+    // An idle shell is stopped, so that shells do not pile up.
+    for (const p of idle) {
+      api.hcKill(p.address!).catch(() => {});
       window.setTimeout(refreshHc, 350);
     }
   };
@@ -480,42 +505,37 @@ async function main() {
         isAgentPane(p, store.state.terminals) &&
         store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
     );
-    const liveShells = termPanes.filter(
-      (p) =>
-        !isAgentPane(p, store.state.terminals) &&
-        store.state.terminals.some((t) => t.address === p.address && t.state === "live"),
-    );
+    const { idle, tell } = await idleShells(termPanes);
+    const stopIdle = async () => {
+      await Promise.all(idle.map((p) => api.hcKill(p.address!).catch(() => {})));
+      if (idle.length > 0) refreshHc();
+    };
 
     if (liveAgents.length > 0) {
-      const total = liveAgents.length + liveShells.length;
+      const total = termPanes.length;
       const choice = await choiceDialog<"keep" | "kill">({
         title: `Close "${viewName(v)}"`,
-        message: `This view contains ${liveAgents.length} live agent${liveAgents.length === 1 ? "" : "s"}${liveShells.length ? ` and ${liveShells.length} shell(s)` : ""}.`,
-        detail: "Keep agents running in the background or stop them cleanly.",
+        message: `This view contains ${liveAgents.length} live agent${liveAgents.length === 1 ? "" : "s"}${total > liveAgents.length ? ` and ${total - liveAgents.length} shell(s)` : ""}.`,
+        detail: "Agents and running programs can go on in the background.",
         choices: [
-          { id: "keep", label: "Detach & Close" },
+          { id: "keep", label: "Keep Running & Close" },
           { id: "kill", label: `Kill ${total} & Close`, style: "danger" },
         ],
       });
       if (!choice) return;
-      store.rememberClosed(viewId, null, shellFolders(v, termPanes));
+      store.rememberClosed(viewId, null, shellFolders(v, choice === "kill" ? termPanes : idle));
       store.closeView(viewId);
       if (choice === "kill") {
         await Promise.all(termPanes.map((p) => api.hcKill(p.address!).catch(() => {})));
         refreshHc();
-      } else if (liveShells.length > 0) {
-        await Promise.all(liveShells.map((p) => api.hcKill(p.address!).catch(() => {})));
-        refreshHc();
-      }
+      } else await stopIdle();
       return;
     }
 
-    store.rememberClosed(viewId, null, shellFolders(v, Object.values(v.panes)));
+    store.rememberClosed(viewId, null, shellFolders(v, idle));
     store.closeView(viewId);
-    if (liveShells.length > 0) {
-      await Promise.all(liveShells.map((p) => api.hcKill(p.address!).catch(() => {})));
-      refreshHc();
-    }
+    tell();
+    await stopIdle();
   };
 
   // Brings back the pane or View that was closed last. Agents are attached again; a stopped shell is
@@ -1474,7 +1494,7 @@ async function main() {
               }
               return resolveLivePaneCwd(pane, sp).cwd;
             },
-            closeSelf: () => closePaneSmart(viewId, pane.id, false), // the shell ended by itself
+            closeSelf: () => void closePaneSmart(viewId, pane.id, true),
             restartSelf: () => void restartPane(viewId, pane.id),
             peekTerminal: peekAddress,
           },

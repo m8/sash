@@ -288,6 +288,29 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     for (const s of [openSpy, closeSpy, resizeSpy]) s.mockRestore();
   });
 
+  // Regression: renaming or removing a machine in Settings closed its open shells for good.
+  it("a shell of a machine that left the list stays open", async () => {
+    vi.spyOn(api, "ptyOpen").mockResolvedValue(undefined);
+    vi.spyOn(api, "ptyClose").mockResolvedValue(undefined);
+    const closeSelf = vi.fn();
+    const other = { address: "t1", name: "x", state: "live" };
+    store.setHcData([{ address: "devbox/7", name: "sh", state: "live" }, other], [{ name: "devbox", state: "connected" }]);
+    registerTerminalPane();
+    const inst = getPanePlugin("terminal")!.mount(
+      document.body.appendChild(document.createElement("div")),
+      { id: "t-gone", type: "terminal", title: "sh", props: { address: "devbox/7", machine: "devbox", cwd: "/work", isAgent: false } },
+      { viewId: "v1", openPdf: vi.fn(), closeSelf },
+    );
+    await new Promise((r) => setTimeout(r, 35));
+    store.setHcData([other], []);
+    eventListeners.get("pty-exit")?.({ payload: "t-gone" });
+    expect(closeSelf).not.toHaveBeenCalled();
+    store.setHcData([other], [{ name: "devbox", state: "connected" }]); // now it is known to have ended
+    eventListeners.get("pty-exit")?.({ payload: "t-gone" });
+    expect(closeSelf).toHaveBeenCalledTimes(1);
+    inst.dispose();
+  });
+
   it("remote hc terminal auto-reconnects when host transitions back to connected and cleans up on dispose", async () => {
     const openSpy = vi.spyOn(api, "ptyOpen").mockResolvedValue(undefined);
     const closeSpy = vi.spyOn(api, "ptyClose").mockResolvedValue(undefined);
