@@ -852,7 +852,8 @@ body.is-dragging-space * {
 }
 
 /* --- Main Column: Top View Bar + Content Row --- */
-.main {
+/* With the tag: Monaco uses the class "main" too, in the rows of its completion list. */
+main.main {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1983,6 +1984,30 @@ body.is-dragging-space * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The completion list: Sash's greys, and the author and title right after the key (Monaco puts them at the
+   far right, which a narrow pane cuts off). "body": Monaco's own rules load later. */
+.monaco-editor .suggest-widget {
+  --vscode-editorSuggestWidget-background: var(--panel);
+  --vscode-editorSuggestWidget-border: var(--border);
+  --vscode-editorSuggestWidget-foreground: var(--fg);
+  --vscode-editorSuggestWidget-selectedBackground: var(--selected);
+  --vscode-editorSuggestWidget-selectedForeground: var(--bright);
+  --vscode-editorSuggestWidget-highlightForeground: var(--accent);
+  --vscode-editorSuggestWidget-focusHighlightForeground: var(--accent);
+}
+
+body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main > .left {
+  flex-grow: 0;
+}
+
+body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main {
+  justify-content: flex-start;
+}
+
+body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main > .right {
+  color: var(--muted);
 }
 
 /* Lines that differ from the last commit (change_bars.ts). */

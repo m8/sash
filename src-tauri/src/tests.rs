@@ -1193,3 +1193,26 @@ fn every_program_starts_through_program() {
         assert_eq!(direct, usize::from(name == "shell.rs"), "{name}: use program() instead of Command::new");
     }
 }
+
+#[test]
+fn latex_index_reads_the_whole_paper_from_a_subfolder() {
+    let dir = make_temp_dir("latexindex");
+    std::fs::create_dir_all(dir.join("paper/my sections")).unwrap();
+    std::fs::write(dir.join("paper/main.tex"), "\\label{sec:intro} x \\label{fig:a}\n").unwrap();
+    std::fs::write(dir.join("paper/my sections/eval.tex"), "\\label{sec:eval}\n").unwrap();
+    std::fs::write(dir.join("paper/a.bib"), "@book{one,\n title={A}}").unwrap(); // no line end
+    std::fs::write(dir.join("paper/b.bib"), "@book{two,\n title={B}}\n").unwrap();
+    let from = dir.join("paper/my sections").to_string_lossy().into_owned();
+    let check = || {
+        let got = tauri::async_runtime::block_on(latex_index(from.clone(), None)).unwrap();
+        let mut labels: Vec<_> = got.labels.iter().map(|(l, f)| format!("{l} {f}")).collect();
+        labels.sort();
+        (labels, got.bib)
+    };
+    let (labels, bib) = check(); // no git: the highest folder with LaTeX files
+    assert_eq!(labels, ["fig:a main.tex", "sec:eval my sections/eval.tex", "sec:intro main.tex"]);
+    assert!(bib.contains("@book{one") && bib.contains("\n@book{two"), "{bib}");
+    run_shell_at(&dir.to_string_lossy(), None, "cd -- \"$1\" && git init -q", &[]).unwrap();
+    assert_eq!(check().0[0], "fig:a paper/main.tex"); // the repository
+    let _ = std::fs::remove_dir_all(&dir);
+}

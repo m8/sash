@@ -189,3 +189,43 @@ fi
         Ok(hits)
     }).await
 }
+
+#[derive(Serialize)]
+pub(crate) struct LatexIndex {
+    pub(crate) bib: String,
+    /// Label and the file it is in.
+    pub(crate) labels: Vec<(String, String)>,
+}
+
+/// What `\cite` and `\ref` can name in the paper that the folder `dir` belongs to, in one command.
+#[tauri::command]
+pub(crate) async fn latex_index(dir: String, machine: Option<String>) -> Result<LatexIndex, String> {
+    blocking(move || {
+        // The paper: the git repository, else the highest folder above that still has LaTeX files.
+        let script = r#"
+cd -- "$1" || exit 1
+root=$(git -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)
+if [ -n "$root" ]; then cd -- "$root" || exit 1
+else
+  while [ "$PWD" != / ] && [ -n "$(find .. -maxdepth 1 \( -name '*.tex' -o -name '*.bib' \) 2>/dev/null | head -n 1)" ]; do cd ..; done
+fi
+list() {
+  find . -maxdepth 8 \( -name .git -o -name .jj -o -name node_modules -o -name target -o -name .venv -o -name venv \) -prune \
+    -o -type f -name "$1" -size -4096k -print0 2>/dev/null | sort -z
+}
+list '*.tex' | xargs -0 grep -Ho '\\label{[^{}]*}' /dev/null 2>/dev/null | head -n 5000
+printf '\036\n'
+list '*.bib' | xargs -0 awk 1 /dev/null 2>/dev/null | head -c 8000000
+"#;
+        let out = run_shell_at(&dir, machine.as_deref(), script, &[])?;
+        let (labels, bib) = out.split_once("\u{1e}\n").unwrap_or((&out, ""));
+        let labels = labels
+            .lines()
+            .filter_map(|l| {
+                let (file, label) = l.split_once(":\\label{")?;
+                Some((label.trim_end_matches('}').to_string(), file.trim_start_matches("./").to_string()))
+            })
+            .collect();
+        Ok(LatexIndex { bib: bib.to_string(), labels })
+    }).await
+}

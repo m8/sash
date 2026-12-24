@@ -151,6 +151,7 @@ pub fn run() {
             search_files,
             frequent_dirs,
             search_text,
+            latex_index,
             list_dir,
             list_dirs,
             get_home,

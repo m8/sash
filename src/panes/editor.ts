@@ -13,6 +13,7 @@ import {
 } from "./languages";
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
+import { completionOptions, installCompletions, setCompletionFile } from "./completions";
 import { autoSave, inTurn, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { attachChangeBars } from "./change_bars";
@@ -65,6 +66,7 @@ export function ensureMonaco() {
     },
   };
   bindMonacoLanguages(monaco as unknown as typeof import("monaco-editor"));
+  installCompletions(monaco);
   syncMonacoTheme();
   settings.subscribe(() => syncMonacoTheme());
   subscribeLanguages(() => syncMonacoTheme());
@@ -157,7 +159,9 @@ export function registerEditorPane() {
         wordWrap: isDocFile && s0.wordWrapDocs ? "on" : "off",
         tabSize: s0.tabSize,
         padding: { top: 2, bottom: 12 },
+        ...completionOptions(langId),
       });
+      setCompletionFile(model, path, machine);
 
       const stopWheel = coalesceWheel(editor);
       const stopDrag = smoothDragSelect(editor);
@@ -291,6 +295,7 @@ export function registerEditorPane() {
         const nextLang = langForPath(path);
         if (model.getLanguageId() !== nextLang) {
           monaco.editor.setModelLanguage(model, nextLang);
+          editor.updateOptions(completionOptions(nextLang));
         }
       });
 

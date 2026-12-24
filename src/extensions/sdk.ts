@@ -4,6 +4,7 @@ import {
   registerExtensionLanguage,
   type ExtensionLanguageSpec,
 } from "../panes/languages";
+import { registerCompletionSource, type CompletionSource } from "../panes/completions";
 import { registerEditorAddon, type EditorAddon } from "../panes/editor_addons";
 import { registerPane, unregisterPane, type PanePlugin } from "../panes/registry";
 import { settings } from "../settings";
@@ -52,6 +53,8 @@ export interface ExtensionContext {
   registerLanguage: (spec: ExtensionLanguageSpec) => void;
   /** Runs for every open text editor (Monaco). */
   registerEditorAddon: (addon: EditorAddon) => void;
+  /** Adds rows to the completion list in files of these languages, e.g. ["latex"]. */
+  registerCompletions: (languages: string[], source: CompletionSource) => void;
   /** A section at the bottom of the sidebar. The first child of its element is the header. */
   registerSidebarSection: (spec: RailSectionSpec) => void;
   registerTopBarButton: (spec: TopBarButtonSpec) => TopBarButtonHandle;
@@ -176,6 +179,9 @@ class ExtensionManager {
       },
       registerEditorAddon: (addon) => {
         cleanups.push(registerEditorAddon(addon));
+      },
+      registerCompletions: (languages, source) => {
+        cleanups.push(registerCompletionSource(languages, source));
       },
       registerSidebarSection: (spec) => {
         cleanups.push(registerRailSection(spec));

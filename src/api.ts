@@ -496,6 +496,9 @@ export const api = {
     invoke<string[]>("frequent_dirs", { machine: machine ?? null }),
   searchText: (cwd: string, query: string, machine?: string | null) =>
     invoke<SearchHit[]>("search_text", { cwd, query, machine: machine ?? null }),
+  /** The .bib files of the paper that `dir` belongs to, as one text, and its labels as [name, file]. */
+  latexIndex: (dir: string, machine?: string | null) =>
+    invoke<{ bib: string; labels: [string, string][] }>("latex_index", { dir, machine: machine ?? null }),
   /** Lists several folders in one command; null for a folder that cannot be read or is over `limit`. */
   listDirs: (paths: string[], limit: number, machine?: string | null, newestFirst = false) =>
     invoke<Array<string[] | null>>("list_dirs", { paths, limit, machine: machine ?? null, newestFirst }),

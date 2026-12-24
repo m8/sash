@@ -8,6 +8,7 @@ import { subscribeLanguages } from "./languages";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
+import { completionOptions, setCompletionFile } from "./completions";
 import { autoSave, inTurn, isMissingFile, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { markTab, trackDoc } from "./unsaved";
@@ -94,7 +95,9 @@ export function registerDiffPane() {
         scrollBeyondLastLine: false,
         readOnly: true, // the working copy becomes editable once it is loaded
         originalEditable: false,
+        ...completionOptions(lang),
       });
+      if (!isCommitDiff) setCompletionFile(modModel, fullPath, machine);
       diffEditor.setModel({ original: origModel, modified: modModel });
 
       const stopMouse = [diffEditor.getOriginalEditor(), diffEditor.getModifiedEditor()].flatMap((e) => [coalesceWheel(e), smoothDragSelect(e)]);

@@ -90,6 +90,7 @@ Optional parts are extensions, and you switch each one on or off in Settings.
 | Extension | Default | What it does |
 |---|---|---|
 | PDF viewer | on | Shows PDF files in a tab, with text search. |
+| LaTeX | on | Suggests citations inside `\cite{}` and labels inside `\ref{}`. |
 | Tailscale login | on | Shows an Auth button when a machine asks for a Tailscale SSH login. |
 | Vim mode | off | Vim keys in the editor, with surround and Space-leader keys. |
 | Quota display | off | Shows the usage limits of Claude and Codex. It reads their login files and asks their servers. |

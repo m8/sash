@@ -71,6 +71,7 @@ import { memoryExtension } from "./extensions/builtins/memory";
 import { registerExtraLanguages } from "./panes/language_grammars";
 import { vimExtension } from "./extensions/builtins/vim";
 import { pdfExtension } from "./extensions/builtins/pdf";
+import { latexExtension } from "./extensions/builtins/latex";
 import { quotaExtension } from "./extensions/builtins/quota";
 import { tailscaleExtension, tailscaleLoginOn } from "./extensions/builtins/tailscale";
 import { h, isTextField } from "./ui/dom";
@@ -2197,6 +2198,7 @@ async function main() {
 
   // Before the first render: a PDF tab that was open at the last exit needs its viewer.
   extensions.register(pdfExtension, "built-in");
+  extensions.register(latexExtension, "built-in");
   followMotionSetting();
   store.subscribe(renderAll);
   subscribePanes(renderAll);
