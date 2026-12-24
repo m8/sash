@@ -622,8 +622,9 @@ impl HcClient {
         let conn = self.get_or_connect(hc_bin, app)?;
         match conn.rpc(method, params.clone(), timeout) {
             Ok(v) => Ok(v),
+            // A program that was sent may have run already: a second commit or move is worse than an error.
             Err(e)
-                if e.contains("hc connect disconnected")
+                if (e.contains("hc connect disconnected") && method != "machine.exec")
                     || e.contains("hc connect write failed")
                     || e.contains("hc connect closed") =>
             {
@@ -722,6 +723,10 @@ impl HcClient {
             .unwrap_or_default();
         if timed_out {
             return Err(format!("remote command on {machine} timed out"));
+        }
+        // hc keeps the first 8 MB. A cut answer must not pass for a whole file or a whole list.
+        if val.get("truncated").and_then(Value::as_bool).unwrap_or(false) {
+            return Err(crate::CUT.into());
         }
         if code != 0 {
             let stderr_bytes = val

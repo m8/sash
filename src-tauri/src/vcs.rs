@@ -247,9 +247,10 @@ pub(crate) async fn repo_stage(
 cd "$1" || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -- "$top"
 if [ -n "$2" ]; then
+  # `git add` marks a conflict as solved, also with the conflict markers still in the file.
+  [ ! -d "$2" ] || [ -z "$(git --literal-pathspecs ls-files -u -- "$2" | head -n 1)" ] || { echo "Some files in this folder have merge conflicts. Solve and stage them one by one" >&2; exit 1; }
   git --literal-pathspecs add -- "$2" # literal: "[id].tsx" is one file, not a pattern
 else
-  # `git add` marks a conflict as solved, also with the conflict markers still in the file.
   [ -z "$(git ls-files -u | head -n 1)" ] || { echo "Some files have merge conflicts. Solve and stage them one by one" >&2; exit 1; }
   git add -u # tracked files only: a new file is staged by its own row
 fi
@@ -258,9 +259,17 @@ fi
             r#"
 cd "$1" || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -- "$top"
-if [ -n "$2" ]; then
-  git --literal-pathspecs reset -q HEAD -- "$2" 2>/dev/null || git --literal-pathspecs rm --cached -q -- "$2"
+if git --literal-pathspecs status --porcelain -uno ${2:+-- "$2"} | grep -q '^[ARC]D'; then
+  echo "A staged file is deleted on disk, so the staged text is its only copy. Discard the deletion first" >&2; exit 1
+fi
+if ! git rev-parse -q --verify HEAD >/dev/null; then
+  git --literal-pathspecs rm --cached -rq -- "${2:-.}" # before the first commit
+elif [ -n "$2" ]; then
+  git --literal-pathspecs reset -q HEAD -- "$2"
 else
+  for open in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+    [ ! -e "$(git rev-parse --git-path $open)" ] || { echo "A merge or cherry-pick is open, and this would end it. Unstage single files" >&2; exit 1; }
+  done
   git reset -q HEAD
 fi
 "#
@@ -325,6 +334,21 @@ pub(crate) async fn repo_discard(
             let files: Vec<String> = paths.iter().map(|p| format!("{top}/{p}")).collect();
             return rm(&files, delete_forever.unwrap_or(false), on).map(|_| ());
         }
+        // A deleted file has no text to keep, and a stash fails when it was never committed. This writes the
+        // staged text back, and never over a file that is there.
+        let mut gone = Vec::new();
+        for some in paths.chunks(500) {
+            let mut args = vec!["--literal-pathspecs", "ls-files", "-d", "-z", "--"];
+            args.extend(some.iter().map(String::as_str));
+            gone.extend(git(top, &args, on)?.split('\0').filter(|p| !p.is_empty()).map(String::from));
+        }
+        if !gone.is_empty() {
+            git_input(top, &["checkout-index", "-u", "-z", "--stdin"], Some(gone.join("\0").as_bytes()), on)?;
+        }
+        let paths: Vec<String> = paths.into_iter().filter(|p| !gone.contains(p)).collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
         // Always by name: without names Git resets the whole folder, and files it does not track can go.
         let label = match &paths[..] {
             [one] => format!("Discarded in Sash: {one}"),
@@ -361,6 +385,7 @@ if command -v jj >/dev/null 2>&1 && jj root >/dev/null 2>&1; then
   jj --no-pager commit -m "$2"
 else
   if [ "$3" = "1" ]; then
+    [ -z "$(git ls-files -u | head -n 1)" ] || { echo "Some files have merge conflicts. Solve and stage them one by one" >&2; exit 1; }
     git add -u # tracked files only: result files and notes that were never added stay out
   fi
   git commit -m "$2"
@@ -369,6 +394,11 @@ fi
         run_shell_at_timeout(&cwd, machine.as_deref(), script, &[&message, flag], REMOTE_SLOW_TIMEOUT)
     }).await
 }
+
+/// Part of a push script. These settings of the user make a plain `git push` replace other people's commits.
+const NO_FORCE: &str = r#"if git config --get-regexp '^remote\..*\.push$' '^\+' >/dev/null || git config --type=bool --get-regexp '^remote\..*\.mirror$' | grep -q ' true$'; then
+  echo "The settings of this repository force every push (remote.*.push or remote.*.mirror). Push in a terminal" >&2; exit 1
+fi"#;
 
 /// Commits only the changes of one file that touch the lines `from`..`to` of its saved text, and
 /// pushes when asked. Everything else in the working copy stays uncommitted.
@@ -408,7 +438,7 @@ tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 # Keep the header and the hunks whose new lines touch the selection (a pure deletion sits between two lines).
 # Without the hunks left out, the ones after them start earlier or later by `off` lines.
-git --literal-pathspecs diff -U0 --no-color --no-ext-diff -- "$file" | awk -v a="$3" -v b="$4" '
+git --literal-pathspecs diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -- "$file" | awk -v a="$3" -v b="$4" '
   /^@@/ { split($3, p, ","); lo = substr(p[1], 2) + 0; n = (p[2] == "" ? 1 : p[2] + 0)
           hi = (n == 0 ? lo + 1 : lo + n - 1); keep = (lo <= b && hi >= a)
           split($2, q, ","); m = (q[2] == "" ? 1 : q[2] + 0)
@@ -418,9 +448,10 @@ git --literal-pathspecs diff -U0 --no-color --no-ext-diff -- "$file" | awk -v a=
   { print }' > "$tmp"
 grep -q '^@@' "$tmp" || { echo "No change on these lines" >&2; exit 1; }
 git apply --cached --unidiff-zero "$tmp" || exit 1
-git commit -q -m "$5" || { git reset -q; exit 1; }
+git commit -q -m "$5" || { git --literal-pathspecs reset -q -- "$file"; exit 1; }
 rev=$(git log -1 --format=%h)
 if [ "$6" = "1" ]; then
+  NO_FORCE
   git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 || {
     echo "Committed $rev. Not pushed: branch $(git branch --show-current) has no upstream branch" >&2; exit 1; }
   out=$(git push -q 2>&1) || { echo "Committed $rev, but the push failed: $out" >&2; exit 1; }
@@ -431,7 +462,7 @@ fi
 "#;
         let (from, to) = (from.to_string(), to.to_string());
         let push = if push { "1" } else { "0" };
-        run_shell_at_timeout(&cwd, machine.as_deref(), script, &[&name, &from, &to, &message, push], REMOTE_SLOW_TIMEOUT)
+        run_shell_at_timeout(&cwd, machine.as_deref(), &script.replace("NO_FORCE", NO_FORCE), &[&name, &from, &to, &message, push], REMOTE_SLOW_TIMEOUT)
     }).await
 }
 
@@ -457,6 +488,7 @@ if command -v jj >/dev/null 2>&1 && jj root >/dev/null 2>&1; then
     jj --no-pager git fetch
   fi
 else
+  NO_FORCE
   if [ "$2" = "push" ]; then
     git push
   elif [ "$2" = "push-new" ]; then
@@ -466,11 +498,11 @@ else
     git push -u "$remote" HEAD 2>&1
   else
     # As `git pull --ff-only`, which would overwrite an ignored file such as .env without a word.
-    git fetch && git merge --ff-only --no-overwrite-ignore '@{u}'
+    git fetch && git -c merge.autoStash=false merge --ff-only --no-overwrite-ignore '@{u}'
   fi
 fi
 "#;
-        run_shell_at_timeout(&cwd, machine.as_deref(), script, &[&action], REMOTE_SLOW_TIMEOUT)
+        run_shell_at_timeout(&cwd, machine.as_deref(), &script.replace("NO_FORCE", NO_FORCE), &[&action], REMOTE_SLOW_TIMEOUT)
     }).await
 }
 
@@ -600,9 +632,13 @@ pub(crate) async fn repo_switch(
         let script = r#"
 cd -- "$1" || exit 1
 export GIT_TERMINAL_PROMPT=0
+# Commits made on a detached HEAD are on no branch: after a switch only the reflog has them.
+[ "$3" = "1" ] || git symbolic-ref -q HEAD >/dev/null || [ -n "$(git for-each-ref --contains HEAD --count=1)" ] || {
+  echo "The commits here are on no branch. Create a branch first, or they are lost" >&2; exit 1; }
 if [ "$3" = "1" ]; then git switch -c "$2"; else git switch --no-overwrite-ignore "$2"; fi
 "#;
-        run_shell_at(&cwd, machine.as_deref(), script, &[&branch, if create { "1" } else { "0" }]).map(|_| ())
+        // Stopped halfway, a switch leaves files of both branches.
+        run_shell_at_timeout(&cwd, machine.as_deref(), script, &[&branch, if create { "1" } else { "0" }], REMOTE_SLOW_TIMEOUT).map(|_| ())
     }).await
 }
 

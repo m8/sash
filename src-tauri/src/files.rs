@@ -242,6 +242,11 @@ pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Res
     }).await
 }
 
+/// scp reads `[a]`, `*` and `?` in a path on a machine as a pattern, and could bring another file.
+pub(crate) fn scp_literal(path: &str) -> String {
+    path.chars().flat_map(|c| "\\*?[]".contains(c).then_some('\\').into_iter().chain([c])).collect()
+}
+
 #[tauri::command]
 pub(crate) async fn file_download(
     path: String,
@@ -249,7 +254,7 @@ pub(crate) async fn file_download(
     dest_dir: Option<String>,
 ) -> Result<String, String> {
     blocking(move || {
-        let src_trimmed = path.trim().trim_end_matches('/');
+        let src_trimmed = path.trim_end_matches('/');
         if src_trimmed.is_empty() || src_trimmed == "/" || src_trimmed == "~" {
             return Err("refusing to download root or empty path".into());
         }
@@ -271,14 +276,17 @@ pub(crate) async fn file_download(
 
         let remote = machine.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if remote.is_none() {
-            return done(cp(&expand_local_path(src_trimmed), &part.path(""), false)?, name);
+            // A link is followed: the download is the file itself.
+            let src = expand_local_path(src_trimmed);
+            let real = std::fs::canonicalize(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+            return done(cp(&real, &part.path(""), false)?, name);
         }
 
         let m_name = remote.unwrap();
 
         // Fast path: direct scp for plain SSH machines (handles arbitrarily large files & folders)
         if let Some(ssh_target) = resolve_hc_ssh_target(m_name) {
-            let remote_spec = format!("{ssh_target}:{src_trimmed}");
+            let remote_spec = format!("{ssh_target}:{}", scp_literal(src_trimmed));
             let out = program("scp")
                 .args([
                     "-r",
@@ -312,20 +320,26 @@ pub(crate) async fn file_download(
             r#"if [ -d "$2" ]; then printf dir; elif [ -f "$2" ]; then printf file; else printf missing; fi"#,
             &[src_trimmed],
         )?;
-        let remote_bytes = |script: &str| {
-            let args = ["exec", "--on", m_name, "--", "sh", "-c", script, "_", src_trimmed];
+        let remote_bytes = |script: &str, block: &str| {
+            let args = ["exec", "--timeout", "600", "--on", m_name, "--", "sh", "-c", script, "_", src_trimmed, block];
             run_cmd_bytes(&hc, &args.map(String::from))
         };
         match kind.trim() {
             "missing" => return Err(format!("{m_name}:{src_trimmed} not found")),
             "dir" => {
-                let tar_bytes = remote_bytes(r#"tar -czf - -C "$(dirname -- "$1")" -- "$(basename -- "$1")" 2>/dev/null"#)?;
+                let tar_bytes = remote_bytes(r#"cd -- "$1" && d=$(pwd -P) && tar -czf - -C "$(dirname -- "$d")" -- "$(basename -- "$d")""#, "")?;
                 done(part.write("folder.tar.gz", &tar_bytes)?, &format!("{name}.tar.gz"))
             }
             _ => {
-                let bytes = remote_bytes(r#"cat -- "$1""#)?;
                 let whole = Part::new(&target_dir)?; // scp may have left a cut file in the other one
-                done(whole.write("file", &bytes)?, name)
+                let file = whole.write("file", b"")?;
+                fetch_blocks(&file, |block| remote_bytes(r#"dd if="$1" bs=4194304 skip="$2" count=1 2>/dev/null"#, &block.to_string()))?;
+                let size = remote_bytes(r#"wc -c < "$1""#, "")?;
+                let got = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+                if String::from_utf8_lossy(&size).trim() != got.to_string() {
+                    return Err(format!("{name} changed or arrived only in part, so nothing was saved. Try again"));
+                }
+                done(file, name)
             }
         }
     }).await
@@ -369,7 +383,7 @@ return out as text"#
             let stdout = String::from_utf8_lossy(&out.stdout);
             return Ok(stdout
                 .lines()
-                .map(|l| l.trim().trim_end_matches('/').to_string())
+                .map(|l| l.trim_end_matches('/').to_string())
                 .filter(|l| !l.is_empty())
                 .collect());
         }
@@ -391,7 +405,7 @@ return out as text"#
             let picked = |out: &std::process::Output| {
                 String::from_utf8_lossy(&out.stdout)
                     .lines()
-                    .map(|l| l.trim().to_string())
+                    .map(String::from)
                     .filter(|l| !l.is_empty())
                     .collect::<Vec<_>>()
             };
@@ -525,7 +539,7 @@ pub(crate) async fn file_upload(
             r#"d="$2"; case "$d" in "~") d="$HOME";; "~/"*) d="$HOME/${d#"~/"}";; esac; mkdir -p -- "$d" && cd -- "$d" && pwd"#,
             &[dest_clean],
         )?
-        .trim()
+        .trim_end_matches('\n')
         .to_string();
         if remote_dir.is_empty() {
             return Err(format!("failed to resolve remote directory {dest_clean}"));
@@ -563,11 +577,14 @@ pub(crate) async fn file_upload(
                     .map_err(|e| e.to_string())?;
                 out.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string())
             };
-            // What replaces a file goes beside it first. The rest can go in one connection.
-            let (replaced, rest): (Vec<_>, Vec<_>) = sources.iter().partition(|(_, _, is_dir)| overwrite && !is_dir);
+            // What replaces something goes beside it first. The rest can go in one connection.
+            let (replaced, rest): (Vec<_>, Vec<_>) = sources.iter().partition(|_| overwrite);
             let done = replaced
                 .iter()
-                .try_for_each(|(src, base, _)| put(&join_remote(base), Some(m_name), |part| scp(&[], vec![src], part)))
+                .try_for_each(|(src, base, is_dir)| match is_dir {
+                    true => put_folder(&remote_dir, base, Some(m_name), |part| scp(&["-r", "-p"], vec![src], &format!("{part}/"))),
+                    false => put(&join_remote(base), Some(m_name), |part| scp(&[], vec![src], part)),
+                })
                 .and_then(|_| match rest.is_empty() {
                     true => Ok(()),
                     false => scp(&["-r", "-p"], rest.iter().map(|(src, _, _)| src).collect(), &format!("{remote_dir}/")),
@@ -595,11 +612,13 @@ pub(crate) async fn file_upload(
                         base.clone(),
                     ],
                 )?;
-                run_cmd_stdin(
+                put_folder(&remote_dir, base, Some(m_name), |part| run_cmd_stdin(
                     &hc,
                     &[
                         "exec".into(),
                         "-i".into(),
+                        "--timeout".into(),
+                        "600".into(),
                         "--on".into(),
                         m_name.to_string(),
                         "--".into(),
@@ -607,10 +626,10 @@ pub(crate) async fn file_upload(
                         "-c".into(),
                         r#"tar -xzf - -C "$1""#.into(),
                         "_".into(),
-                        remote_dir.clone(),
+                        part.to_string(),
                     ],
                     &tar_bytes,
-                )?;
+                ).map(|_| ()))?;
             } else {
                 let bytes = std::fs::read(src)
                     .map_err(|e| format!("read {}: {e}", src.display()))?;

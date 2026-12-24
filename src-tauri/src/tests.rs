@@ -1508,7 +1508,7 @@ fn discard_can_be_undone() {
         discard(&["s", "gone"], false).await.unwrap();
         assert_eq!(text(), "2,2,1,2"); // what was staged stays
         assert_eq!(sh("git diff --cached --name-only").trim(), "s");
-        assert!(sh("git show stash@{0}:s").trim() == "3" && sh("git stash list").contains("Discarded in Sash: 2 files"));
+        assert!(sh("git show stash@{0}:s").trim() == "3" && sh("git stash list").contains("Discarded in Sash: s"));
         // `git stash pop` stops here, because "s" is also staged. The edit still comes back like this:
         sh("git restore --source=stash@{0} s");
         assert_eq!(read("s"), "3\n");
@@ -1732,4 +1732,111 @@ fn a_file_that_arrived_only_in_part_is_not_opened() {
     assert_eq!(whole_text(&answer(1, 1)).unwrap(), "a\n");
     assert!(whole_text(&answer(1, 2)).unwrap_err().contains("only 1 of 2 lines"));
     assert!(whole_text(&serde_json::json!({ "text": "a" })).is_err());
+}
+
+// A Space folder chosen under "~" on a machine is stored as a full path: a terminal cannot start in "~/x".
+#[test]
+fn pwd_gives_the_folder_without_links() {
+    let dir = std::fs::canonicalize(make_temp_dir("pwd")).unwrap();
+    std::fs::create_dir(dir.join("a b")).unwrap();
+    std::os::unix::fs::symlink("a b", dir.join("link")).unwrap();
+    let out = tauri::async_runtime::block_on(fs_pwd(dir.join("link").to_string_lossy().into(), None)).unwrap();
+    assert_eq!(PathBuf::from(&out), dir.join("a b"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: an upload over an existing folder wrote into the old files, also through links to other folders,
+// and a broken connection left them half old and half new.
+#[test]
+fn a_folder_upload_is_complete_or_changes_nothing_and_never_writes_through_a_link() {
+    let dir = std::fs::canonicalize(make_temp_dir("putfolder")).unwrap();
+    let (proj, other) = (dir.join("proj"), dir.join("other"));
+    std::fs::create_dir_all(proj.join("deep")).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(proj.join("a"), "old").unwrap();
+    std::fs::write(proj.join("mine"), "mine").unwrap();
+    std::fs::write(other.join("conf"), "other").unwrap();
+    std::os::unix::fs::symlink("../other/conf", proj.join("conf")).unwrap();
+    std::os::unix::fs::symlink("../other", proj.join("sub")).unwrap();
+    let fill = |part: &str| {
+        let new = PathBuf::from(part).join("proj");
+        std::fs::create_dir_all(new.join("sub")).unwrap();
+        for f in ["a", "conf", "sub/conf"] {
+            std::fs::write(new.join(f), "new").unwrap();
+        }
+        Ok(())
+    };
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+    let at = dir.to_string_lossy().into_owned();
+    assert!(put_folder(&at, "proj", None, |part| fill(part).and(Err("connection lost".into()))).is_err());
+    assert_eq!(read(proj.join("a")), "old");
+    put_folder(&at, "proj", None, fill).unwrap();
+    assert_eq!((read(proj.join("a")), read(proj.join("conf")), read(proj.join("sub/conf"))), ("new".into(), "new".into(), "new".into()));
+    assert_eq!((read(proj.join("mine")), read(other.join("conf"))), ("mine".into(), "other".into()));
+    put_folder(&at, "copy of", None, |part| { std::fs::create_dir(PathBuf::from(part).join("copy of")).unwrap(); Ok(()) }).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "nothing is left over");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: a download over 8 MB was cut and still reported as saved.
+#[test]
+fn a_big_download_comes_in_blocks_and_a_cut_answer_is_an_error() {
+    let dir = make_temp_dir("blocks");
+    let block = 4usize << 20;
+    let data: Vec<u8> = (0..2 * block + 5).map(|i| (i % 251) as u8).collect();
+    for size in [0, 5, block, data.len()] {
+        fetch_blocks(&dir.join("f"), |n| Ok(data[..size].iter().skip(n as usize * block).take(block).copied().collect())).unwrap();
+        assert!(std::fs::read(dir.join("f")).unwrap() == data[..size], "{size}");
+    }
+    assert!(fetch_blocks(&dir.join("f"), |n| if n == 0 { Ok(data[..block].to_vec()) } else { Err("lost".into()) }).is_err());
+    let cut = "echo '[hc] output cut: kept the first 8 MB of stdout, 1 MB of stderr' >&2";
+    assert_eq!(run_cmd("sh", &["-c".into(), cut.into()]).unwrap_err(), CUT);
+    assert_eq!(scp_literal("/a/data[1]*.csv"), r"/a/data\[1\]\*.csv");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: closing a pane stopped `make &`, a stopped Vim and `bash build.sh`, because only the name of the
+// program in front was looked at.
+#[test]
+fn a_shell_is_idle_only_without_any_program_of_its_own() {
+    let t = |fg: i64, name: &str, argv: &[&str]| serde_json::json!({ "pid": 10, "foreground": { "pid": fg, "name": name, "argv": argv } });
+    let shell = t(10, "zsh", &["-zsh"]);
+    assert_eq!(busy_with(&shell, "    1 systemd\n   11 make\n").unwrap(), "");
+    assert_eq!(busy_with(&shell, "   10 gitstatusd-linux\n").unwrap(), "");
+    assert_eq!(busy_with(&shell, "    1 init\n   10 /usr/bin/vim\n").unwrap(), "vim in the background");
+    assert_eq!(busy_with(&t(12, "bash", &["bash", "build.sh"]), "   10 bash\n").unwrap(), "bash build.sh");
+    assert_eq!(busy_with(&t(10, "make", &["make"]), "").unwrap(), "make");
+    assert!(busy_with(&serde_json::json!({ "pid": 10, "foreground": null }), "").is_none());
+}
+
+// Regressions: "Unstage" removed the only copy of a new file that was deleted on disk; "Unstage all" ended an
+// open merge; "Commit all" took conflict markers; "Discard" of such a file failed after removing it.
+#[test]
+fn unstage_commit_and_discard_never_drop_the_only_copy() {
+    if !in_test_home("unstage_commit_and_discard_never_drop_the_only_copy") { return }
+    let (dir, cwd) = git_dir("only", "echo 1 > a; echo 1 > c; git add .; git commit -qm x; git switch -qc other; echo o > c; echo o > theirs; git add .; git commit -qm o; git switch -q -; echo m > c; git commit -qam m; echo new > n; git add n; rm n\n");
+    let sh = |s: &str| run_shell_at(&cwd, None, &format!("cd -- \"$1\" && {s}"), &[]).unwrap();
+    tauri::async_runtime::block_on(async {
+        for path in [Some("n".to_string()), None] {
+            assert!(repo_stage(cwd.clone(), path, false, None).await.unwrap_err().contains("only copy"));
+        }
+        repo_discard(cwd.clone(), vec!["n".into()], false, false, None, None).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "new\n");
+        assert_eq!(sh("git status --porcelain"), "A  n\n");
+        repo_stage(cwd.clone(), Some("n".into()), false, None).await.unwrap();
+        assert_eq!(sh("git status --porcelain"), "?? n\n");
+        sh("git merge -q other || true");
+        assert!(repo_stage(cwd.clone(), None, false, None).await.unwrap_err().contains("merge"));
+        assert!(repo_commit(cwd.clone(), "m".into(), true, None).await.unwrap_err().contains("conflicts"));
+        assert!(sh("git status --porcelain").contains("UU c") && dir.join(".git/MERGE_HEAD").exists());
+        sh("git merge --abort && git switch -q --detach && git commit -q --allow-empty -m loose");
+        assert!(repo_switch(cwd.clone(), "other".into(), false, None).await.unwrap_err().contains("no branch"));
+        repo_switch(cwd.clone(), "kept".into(), true, None).await.unwrap();
+        repo_switch(cwd.clone(), "other".into(), false, None).await.unwrap();
+        sh("git remote add origin /nowhere; git config remote.origin.push '+refs/heads/*:refs/heads/*'");
+        assert!(repo_sync(cwd.clone(), "push".into(), None).await.unwrap_err().contains("force"));
+        sh("git config --unset remote.origin.push && git config remote.origin.mirror yes");
+        assert!(repo_sync(cwd.clone(), "push".into(), None).await.unwrap_err().contains("force"));
+    });
+    let _ = std::fs::remove_dir_all(&dir);
 }

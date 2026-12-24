@@ -110,6 +110,14 @@ pub(crate) fn program(name: impl AsRef<OsStr>) -> Command {
     cmd
 }
 
+pub(crate) const CUT: &str = "The answer of the machine is over 8 MB and arrived only in part";
+
+/// `hc exec` keeps the first 8 MB and still reports success; only a note on stderr tells.
+fn whole(stderr: &[u8]) -> Result<(), String> {
+    let cut = stderr.split(|b| *b == b'\n').any(|l| l.starts_with(b"[hc] output cut"));
+    if cut { Err(CUT.into()) } else { Ok(()) }
+}
+
 pub(crate) fn run_cmd_bytes(name: &str, args: &[String]) -> Result<Vec<u8>, String> {
     let out = program(name)
         .args(args)
@@ -126,6 +134,7 @@ pub(crate) fn run_cmd_bytes(name: &str, args: &[String]) -> Result<Vec<u8>, Stri
             detail
         });
     }
+    whole(&out.stderr)?;
     Ok(out.stdout)
 }
 
@@ -177,6 +186,7 @@ fn run_child(name: &str, cmd: &mut Command, input: &[u8]) -> Result<String, Stri
             err
         });
     }
+    whole(&out.stderr)?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 

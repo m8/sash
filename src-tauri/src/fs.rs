@@ -67,7 +67,10 @@ pub(crate) fn rm_by_command(path: &str, delete_forever: bool, machine: Option<&s
     let trash = "./.local/share/Trash/files";
     // The time keeps two items with one name apart.
     let to = format!("{trash}/{name}.{}", now_ms());
-    run_at(&["mkdir", "-p", "--", trash], None, machine).map_err(|e| format!("{NO_TRASH}: {e}"))?;
+    run_at(&["mkdir", "-p", "--", trash], None, machine).map_err(|e| match run_at(&["pwd"], None, machine) {
+        Ok(_) => format!("{NO_TRASH}: {e}"),
+        Err(_) => e, // the machine does not answer: that is no reason to offer a delete for good
+    })?;
     // Not NO_TRASH: on another file system `mv` copies, and may have stopped halfway.
     run_at(&["mv", "--", item, &to], None, machine)
         .map_err(|e| format!("The move to the trash did not finish. Look at the item and at {to}: {e}"))?;
@@ -228,14 +231,43 @@ fn take(src: &Path, dst: &Path, overwrite: bool) -> std::io::Result<()> {
     std::fs::set_permissions(dst, mode)
 }
 
+/// "folder", "file" or "none". A machine that does not answer is an error, not "none".
+fn kind_of(path: &str, machine: Option<&str>) -> Result<String, String> {
+    let script = r#"if [ -d "$1" ]; then echo folder; elif [ -e "$1" ]; then echo file; else echo none; fi"#;
+    let kind = run_at(&["sh", "-c", script, "sh", path], None, machine)?.trim().to_string();
+    if matches!(kind.as_str(), "folder" | "file" | "none") { Ok(kind) } else { Err(format!("{path}: the machine gave no clear answer")) }
+}
+
+/// Puts a folder into `dir` on a machine. `fill` writes it into a new folder beside the target, so a broken
+/// connection leaves the old files whole. If one with this name is there, the two are merged on the machine:
+/// tar removes an old file before it writes the new one, so nothing is written through a link.
+pub(crate) fn put_folder(dir: &str, name: &str, machine: Option<&str>, fill: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
+    let part = format!("{}/.sash-part-{}", dir.trim_end_matches('/'), now_ms());
+    run_at(&["mkdir", "--", &part], None, machine)?; // fails when it exists
+    let work = || {
+        fill(&part)?;
+        let script = r#"cd -- "$1" && tar -cf - -- "$2" | tar -xpf - -C "$3""#;
+        let new = format!("{part}/{name}");
+        let target = format!("{}/{name}", dir.trim_end_matches('/'));
+        match kind_of(&target, machine)?.as_str() {
+            "none" => run_at(&["mv", "--", &new, &target], None, machine),
+            "folder" => run_at(&["sh", "-c", script, "sh", &part, name, dir], None, machine),
+            _ => Err(format!("{target} is a file")),
+        }.map(|_| ())
+    };
+    let done = work();
+    let _ = run_at(&["rm", "-rf", "--", &part], None, machine);
+    done
+}
+
 /// Replaces or makes a file on a machine. `fill` writes the new text to a file beside the target, which is
 /// then renamed, so a broken connection leaves the old file whole. Links and permissions stay.
 pub(crate) fn put(path: &str, machine: Option<&str>, fill: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
     let p = from_home(path);
-    run_at(&["test", "!", "-d", &p], None, machine).map_err(|_| format!("{path} is a folder"))?;
-    let old = match run_at(&["test", "-e", &p], None, machine) {
-        Ok(_) => Some(run_at(&["realpath", &p], None, machine)?.trim_end_matches('\n').to_string()),
-        Err(_) => None,
+    let old = match kind_of(&p, machine)?.as_str() {
+        "folder" => return Err(format!("{path} is a folder")),
+        "file" => Some(run_at(&["realpath", &p], None, machine)?.trim_end_matches('\n').to_string()),
+        _ => None,
     };
     let target = old.as_deref().unwrap_or(&p);
     let dir = target.rsplit_once('/').map_or(".", |(dir, _)| dir);
@@ -255,6 +287,19 @@ pub(crate) fn put(path: &str, machine: Option<&str>, fill: impl FnOnce(&str) -> 
 /// `put` with the bytes themselves.
 pub(crate) fn put_bytes(path: &str, bytes: &[u8], machine: Option<&str>) -> Result<(), String> {
     put(path, machine, |part| run_at(&["dd", &format!("of={part}")], Some(bytes), machine).map(|_| ()))
+}
+
+/// Writes a file from blocks of 4 MB, until one is not full. hc brings at most 8 MB at once.
+pub(crate) fn fetch_blocks(file: &Path, block: impl Fn(u64) -> Result<Vec<u8>, String>) -> Result<(), String> {
+    let mut out = std::fs::File::create(file).map_err(|e| e.to_string())?;
+    for n in 0.. {
+        let bytes = block(n)?;
+        std::io::Write::write_all(&mut out, &bytes).map_err(|e| e.to_string())?;
+        if bytes.len() < 4 << 20 {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// A new folder of our own for files that are not complete yet. It is deleted with what is left in it,
@@ -420,11 +465,11 @@ pub(crate) fn write_file(path: &std::path::Path, content: &[u8]) -> Result<(), S
         }
     }
     let is_new = std::fs::symlink_metadata(path).is_err();
+    let old = if is_new { Vec::new() } else { std::fs::read(path).map_err(fail)? };
     std::fs::write(path, content).map_err(|e| {
-        if is_new {
-            let _ = std::fs::remove_file(path); // no empty file on a full disk
-        }
-        fail(e)
+        // On a full disk: no empty file, and the old text again, which had room before.
+        let back = if is_new { std::fs::remove_file(path) } else { std::fs::write(path, &old) };
+        if back.is_err() { format!("{} It may be cut now: keep the text here and save again when there is room", fail(e)) } else { fail(e) }
     })
 }
 
@@ -446,6 +491,12 @@ pub(crate) fn atomic_write_file(path: &PathBuf, content: &[u8]) -> Result<(), St
 #[tauri::command]
 pub(crate) async fn fs_mkdir(path: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || run_at(&["mkdir", "-p", "--", &from_home(&path)], None, machine.as_deref()).map(|_| ())).await
+}
+
+/// The full path of a folder, without "~" and links. A terminal cannot start in "~/x".
+#[tauri::command]
+pub(crate) async fn fs_pwd(path: String, machine: Option<String>) -> Result<String, String> {
+    blocking(move || run_in(&path, &["pwd", "-P"], None, machine.as_deref()).map(|out| out.trim_end_matches('\n').to_string())).await
 }
 
 /// Makes an empty file. A file that is there keeps its text.
@@ -474,9 +525,3 @@ pub(crate) fn create_temp_dir(machine: Option<&str>) -> Result<String, String> {
 pub(crate) async fn fs_mktemp(machine: Option<String>) -> Result<String, String> {
     blocking(move || create_temp_dir(machine.as_deref())).await
 }
-/// The full path of a folder, without "~" and links. A terminal cannot start in "~/x".
-#[tauri::command]
-pub(crate) async fn fs_pwd(path: String, machine: Option<String>) -> Result<String, String> {
-    blocking(move || run_in(&path, &["pwd", "-P"], None, machine.as_deref()).map(|out| out.trim_end_matches('\n').to_string())).await
-}
-
