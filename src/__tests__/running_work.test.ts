@@ -1,16 +1,20 @@
 import { expect, it } from "vitest";
+import { pasteSafe } from "../panes/paste_safe";
 import type { HcTerminal } from "../api";
-import { listWork, runningWork } from "../ui/running_work";
+import { listWork, startedFrom } from "../ui/running_work";
 
 const t = (address: string, name?: string, more: Partial<HcTerminal> = {}): HcTerminal => ({ address, state: "live", foreground: name ? { name } : undefined, ...more });
 
-// Regression: closing a pane stopped a program that had just been started in its shell.
-it("names the programs and started agents that keep a shell alive, and nothing for an idle shell", () => {
-  const all = [t("t1", "make"), t("t2", "-zsh"), t("t3"), t("t4", "claude", { parent: "t2", agent: "claude" }), t("t5", "vim"), t("t6", "ssh", { state: "exited" })];
-  expect(runningWork(["t1", "t6"], all)).toEqual(["make"]);
-  expect(runningWork(["t2"], all)).toEqual(["claude (started from here)"]);
-  expect(runningWork(["t3"], all)).toEqual([]);
+it("names the agents that were started from a terminal", () => {
+  const all = [t("t2", "-zsh"), t("t4", "claude", { parent: "t2", agent: "claude" }), t("t6", "ssh", { state: "exited", parent: "t2" })];
+  expect(startedFrom("t2", all)).toEqual(["claude (started from here)"]);
+  expect(startedFrom("t4", all)).toEqual([]);
   expect(listWork(["make"])).toBe("make");
   expect(listWork(["make", "ssh", "vim"])).toBe("make, ssh and vim");
   expect(listWork(["a", "b", "c", "d"])).toBe("a, b and 2 more");
+});
+
+// Regression: a copied text could end the paste early, and the rest ran as a command.
+it("removes control characters from pasted text, but keeps lines and tabs", () => {
+  expect(pasteSafe("a\x1b[201~\nrm x\r\n\tb\x9b201~é")).toBe("a[201~\nrm x\r\n\tb201~é");
 });

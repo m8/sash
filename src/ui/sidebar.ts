@@ -319,8 +319,14 @@ export function createSidebar(cbs: SidebarCallbacks) {
               if (p.type === "terminal" && p.address) addrSet.add(p.address);
             }
           }
+          // A terminal that is open in another Space belongs there, whatever its folder.
+          const elsewhere = new Set(
+            store.state.views
+              .filter((v) => v.spaceId !== space.id)
+              .flatMap((v) => Object.values(v.panes).map((p) => (p.type === "terminal" ? p.address : null))),
+          );
           for (const t of store.state.terminals) {
-            if (t.state === "live" && store.matchSpaceForTerminal(t)?.id === space.id) {
+            if (t.state === "live" && !elsewhere.has(t.address) && store.matchSpaceForTerminal(t)?.id === space.id) {
               addrSet.add(t.address);
             }
           }
@@ -343,7 +349,10 @@ export function createSidebar(cbs: SidebarCallbacks) {
           const choice = await choiceDialog<"keep" | "kill">({
             title: `Remove "${space.name}"`,
             message: `This space has ${liveAddrs.length} live ${liveAddrs.length === 1 ? "session" : "sessions"} running.`,
-            detail: "Choose whether to keep those terminals/agents running in hc or stop them cleanly.",
+            detail: `${liveAddrs
+              .map((a) => store.state.terminals.find((t) => t.address === a)!)
+              .map((t) => `${t.agent || t.foreground?.name || t.name || "terminal"} in ${t.cwd ?? "?"}`)
+              .join("\n")}\nKeep them running in the background, or stop them?`,
             choices: [
               { id: "keep", label: "Keep Running" },
               {

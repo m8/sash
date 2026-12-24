@@ -282,6 +282,8 @@ export const api = {
   hcInterrupt: (address: string) => invoke<void>("hc_interrupt", { address }),
   hcLiveCwd: (address: string) => invoke<string>("hc_live_cwd", { address }),
   /** The program in front in a terminal now, such as "zsh" or "make". */
+  /** What would end with this terminal; "" for an idle shell. */
+  hcBusy: (address: string) => invoke<string>("hc_busy", { address }),
   hcForeground: (address: string) => invoke<string>("hc_foreground", { address }),
   hcTerminalKeep: (address: string, keep: boolean) =>
     invoke<unknown>("hc_terminal_keep", { address, keep }),
@@ -418,11 +420,11 @@ export const api = {
   memorySync: (dir: string, machine?: string | null) =>
     invoke<string>("memory_sync", { dir, machine: machine ?? null }),
   fsMkdir: (path: string, machine?: string | null) => invoke<void>("fs_mkdir", { path, machine: machine ?? null }),
-  fsTouch: (path: string, machine?: string | null) => invoke<void>("fs_touch", { path, machine: machine ?? null }),
-  sandboxAvailable: () => invoke<boolean>("sandbox_available"),
   /** A Space folder as a full path: on a machine, terminals cannot start in "~/x". */
   fullFolder: async (path: string, machine: string | null) =>
     machine && path.startsWith("~/") ? invoke<string>("fs_pwd", { path, machine }) : path,
+  fsTouch: (path: string, machine?: string | null) => invoke<void>("fs_touch", { path, machine: machine ?? null }),
+  sandboxAvailable: () => invoke<boolean>("sandbox_available"),
   /** Starts a sandbox that can change only this folder. `folder` is the path without links. */
   sandboxCreate: (path: string) => invoke<{ machine: string; folder: string }>("sandbox_create", { path }),
   sandboxRemove: (name: string, machine: string) => invoke<void>("sandbox_remove", { name, machine }),

@@ -3,6 +3,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
+import { confirmDialog, showToast } from "../ui/dialogs";
+import { pasteSafe } from "./paste_safe";
 import { api, machineOf } from "../api";
 import { logger } from "../log";
 import { store } from "../store";
@@ -827,6 +829,23 @@ export function registerTerminalPane() {
         if (sel) api.clipboardWrite(sel).catch(() => {});
       };
 
+      /** Text from elsewhere must not run by itself: see `pasteSafe`. */
+      const pasteText = async (raw: string) => {
+        const text = pasteSafe(raw);
+        if (
+          !term.modes.bracketedPasteMode &&
+          /[\r\n]./.test(text) &&
+          !(await confirmDialog({
+            title: "Paste several lines?",
+            message: "This program takes each pasted line as if you had pressed Enter.",
+            detail: text.length > 300 ? `${text.slice(0, 300)}…` : text,
+            confirmLabel: "Paste",
+          }))
+        )
+          return;
+        if (!disposed) term.paste(text);
+      };
+
       const doPaste = () => {
         api
           .clipboardReadForTerminal(address, machine, false)
@@ -835,7 +854,7 @@ export function registerTerminalPane() {
             if (res.kind === "image") {
               term.paste(res.path);
             } else if (res.kind === "text" && res.text) {
-              term.paste(res.text);
+              void pasteText(res.text);
             }
           })
           .catch(() => {});
@@ -873,7 +892,7 @@ export function registerTerminalPane() {
         if (!disposed && savedPath) term.paste(savedPath);
       };
 
-      // Handle native DOM paste events (e.g. menu paste or WebKit paste) containing images
+      // Handle native DOM paste events (e.g. menu paste or WebKit paste) (images, and text to be cleaned)
       host.addEventListener(
         "paste",
         (ev) => {
@@ -890,6 +909,11 @@ export function registerTerminalPane() {
               }
             }
           }
+          const text = ev.clipboardData?.getData("text/plain");
+          if (!text) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          void pasteText(text);
         },
         true,
       );
@@ -909,7 +933,7 @@ export function registerTerminalPane() {
         const dropped = [...files];
         (async () => {
           for (const f of dropped) {
-            await saveBlobAndPaste(f).catch(() => {});
+            await saveBlobAndPaste(f).catch((err) => showToast(`Could not send ${f.name}: ${String(err)}`, "error"));
           }
         })();
       });

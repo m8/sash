@@ -161,6 +161,44 @@ pub(crate) async fn hc_foreground(address: String, app: AppHandle, hc_client: St
     }).await
 }
 
+/// What would end with this terminal: the program in front, or one that its shell started in the background or
+/// stopped. "" for an idle shell. An error when that is not known.
+#[tauri::command]
+pub(crate) async fn hc_busy(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
+    let client = hc_client.inner().clone();
+    blocking(move || {
+        let val = terminal_get(&app, &client, address.clone())?;
+        if val.get("state").and_then(Value::as_str) != Some("live") {
+            return Ok(String::new());
+        }
+        let machine = address.rsplit_once('/').map(|(m, _)| m);
+        let ps = run_at(&["ps", "-A", "-o", "ppid=", "-o", "comm="], None, machine)?;
+        busy_with(&val, &ps).ok_or_else(|| "hc did not say what runs in this terminal".into())
+    }).await
+}
+
+/// `ps`: lines of "parent-pid program". None when hc gave no answer about the foreground.
+pub(crate) fn busy_with(terminal: &Value, ps: &str) -> Option<String> {
+    let shell = terminal.get("pid").and_then(Value::as_i64)?;
+    if terminal.pointer("/foreground/pid").and_then(Value::as_i64)? != shell {
+        // "bash build.sh", not only "bash".
+        let argv = terminal.pointer("/foreground/argv").and_then(Value::as_array)?;
+        let words: Vec<_> = argv.iter().filter_map(Value::as_str).take(2).collect();
+        let name = terminal.pointer("/foreground/name").and_then(Value::as_str).unwrap_or("a program");
+        return Some(if words.is_empty() { name.into() } else { words.join(" ").chars().take(40).collect() });
+    }
+    // The helper of a zsh theme is always there.
+    let child = ps.lines().find_map(|l| {
+        let (parent, name) = l.trim_start().split_once(' ')?;
+        let name = name.trim().rsplit('/').next()?;
+        (parent.parse() == Ok(shell) && !name.starts_with("gitstatusd")).then(|| name.to_string())
+    });
+    // The program itself is not a shell: `hc run make`.
+    let own = terminal.pointer("/foreground/name").and_then(Value::as_str).unwrap_or("").trim_start_matches('-').to_string();
+    let shells = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "tcsh", "csh", "login"];
+    Some(if shells.contains(&own.as_str()) { child.map_or(String::new(), |c| format!("{c} in the background")) } else { own })
+}
+
 #[derive(Serialize)]
 pub(crate) struct HcInfo {
     pub(crate) cli_version: String,

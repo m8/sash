@@ -38,7 +38,7 @@ import { MachineRetry } from "./ui/machine_retry";
 import { pressGuard } from "./ui/press_guard";
 import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
-import { listWork, runningWork } from "./ui/running_work";
+import { listWork, startedFrom } from "./ui/running_work";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { attachTitleBarClicks } from "./ui/pane_fold";
@@ -417,18 +417,18 @@ async function main() {
     );
   };
 
-  /** What ends with these terminals. The list can be seconds old, so hc is asked; a slow machine does not hold up closing. */
-  const workNow = async (addresses: string[]): Promise<string[]> => {
-    const late = new Promise<string>((ok) => window.setTimeout(() => ok(""), 500));
-    const now = new Map(await Promise.all(addresses.map(async (a) => [a, await Promise.race([api.hcForeground(a).catch(() => ""), late])] as const)));
-    const all = store.state.terminals.map((t) => (now.get(t.address) ? { ...t, foreground: { ...t.foreground, name: now.get(t.address) } } : t));
-    return runningWork(addresses, all);
+  /** What ends with this terminal. hc is asked now, and only a clear "nothing" lets a shell be stopped. */
+  const workNow = async (address: string): Promise<string[]> => {
+    const unknown = `${address} (it did not answer)`;
+    const late = new Promise<string>((ok) => window.setTimeout(() => ok(unknown), 1000));
+    const busy = await Promise.race([api.hcBusy(address).catch(() => unknown), late]);
+    return [...(busy ? [busy] : []), ...startedFrom(address, store.state.terminals)];
   };
 
   /** Closing stops only an idle shell. A shell with a running program goes on in the background, like an agent. */
   const idleShells = async (panes: PaneModel[]) => {
     const shells = panes.filter((p) => p.type === "terminal" && Boolean(p.address) && !p.isAgent) as Extract<PaneModel, { type: "terminal" }>[];
-    const works = await Promise.all(shells.map((p) => workNow([p.address!])));
+    const works = await Promise.all(shells.map((p) => workNow(p.address!)));
     const work = works.flat();
     return {
       idle: shells.filter((p, i) => works[i].length === 0 && !isAgentPane(p, store.state.terminals)),
@@ -496,7 +496,8 @@ async function main() {
   const closeViewSmart = async (viewId: string) => {
     const v = store.state.views.find((x) => x.id === viewId);
     if (!v) return;
-    if (!(await guardUnsaved(store.docIds({ viewId }), () => {}))) return;
+    const saved = () => guardUnsaved(store.docIds({ viewId }), () => {});
+    if (!(await saved())) return;
     const termPanes = Object.values(v.panes).filter(
       (p): p is Extract<PaneModel, { type: "terminal" }> =>
         p.type === "terminal" && Boolean(p.address),
@@ -523,7 +524,7 @@ async function main() {
           { id: "kill", label: `Kill ${total} & Close`, style: "danger" },
         ],
       });
-      if (!choice) return;
+      if (!choice || !(await saved())) return; // text typed since the first question
       store.rememberClosed(viewId, null, shellFolders(v, choice === "kill" ? termPanes : idle));
       store.closeView(viewId);
       if (choice === "kill") {
@@ -533,6 +534,7 @@ async function main() {
       return;
     }
 
+    if (!(await saved())) return;
     store.rememberClosed(viewId, null, shellFolders(v, idle));
     store.closeView(viewId);
     tell();

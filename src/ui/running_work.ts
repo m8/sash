@@ -1,22 +1,8 @@
 import type { HcTerminal } from "../api";
 
-const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "tcsh", "csh", "login"]);
-
-/** What would end with these terminals: programs in the foreground, and agents started from them. */
-export function runningWork(addresses: Iterable<string>, terminals: HcTerminal[]): string[] {
-  const stop = new Set(addresses);
-  const out: string[] = [];
-  for (const t of terminals) {
-    if (t.state !== "live") continue;
-    if (stop.has(t.address)) {
-      const name = (t.foreground?.name ?? "").replace(/^-/, "").split("/").pop()!;
-      if (name && !SHELLS.has(name)) out.push(name);
-    } else if (t.parent && stop.has(t.parent)) {
-      out.push(`${t.agent || "a program"} (started from here)`);
-    }
-  }
-  return out;
-}
+/** The live agents and programs that were started from this terminal: they may need it. */
+export const startedFrom = (address: string, terminals: HcTerminal[]): string[] =>
+  terminals.filter((t) => t.state === "live" && t.parent === address).map((t) => `${t.agent || "a program"} (started from here)`);
 
 /** "make, ssh and 2 more" */
 export function listWork(work: string[]): string {
