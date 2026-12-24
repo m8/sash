@@ -5,6 +5,7 @@ mod pty;
 mod hc;
 mod files;
 mod fs;
+mod guard;
 mod vcs;
 mod search;
 mod clipboard;

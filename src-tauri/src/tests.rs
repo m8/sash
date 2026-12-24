@@ -1402,9 +1402,11 @@ fn delete_refuses_every_folder_above_home() {
     std::os::unix::fs::symlink(dir.join("users"), dir.join("link")).unwrap();
     let dev = dir.join("users/dev");
     for p in ["users/dev", "users", "users/dev2/..", "link/dev"] {
-        assert!(holds_home(&dir.join(p), &dev), "{p}");
+        assert!(rm_target(&dir.join(p).to_string_lossy(), &dev).is_err(), "{p}");
     }
-    assert!(!holds_home(&dir.join("users/dev/a b"), &dev) && !holds_home(&dir.join("users/dev2"), &dev));
+    for p in ["users/dev/a b", "users/dev2", "link"] {
+        assert!(rm_target(&dir.join(p).to_string_lossy(), &dev).is_ok(), "{p}");
+    }
     // The commands for a machine. The test home itself is the only one it may refuse.
     let text = home.to_string_lossy().into_owned();
     for p in [text.clone(), format!("{text}/t/.."), "~".into(), "x".into()] {
@@ -1685,5 +1687,40 @@ fn copies_keep_links_permissions_and_other_files() {
     rm_by_command(&path("m/dangling"), true, None).unwrap();
     assert_eq!(std::fs::read_dir(dir.join("m")).unwrap().count(), 2);
     for d in ["src/p", "down/p"] { chmod(d, 0o755) }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Verus proves `may_delete`, but not that the system resolves a path as we think. So: many random paths
+// with links, ".." and odd names in a temporary folder. Only the check runs, nothing is deleted.
+#[test]
+fn no_random_path_reaches_the_home_folder() {
+    let dir = std::fs::canonicalize(make_temp_dir("random")).unwrap();
+    let home = dir.join("a/b/home");
+    std::fs::create_dir_all(home.join("a")).unwrap();
+    std::fs::create_dir_all(dir.join("a/ b/home2")).unwrap();
+    for (link, to) in [("up", ".."), ("a/top", "../.."), ("a/b/h", "home"), ("a/b/home/out", "../..")] {
+        std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
+    }
+    let names = ["a", "b", " b", "home", "home2", "up", "top", "h", "out", ".", "..", "", " ", "a/", "~"];
+    let mut seed = 7u64;
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    let (mut allowed, mut refused) = (0, 0);
+    for _ in 0..20_000 {
+        let mut path = dir.to_string_lossy().into_owned();
+        for _ in 0..1 + pick(6) {
+            path = format!("{path}/{}", names[pick(names.len())]);
+        }
+        let Ok(meta) = std::fs::symlink_metadata(path.trim_end_matches('/')) else { continue };
+        // What the system would reach: a link goes alone, a folder with everything in it.
+        let reaches = !meta.is_symlink() && home.starts_with(std::fs::canonicalize(&path).unwrap());
+        match rm_target(&path, &home) {
+            Ok(_) => { assert!(!reaches, "{path}"); allowed += 1 }
+            Err(_) => refused += 1,
+        }
+    }
+    assert!(allowed > 100 && refused > 100, "{allowed} {refused}");
     let _ = std::fs::remove_dir_all(&dir);
 }

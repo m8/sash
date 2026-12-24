@@ -28,6 +28,9 @@ gtk = "0.19"
 gdk = "0.19"
 gdk-pixbuf = "0.22"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [profile.release]
 opt-level = "s"
 lto = "thin"

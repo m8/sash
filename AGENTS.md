@@ -39,6 +39,7 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 
 - User data goes to `sh -c` only as positional `"$1"`, `"$2"`, never in the script text.
 - Writing, moving and deleting go through `fs.rs`; a test checks it. `fs_rm` moves to the trash; `delete_forever` only after its own question.
+- Every delete needs a `Checked` path from `guard.rs`, which Verus proves. After a change there, run `scripts/verus.sh`.
 - Prefer plain programs (`run_at`, `git`) to shell scripts.
 - Validate argv with `validate_non_flag`, `validate_rev`, `validate_repo_rel_path`.
 - Escape data with `escapeHtml` before `innerHTML`.

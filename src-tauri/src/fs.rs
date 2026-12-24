@@ -6,6 +6,7 @@
 //! - `fs_write` never leaves a half-written file.
 
 use super::*;
+use crate::guard::Checked;
 use std::path::Path;
 
 /// Starts the error when nothing was moved because there is no usable trash. The frontend looks for it.
@@ -24,12 +25,6 @@ fn in_temp(p: &Path) -> bool {
     matches!((p.parent().and_then(real), real(&std::env::temp_dir())), (Some(dir), Some(tmp)) if dir.starts_with(&tmp))
 }
 
-/// True for the home folder and every folder above it.
-pub(crate) fn holds_home(path: &Path, home: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    real(home).starts_with(real(path))
-}
-
 /// The path without a slash at the end, so that a link is taken as the link and not as its target.
 /// Refuses what is never meant, such as "/", "~" and "dir/..".
 fn rm_path(path: &str) -> Result<String, String> {
@@ -42,13 +37,12 @@ fn rm_path(path: &str) -> Result<String, String> {
 }
 
 /// The local item to remove, and if it is a folder. Only looks; `rm` calls it before it changes anything.
-pub(crate) fn rm_target(path: &str, home: &Path) -> Result<(PathBuf, bool), String> {
+pub(crate) fn rm_target(path: &str, home: &Path) -> Result<(Checked, bool), String> {
     let p = expand_local_path(&rm_path(path)?);
     let is_dir = std::fs::symlink_metadata(&p).map_err(|e| at(&p, e))?.is_dir();
-    if is_dir && (home.as_os_str().is_empty() || holds_home(&p, home)) {
-        return Err("refusing to delete a folder that holds the home directory".into());
-    }
-    Ok((p, is_dir))
+    let real = |p: &Path| std::fs::canonicalize(p).map_err(|e| at(p, e));
+    let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return Err(at(&p, "no such item")) };
+    Ok((Checked::new(&real(dir)?, name, &real(home)?)?, is_dir))
 }
 
 fn now_ms() -> u128 {
@@ -62,37 +56,39 @@ pub(crate) fn rm_by_command(path: &str, delete_forever: bool, machine: Option<&s
     let (dir, name) = p.rsplit_once('/').ok_or("no such item")?;
     let real = run_at(&["realpath", if dir.is_empty() { "/" } else { dir }, "."], None, machine)?;
     let [dir, home] = real.lines().collect::<Vec<_>>()[..] else { return Err(format!("refusing to delete \"{path}\"")) };
-    let item = Path::new(dir).join(name);
-    if Path::new(home).starts_with(&item) {
-        return Err("refusing to delete a folder that holds the home directory".into());
-    }
-    // As in `rm`: a test removes only in the temporary folder, whatever the checks above say.
+    let item = Checked::new(Path::new(dir), name.as_ref(), Path::new(home))?;
+    // As in `rm`: a test removes only in the temporary folder, whatever the check says.
     #[cfg(test)]
-    assert!(machine.is_none() && in_temp(&item));
+    assert!(machine.is_none() && in_temp(item.path()));
+    let item = item.path().to_str().ok_or("this name is not valid text")?;
     if delete_forever {
-        return run_at(&["rm", "-rf", "--", &p], None, machine);
+        return run_at(&["rm", "-rf", "--", item], None, machine);
     }
     let trash = "./.local/share/Trash/files";
     // The time keeps two items with one name apart.
     let to = format!("{trash}/{name}.{}", now_ms());
     run_at(&["mkdir", "-p", "--", trash], None, machine).map_err(|e| format!("{NO_TRASH}: {e}"))?;
     // Not NO_TRASH: on another file system `mv` copies, and may have stopped halfway.
-    run_at(&["mv", "--", &p, &to], None, machine)
+    run_at(&["mv", "--", item, &to], None, machine)
         .map_err(|e| format!("The move to the trash did not finish. Look at the item and at {to}: {e}"))?;
     Ok(trash.replacen('.', "~", 1))
 }
 
 /// The trash of the desktop. A rename, so the item moves whole or stays.
 #[cfg(target_os = "linux")]
-fn trash_local(p: &Path) -> Result<(), String> {
+fn trash_local(item: &Checked) -> Result<(), String> {
     use gtk::prelude::FileExt;
     // A test must never fill the user's own trash: see `in_test_home`.
     #[cfg(test)]
     assert!(in_temp(Path::new(&get_home())) && std::env::var("XDG_DATA_HOME").unwrap().starts_with(&get_home()), "this test needs in_test_home");
-    // GIO reads "link/../f" as text, so the folder is resolved first. The item itself may be a link.
-    let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return Err(at(p, "no such item")) };
-    let real = std::fs::canonicalize(dir).map_err(|e| at(dir, e))?.join(name);
-    gtk::gio::File::for_path(real).trash(None::<&gtk::gio::Cancellable>).map_err(|e| format!("{NO_TRASH}: {}", e.message()))
+    gtk::gio::File::for_path(item.path()).trash(None::<&gtk::gio::Cancellable>).map_err(|e| format!("{NO_TRASH}: {}", e.message()))
+}
+
+/// Deletes for good.
+#[cfg(target_os = "linux")]
+fn delete_local(item: &Checked, is_dir: bool) -> Result<(), String> {
+    let p = item.path();
+    if is_dir { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| at(p, e))
 }
 
 /// Moves to the trash, or deletes with `delete_forever`. Never does the second when the first fails.
@@ -113,13 +109,9 @@ pub(crate) fn rm(paths: &[String], delete_forever: bool, machine: Option<&str>) 
         }
         // A wrong check must not cost a developer their files: tests remove only in the temporary folder.
         #[cfg(test)]
-        assert!(items.iter().all(|(p, _)| in_temp(p)));
-        for (p, is_dir) in &items {
-            match (delete_forever, *is_dir) {
-                (false, _) => trash_local(p)?,
-                (true, true) => std::fs::remove_dir_all(p).map_err(|e| at(p, e))?,
-                (true, false) => std::fs::remove_file(p).map_err(|e| at(p, e))?,
-            }
+        assert!(items.iter().all(|(item, _)| in_temp(item.path())));
+        for (item, is_dir) in &items {
+            if delete_forever { delete_local(item, *is_dir)? } else { trash_local(item)? }
         }
         return Ok(String::new());
     }
