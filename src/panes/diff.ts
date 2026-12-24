@@ -9,7 +9,7 @@ import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { completionOptions, setCompletionFile } from "./completions";
-import { autoSave, inTurn, isMissingFile, onSaveKey, saveChecked } from "./file_save";
+import { autoSave, inTurn, keepBom, mixedLineEnds, isMissingFile, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { markTab, trackDoc } from "./unsaved";
 import { errorText, fileErrorText } from "../ui/error_text";
@@ -280,10 +280,12 @@ export function registerDiffPane() {
         saving = true;
         updateDirty();
         try {
-          const text = modModel.getValue();
+          const shownText = modModel.getValue();
+          const text = keepBom(diskText, shownText);
+          if (quiet && mixedLineEnds(diskText)) return false; // Ctrl+S may change them, auto save not
           if (!(await saveChecked(fullPath, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
-          savedText = text;
+          savedText = shownText;
           diskText = text;
           if (quiet) {
             showPath();

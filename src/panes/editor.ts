@@ -14,7 +14,7 @@ import {
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
 import { completionOptions, installCompletions, setCompletionFile } from "./completions";
-import { autoSave, inTurn, onSaveKey, saveChecked } from "./file_save";
+import { autoSave, inTurn, keepBom, mixedLineEnds, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { attachChangeBars } from "./change_bars";
 import { prefetchText, takeText } from "./text_prefetch";
@@ -270,10 +270,12 @@ export function registerEditorPane() {
         saving = true;
         updateDirty();
         try {
-          const text = model.getValue();
+          const shownText = model.getValue();
+          const text = keepBom(diskText, shownText);
+          if (quiet && mixedLineEnds(diskText)) return false; // Ctrl+S may change them, auto save not
           if (!(await saveChecked(path, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
-          savedText = text;
+          savedText = shownText;
           diskText = text;
           bars.refresh();
           say("");

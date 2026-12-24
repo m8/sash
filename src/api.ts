@@ -430,8 +430,9 @@ export const api = {
     invoke<string>("file_download", { path, machine: machine ?? null, destDir: destDir ?? null }),
   pickLocalPaths: (directory = false) =>
     invoke<string[]>("pick_local_paths", { directory }),
-  fileUpload: (localPaths: string[], destDir: string, machine?: string | null) =>
-    invoke<string[]>("file_upload", { localPaths, destDir, machine: machine ?? null }),
+  /** Copies local files and folders to `destDir`. With names in `existing` nothing was copied: ask, then `overwrite`. */
+  fileUpload: (localPaths: string[], destDir: string, overwrite: boolean, machine?: string | null) =>
+    invoke<{ uploaded: string[]; existing: string[] }>("file_upload", { localPaths, destDir, overwrite, machine: machine ?? null }),
   repoStatus: (cwd: string, machine?: string | null) =>
     invoke<RepoStatus>("repo_status", { cwd, machine: machine ?? null }),
   repoOriginalFile: (cwd: string, relPath: string, machine?: string | null) =>

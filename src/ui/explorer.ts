@@ -305,7 +305,20 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const countLabel = paths.length === 1 ? basename(paths[0]) : `${paths.length} items`;
     showToast(`${targetMachine ? "Uploading" : "Copying"} ${countLabel} to ${folderLabel}…`, "info");
     try {
-      const uploaded = await api.fileUpload(paths, cleanDest, targetMachine);
+      let res = await api.fileUpload(paths, cleanDest, false, targetMachine);
+      if (res.existing.length > 0) {
+        const n = res.existing.length;
+        const ok = await confirmDialog({
+          title: "Already There",
+          message: n === 1 ? `Replace "${res.existing[0]}" in ${folderLabel}?` : `Replace ${n} items in ${folderLabel}?`,
+          detail: `${n > 1 ? `${res.existing.slice(0, 8).join("\n")}${n > 8 ? "\n…" : ""}\n` : ""}In a folder, files with the same name are replaced. This cannot be undone.`,
+          confirmLabel: "Replace",
+          danger: true,
+        });
+        if (!ok) return;
+        res = await api.fileUpload(paths, cleanDest, true, targetMachine);
+      }
+      const uploaded = res.uploaded;
       if (cleanDest !== currentCwd && cleanDest.startsWith(`${currentCwd}/`)) {
         const relParts = cleanDest.slice(currentCwd.length + 1).split("/").filter(Boolean);
         let acc = currentCwd;
@@ -387,7 +400,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         const targetPath = fullPath.replace(/\/+$/, "");
         const ok = await confirmDialog({
           title: "Delete",
-          message: `Permanently delete "${basename(fullPath)}"?`,
+          message: isDir
+            ? `Permanently delete the folder "${basename(fullPath)}" and everything in it?`
+            : `Permanently delete "${basename(fullPath)}"?`,
           detail: targetPath,
           confirmLabel: "Delete",
           danger: true,
@@ -559,7 +574,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const statusTask = api
       .repoStatus(reqCwd, reqMachine)
       .then((nextStatus) => {
-        if (gen !== rootGen) return;
+        // Not the list of a repository that is no longer the chosen one: its rows would act on the other one.
+        if (gen !== rootGen || reqCwd !== (activeRepoCwd || currentCwd)) return;
         repoStatus = nextStatus;
         const match = discoveredRepos.find((r) => r.path === reqCwd);
         if (match) {
@@ -584,7 +600,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         ? api
             .repoLog(reqCwd, 25, reqMachine)
             .then((commits) => {
-              if (gen !== rootGen) return;
+              if (gen !== rootGen || reqCwd !== (activeRepoCwd || currentCwd)) return;
               repoCommits = commits;
             })
             .catch(() => {})
@@ -1282,6 +1298,11 @@ export function createExplorer(cbs: ExplorerCallbacks) {
             commitFilesCache.clear();
             vcsMsg = "";
             vcsMsgErr = false;
+            // At once: the rows of the other repository must not act on this one.
+            repoStatus = { branch: r.branch, ahead: 0, behind: 0, is_jj: r.is_jj, files: [] };
+            repoCommits = [];
+            vcsSelected.clear();
+            renderVcs();
             refreshStatus(rootGen, false).then(renderVcs);
           };
           list.appendChild(row);
@@ -1452,24 +1473,33 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       renderVcs();
     };
 
+    /** For questions, when the Space has several repositories. */
+    const inRepo = () => {
+      const r = discoveredRepos.length > 1 ? getActiveRepo() : null;
+      return r ? ` in ${r.rel === "." ? r.name : r.rel}` : "";
+    };
     const discardFiles = async (all: RepoFile[]) => {
       const reqCwd = repoCwd;
       const reqMachine = currentMachine;
       const fresh = all.filter((x) => x.status === "U").length;
       const ok = await confirmDialog({
         title: "Discard Changes",
-        message: all.length > 1 ? `Discard the changes to ${all.length} files?` : `Discard changes to "${basename(all[0].path)}"?`,
+        message: all.length > 1 ? `Discard the changes to ${all.length} files${inRepo()}?` : `Discard changes to "${basename(all[0].path)}"${inRepo()}?`,
         detail:
           all.length > 1
             ? `${all.map((x) => x.path).slice(0, 8).join("\n")}${all.length > 8 ? "\n…" : ""}${fresh ? `\n${fresh} new file${fresh === 1 ? "" : "s"} will be deleted.` : ""}`
             : fresh
-              ? `Untracked file ${all[0].path} will be deleted.`
+              ? `The new ${all[0].path.endsWith("/") ? "folder" : "file"} ${all[0].path} will be deleted.`
               : all[0].path,
         confirmLabel: "Discard",
         danger: true,
       });
       if (!ok) return;
-      for (const x of all) await api.repoDiscard(reqCwd, x.path, x.status === "U", reqMachine);
+      try {
+        for (const x of all) await api.repoDiscard(reqCwd, x.path, x.status === "U", reqMachine);
+      } catch (err) {
+        showToast(`Discard stopped: ${errorText(err)}`, "error");
+      }
       vcsSelected.clear();
       await refreshStatus();
       renderVcs();
@@ -1703,8 +1733,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         const reqMachine = currentMachine;
         const ok = await confirmDialog({
           title: "Discard All Changes",
-          message: "Discard all tracked working tree changes?",
-          detail: "This cannot be undone.",
+          message: `Discard the changes to ${changedFiles.length === 1 ? `"${basename(changedFiles[0].path)}"` : `all ${changedFiles.length} files`}${inRepo()}?`,
+          detail: repoStatus.is_jj ? "`jj undo` brings them back." : "This cannot be undone.",
           confirmLabel: "Discard All",
           danger: true,
         });
@@ -1722,7 +1752,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         });
         stageAllBtn.onclick = async (e) => {
           e.stopPropagation();
-          await api.repoStage(repoCwd, null, true, currentMachine);
+          await api.repoStage(repoCwd, null, true, currentMachine).catch((err) => showToast(errorText(err), "error"));
           await refreshStatus();
           renderVcs();
         };

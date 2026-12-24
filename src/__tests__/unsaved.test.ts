@@ -63,7 +63,7 @@ vi.mock("../panes/languages", () => ({
 import { api } from "../api";
 import { registerEditorPane } from "../panes/editor";
 import { lineEdit } from "../panes/disk_sync";
-import { isMissingFile, onSaveKey } from "../panes/file_save";
+import { isMissingFile, keepBom, mixedLineEnds, onSaveKey, saveChecked } from "../panes/file_save";
 import { getPanePlugin } from "../panes/registry";
 import { prefetchText, takeText } from "../panes/text_prefetch";
 import { trackDoc, unsavedDocs } from "../panes/unsaved";
@@ -343,6 +343,25 @@ describe("unsaved and changed files", () => {
     expect(store.removeStaleMemorySpaces("other", "/mem")).toBe(0);
     untrack();
     expect(store.removeStaleMemorySpaces("other", "/mem")).toBe(1);
+  });
+
+  it("a save keeps the byte order mark, and finds mixed line ends", () => {
+    expect(keepBom("\uFEFFa", "b")).toBe("\uFEFFb");
+    expect(keepBom("a", "b")).toBe("b");
+    expect(["a\r\nb\n", "a\rb", "a\r\nb\r\n", "a\nb"].map(mixedLineEnds)).toEqual([true, true, false, false]);
+  });
+
+  it("asks again when the file changes while the question is open", async () => {
+    disk = "agent 1";
+    const saved = saveChecked("/w/a.txt", null, "base", "mine");
+    await flush();
+    disk = "agent 2";
+    button("Overwrite").click();
+    await flush();
+    expect(disk).toBe("agent 2");
+    button("Cancel").click();
+    expect(await saved).toBe(false);
+    expect(disk).toBe("agent 2");
   });
 
   it("tells a missing file from a connection error", () => {

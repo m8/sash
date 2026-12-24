@@ -244,8 +244,10 @@ pub(crate) async fn repo_stage(
 cd "$1" || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -- "$top"
 if [ -n "$2" ]; then
-  git add -- "$2"
+  git --literal-pathspecs add -- "$2" # literal: "[id].tsx" is one file, not a pattern
 else
+  # `git add` marks a conflict as solved, also with the conflict markers still in the file.
+  [ -z "$(git ls-files -u | head -n 1)" ] || { echo "Some files have merge conflicts. Solve and stage them one by one" >&2; exit 1; }
   git add -u # tracked files only: a new file is staged by its own row
 fi
 "#
@@ -254,7 +256,7 @@ fi
 cd "$1" || exit 1
 top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -- "$top"
 if [ -n "$2" ]; then
-  git reset -q HEAD -- "$2" 2>/dev/null || git rm --cached -q -- "$2"
+  git --literal-pathspecs reset -q HEAD -- "$2" 2>/dev/null || git --literal-pathspecs rm --cached -q -- "$2"
 else
   git reset -q HEAD
 fi
@@ -283,7 +285,8 @@ cd -- "$1" || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 if command -v jj >/dev/null 2>&1 && jj root >/dev/null 2>&1; then
   if [ -n "$2" ]; then
-    jj --no-pager restore -- "$2"
+    # Quoted: jj reads a bare name such as "all()" as an expression.
+    jj --no-pager restore -- "file:\"$(printf '%s' "$2" | sed 's/[\\"]/\\&/g')\""
   else
     jj --no-pager restore
   fi
@@ -292,9 +295,9 @@ else
   top=$(git rev-parse --show-toplevel 2>/dev/null) && cd -- "$top"
   if [ -n "$2" ]; then
     if [ "$3" = "1" ]; then
-      git clean -fd -- "$2"
+      git --literal-pathspecs clean -fd -- "$2"
     else
-      git checkout -- "$2"
+      git --literal-pathspecs checkout -- "$2"
     fi
   else
     git checkout -- .
@@ -363,16 +366,21 @@ if command -v jj >/dev/null 2>&1 && jj root >/dev/null 2>&1; then
   echo "Committing single lines works only in a git repository; this one uses jj" >&2; exit 1
 fi
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "Not in a git repository" >&2; exit 1; }
-file=$(git ls-files --full-name -- "./$2")
+file=$(git --literal-pathspecs ls-files --full-name -- "./$2")
 [ -n "$file" ] || { echo "This file is not in the repository yet" >&2; exit 1; }
 cd -- "$top" || exit 1
 git diff --cached --quiet || { echo "Other changes are already staged. Commit or unstage them first" >&2; exit 1; }
+[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || { echo "A merge is open. Commit all of it" >&2; exit 1; }
 tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 # Keep the header and the hunks whose new lines touch the selection (a pure deletion sits between two lines).
-git diff -U0 --no-color --no-ext-diff -- "$file" | awk -v a="$3" -v b="$4" '
+# Without the hunks left out, the ones after them start earlier or later by `off` lines.
+git --literal-pathspecs diff -U0 --no-color --no-ext-diff -- "$file" | awk -v a="$3" -v b="$4" '
   /^@@/ { split($3, p, ","); lo = substr(p[1], 2) + 0; n = (p[2] == "" ? 1 : p[2] + 0)
-          hi = (n == 0 ? lo + 1 : lo + n - 1); keep = (lo <= b && hi >= a) }
+          hi = (n == 0 ? lo + 1 : lo + n - 1); keep = (lo <= b && hi >= a)
+          split($2, q, ","); m = (q[2] == "" ? 1 : q[2] + 0)
+          if (!keep) off += n - m
+          else { print "@@ " $2 " +" (lo - off) "," n " @@"; next } }
   /^@@/ || started { started = 1; if (keep) print; next }
   { print }' > "$tmp"
 grep -q '^@@' "$tmp" || { echo "No change on these lines" >&2; exit 1; }
@@ -424,7 +432,8 @@ else
     [ -n "$remote" ] || { echo "This repository has no remote" >&2; exit 1; }
     git push -u "$remote" HEAD 2>&1
   else
-    git pull --ff-only
+    # As `git pull --ff-only`, which would overwrite an ignored file such as .env without a word.
+    git fetch && git merge --ff-only --no-overwrite-ignore '@{u}'
   fi
 fi
 "#;
@@ -545,7 +554,7 @@ git for-each-ref --sort=-committerdate --format='%(HEAD)%09%(refname)' refs/head
     }).await
 }
 
-/// Changes the branch with `git switch`, which refuses when it would overwrite uncommitted work.
+/// Changes the branch with `git switch`, which refuses when it would overwrite uncommitted work or an ignored file.
 #[tauri::command]
 pub(crate) async fn repo_switch(
     cwd: String,
@@ -558,7 +567,7 @@ pub(crate) async fn repo_switch(
         let script = r#"
 cd -- "$1" || exit 1
 export GIT_TERMINAL_PROMPT=0
-if [ "$3" = "1" ]; then git switch -c "$2"; else git switch "$2"; fi
+if [ "$3" = "1" ]; then git switch -c "$2"; else git switch --no-overwrite-ignore "$2"; fi
 "#;
         run_shell_at(&cwd, machine.as_deref(), script, &[&branch, if create { "1" } else { "0" }]).map(|_| ())
     }).await
@@ -884,9 +893,15 @@ if [ "$wt_real" = "$main_dir" ]; then
   exit 1
 fi
 if [ "$force" != "1" ]; then
-  dirty=$(git -C "$wt" status --porcelain 2>/dev/null)
-  if [ -n "$dirty" ]; then
-    printf 'Worktree has uncommitted changes\n' >&2
+  lost=$(git -C "$wt" -c core.fsmonitor=false status --porcelain --ignored | awk '
+    /^!!/ { ign++; next } { dirty++ }
+    END { if (dirty) print dirty " uncommitted"; if (ign) print ign " ignored (such as results or .env)" }')
+  if [ -z "$(git -C "$wt" branch --show-current)" ] && [ -z "$(git for-each-ref --contains "$(git -C "$wt" rev-parse HEAD)" | head -n 1)" ]; then
+    lost="$lost
+commits that are on no branch"
+  fi
+  if [ -n "$lost" ]; then
+    printf 'Would be lost:\n%s\n' "$lost" >&2
     exit 1
   fi
 fi

@@ -631,12 +631,26 @@ return out as text"#
     }).await
 }
 
+#[derive(Serialize)]
+pub(crate) struct UploadResult {
+    pub(crate) uploaded: Vec<String>,
+    /// Names that are already there. Then nothing was copied: ask, and call again with `overwrite`.
+    pub(crate) existing: Vec<String>,
+}
+
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+}
+
+/// Copies local files and folders into a folder of this computer or of a machine.
 #[tauri::command]
 pub(crate) async fn file_upload(
     local_paths: Vec<String>,
     dest_dir: String,
+    overwrite: bool,
     machine: Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<UploadResult, String> {
     blocking(move || {
         if local_paths.is_empty() {
             return Err("no local files specified to upload".into());
@@ -667,6 +681,9 @@ pub(crate) async fn file_upload(
                 .filter(|s| !s.is_empty() && *s != "." && *s != "..")
                 .ok_or_else(|| format!("invalid source filename: {}", src.display()))?
                 .to_string();
+            if sources.iter().any(|(_, b, _)| *b == base) {
+                return Err(format!("two of the files are named {base}"));
+            }
             sources.push((src, base, meta.is_dir()));
         }
         if sources.is_empty() {
@@ -684,14 +701,28 @@ pub(crate) async fn file_upload(
                 return Err(format!("{} is not a directory", target_dir.display()));
             }
             let target_canon = std::fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
+            if !overwrite {
+                let existing: Vec<String> = sources
+                    .iter()
+                    .filter(|(src, base, _)| {
+                        let dst = target_dir.join(base);
+                        std::fs::symlink_metadata(&dst).is_ok() && !same_file(src, &dst)
+                    })
+                    .map(|(_, base, _)| base.clone())
+                    .collect();
+                if !existing.is_empty() {
+                    return Ok(UploadResult { uploaded: vec![], existing });
+                }
+            }
             let mut uploaded = Vec::with_capacity(sources.len());
             for (src, base, is_dir) in &sources {
                 let dst = target_dir.join(base);
+                // Also through a symlink or a hard link: a copy onto itself would empty the file.
+                if same_file(src, &dst) {
+                    uploaded.push(dst.to_string_lossy().into_owned());
+                    continue;
+                }
                 if let Ok(src_canon) = std::fs::canonicalize(src) {
-                    if src_canon == target_canon.join(base) {
-                        uploaded.push(dst.to_string_lossy().into_owned());
-                        continue;
-                    }
                     if *is_dir && target_canon.starts_with(&src_canon) {
                         return Err(format!("cannot copy folder {} into itself", src.display()));
                     }
@@ -706,12 +737,16 @@ pub(crate) async fn file_upload(
                         return Err(format!("failed to copy directory {}", src.display()));
                     }
                 } else {
-                    std::fs::copy(src, &dst)
-                        .map_err(|e| format!("copy failed ({} -> {}): {e}", src.display(), dst.display()))?;
+                    // Beside the target and then renamed: a failed copy leaves the old file whole.
+                    let part = target_dir.join(format!(".{base}.{}.part", std::process::id()));
+                    std::fs::copy(src, &part).and_then(|_| std::fs::rename(&part, &dst)).map_err(|e| {
+                        let _ = std::fs::remove_file(&part);
+                        format!("copy failed ({} -> {}): {e}", src.display(), dst.display())
+                    })?;
                 }
                 uploaded.push(dst.to_string_lossy().into_owned());
             }
-            return Ok(uploaded);
+            return Ok(UploadResult { uploaded, existing: vec![] });
         }
 
         let m_name = remote.unwrap();
@@ -726,6 +761,16 @@ pub(crate) async fn file_upload(
         .to_string();
         if remote_dir.is_empty() {
             return Err(format!("failed to resolve remote directory {dest_clean}"));
+        }
+
+        if !overwrite {
+            let names: Vec<&str> = sources.iter().map(|(_, base, _)| base.as_str()).collect();
+            let script = r#"cd -- "$1" || exit 1; shift; for n; do if [ -e "$n" ] || [ -L "$n" ]; then printf '%s\n' "$n"; fi; done"#;
+            let found = run_shell_at(&remote_dir, Some(m_name), script, &names)?;
+            let existing: Vec<String> = found.lines().map(String::from).collect();
+            if !existing.is_empty() {
+                return Ok(UploadResult { uploaded: vec![], existing });
+            }
         }
 
         let join_remote = |base: &str| -> String {
@@ -759,7 +804,8 @@ pub(crate) async fn file_upload(
             scp_args.push(remote_spec);
             if let Ok(o) = program("scp").args(&scp_args).stdin(Stdio::null()).output() {
                 if o.status.success() {
-                    return Ok(sources.iter().map(|(_, base, _)| join_remote(base)).collect());
+                    let uploaded = sources.iter().map(|(_, base, _)| join_remote(base)).collect();
+                    return Ok(UploadResult { uploaded, existing: vec![] });
                 }
             }
         }
@@ -820,6 +866,6 @@ pub(crate) async fn file_upload(
             }
             uploaded.push(join_remote(base));
         }
-        Ok(uploaded)
+        Ok(UploadResult { uploaded, existing: vec![] })
     }).await
 }

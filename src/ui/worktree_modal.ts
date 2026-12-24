@@ -96,12 +96,12 @@ export function openWorktreeModal(space: SpaceModel, opts: WorktreeModalOpts) {
               await loadList();
             } catch (err) {
               const msg = String(err);
-              if (msg.toLowerCase().includes("uncommitted")) {
+              if (msg.includes("Would be lost:")) {
                 const ok = await confirmDialog({
-                  title: "Uncommitted Changes",
-                  message: `Force-remove worktree "${label}"?`,
-                  detail: `Uncommitted files inside ${wt.path} will be lost.`,
-                  confirmLabel: "Force Remove",
+                  title: "Remove Worktree",
+                  message: `Remove worktree "${label}" and what is only there?`,
+                  detail: `${wt.path}\n${msg.slice(msg.indexOf("Would be lost:"))}`,
+                  confirmLabel: "Remove",
                   danger: true,
                 });
                 if (ok) {

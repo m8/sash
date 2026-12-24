@@ -59,6 +59,40 @@ beforeEach(() => {
 });
 
 describe("Source Control", () => {
+  // Regression: the rows of repository A stayed while B was chosen, and Discard then ran in B.
+  it("shows no rows of the last repository after a change, and the question names the repository", async () => {
+    await start("vcs");
+    const two = [
+      { path: `${root}/a`, rel: "a", name: "a", branch: "main", is_jj: false, dirty_count: 1 },
+      { path: `${root}/b`, rel: "b", name: "b", branch: "main", is_jj: false, dirty_count: 0 },
+    ];
+    const old = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd, args = {}) => {
+      if (cmd === "repo_discover") return two;
+      if (cmd === "repo_status" && args.cwd === two[1].path) throw "timed out";
+      return old(cmd, args);
+    });
+    try {
+      explorer.el.remove();
+      document.body.innerHTML = "";
+      explorer = createExplorer({ onOpenFile: vi.fn(), onOpenDiff } as never);
+      document.body.append(explorer.el);
+      explorer.render();
+      await later(20);
+      expect(names()).toEqual(["a.py"]);
+      explorer.el.querySelector<HTMLElement>('[title^="Discard all"]')!.click();
+      expect(question()).toBe('Discard the changes to "a.py" in a?');
+      button("Cancel").click();
+      const row = [...explorer.el.querySelectorAll<HTMLElement>(".vcs-repo-row")].find((r) => r.querySelector(".vcs-repo-name")!.textContent === "b")!;
+      row.click();
+      expect(names()).toEqual([]);
+      await later(20);
+      expect(names()).toEqual([]);
+    } finally {
+      invokeMock.mockImplementation(old);
+    }
+  });
+
   it("shows a file that an agent changed, and keeps the message field and its text", async () => {
     await start("vcs");
     const box = explorer.el.querySelector<HTMLTextAreaElement>(".vcs-commit-input")!;

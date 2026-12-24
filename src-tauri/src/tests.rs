@@ -831,13 +831,14 @@ fn file_upload_copies_files_and_dirs_and_rejects_invalid_paths() {
 
     tauri::async_runtime::block_on(async {
         // Empty list rejected
-        assert!(file_upload(vec![], dst_root.to_string_lossy().into_owned(), None)
+        assert!(file_upload(vec![], dst_root.to_string_lossy().into_owned(), false, None)
             .await
             .is_err());
         // Nonexistent source rejected
         assert!(file_upload(
             vec![src_root.join("missing.bin").to_string_lossy().into_owned()],
             dst_root.to_string_lossy().into_owned(),
+            false,
             None
         )
         .await
@@ -850,11 +851,12 @@ fn file_upload_copies_files_and_dirs_and_rejects_invalid_paths() {
                 sub_dir.to_string_lossy().into_owned(),
             ],
             dst_root.to_string_lossy().into_owned(),
+            false,
             None,
         )
         .await
         .expect("upload file and dir");
-        assert_eq!(uploaded.len(), 2);
+        assert_eq!(uploaded.uploaded.len(), 2);
         assert_eq!(std::fs::read(dst_root.join("notes.txt")).unwrap(), b"hello upload");
         assert_eq!(
             std::fs::read(dst_root.join("bundle/kernel.cu")).unwrap(),
@@ -865,6 +867,7 @@ fn file_upload_copies_files_and_dirs_and_rejects_invalid_paths() {
         assert!(file_upload(
             vec![src_root.to_string_lossy().into_owned()],
             sub_dir.to_string_lossy().into_owned(),
+            false,
             None
         )
         .await
@@ -993,7 +996,7 @@ git commit -q -m 'init'
         let err = repo_worktree_remove(cwd.clone(), added.clone(), false, None)
             .await
             .unwrap_err();
-        assert!(err.contains("uncommitted"));
+        assert!(err.contains("Would be lost:\n1 uncommitted"), "{err}");
 
         repo_worktree_remove(cwd.clone(), added, true, None)
             .await
@@ -1214,5 +1217,120 @@ fn latex_index_reads_the_whole_paper_from_a_subfolder() {
     assert!(bib.contains("@book{one") && bib.contains("\n@book{two"), "{bib}");
     run_shell_at(&dir.to_string_lossy(), None, "cd -- \"$1\" && git init -q", &[]).unwrap();
     assert_eq!(check().0[0], "fig:a paper/main.tex"); // the repository
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn git_dir(name: &str, script: &str) -> (PathBuf, String) {
+    let dir = make_temp_dir(name);
+    let cwd = dir.to_string_lossy().into_owned();
+    let start = "cd -- \"$1\" || exit 1\ngit init -q -b main\ngit config user.email t@sash.local\ngit config user.name T\n";
+    run_shell_at(&cwd, None, &format!("{start}{script}"), &[]).expect("init");
+    (dir, cwd)
+}
+
+// Regression: git read "[id].tsx" as a pattern, so discard also deleted and reverted i.tsx and d.tsx.
+#[test]
+fn discard_and_stage_take_a_name_with_brackets_literally() {
+    let (dir, cwd) = git_dir("literal", "echo a > '[id].t'; echo a > i.t; git add .; git commit -qm x; echo b > '[id].t'; echo b > i.t; echo n > '[xy].n'; echo n > x.n; echo n > '*.n'\n");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    tauri::async_runtime::block_on(async {
+        for (f, new) in [("[id].t", false), ("[xy].n", true), ("*.n", true)] {
+            repo_discard(cwd.clone(), Some(f.into()), new, None).await.unwrap();
+        }
+        assert_eq!((read("[id].t").as_str(), read("i.t").as_str()), ("a\n", "b\n"));
+        assert_eq!((read("[xy].n").as_str(), read("*.n").as_str(), read("x.n").as_str()), ("", "", "n\n"));
+        std::fs::write(dir.join("[id].t"), "c\n").unwrap();
+        repo_stage(cwd.clone(), Some("[id].t".into()), true, None).await.unwrap();
+        let staged = || run_shell_at(&cwd, None, "cd -- \"$1\" && git diff --cached --name-only", &[]).unwrap();
+        assert_eq!(staged().trim(), "[id].t");
+        repo_stage(cwd.clone(), Some("[id].t".into()), false, None).await.unwrap();
+        assert_eq!(staged().trim(), "");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: with an earlier change left out, the committed line landed three lines too low.
+#[test]
+fn commit_lines_after_a_change_that_stays_out() {
+    let (dir, cwd) = git_dir("lines2", "seq 12 > f; git add f; git commit -qm x; { echo A; echo B; echo C; seq 10; echo NEW; echo 11; echo 12; } > f\n");
+    tauri::async_runtime::block_on(repo_commit_lines(cwd.clone(), "f".into(), 14, 14, "m".into(), false, None)).unwrap();
+    let got = run_shell_at(&cwd, None, "cd -- \"$1\" && git show HEAD:f | tr '\\n' ' '", &[]).unwrap();
+    assert_eq!(got.trim(), "1 2 3 4 5 6 7 8 9 10 NEW 11 12");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: a branch or a pull that tracks .env replaced the user's own ignored .env.
+#[test]
+fn switch_and_pull_keep_an_ignored_file() {
+    let (dir, cwd) = git_dir("ignored", "mkdir r && cd r && git init -q -b main && git config user.email t@s && git config user.name T && echo .env > .gitignore && git add . && git commit -qm x && git clone -q . ../c && git switch -qc other && echo theirs > .env && git add -f .env && git commit -qm env && git switch -q main && echo mine > .env && cd ../c && echo mine > .env && cd ../r && mv .env ../keep && git merge -q other && cd .. && git -C c fetch -q\n");
+    let c = format!("{cwd}/c");
+    let env = || std::fs::read_to_string(dir.join("c/.env")).unwrap();
+    tauri::async_runtime::block_on(async {
+        assert!(repo_sync(c.clone(), "pull".into(), None).await.is_err());
+        assert_eq!(env(), "mine\n");
+        run_shell_at(&c, None, "cd -- \"$1\" && git branch -q other origin/other", &[]).unwrap();
+        assert!(repo_switch(c.clone(), "other".into(), false, None).await.is_err());
+        assert_eq!(env(), "mine\n");
+        std::fs::remove_file(dir.join("c/.env")).unwrap();
+        repo_sync(c.clone(), "pull".into(), None).await.unwrap();
+        assert_eq!(env(), "theirs\n");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stage_all_refuses_merge_conflicts() {
+    let (dir, cwd) = git_dir("conflict", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true\n");
+    tauri::async_runtime::block_on(async {
+        assert!(repo_stage(cwd.clone(), None, true, None).await.unwrap_err().contains("merge conflicts"));
+        repo_stage(cwd.clone(), Some("f".into()), true, None).await.unwrap(); // the user's own choice
+        assert!(repo_commit_lines(cwd.clone(), "f".into(), 1, 9, "m".into(), false, None).await.is_err());
+        assert!(dir.join(".git/MERGE_HEAD").exists());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn worktree_remove_names_ignored_files_and_loose_commits() {
+    let (dir, cwd) = git_dir("wtlost", "echo res > .gitignore; git add .; git commit -qm x; git worktree add -q --detach w; cd w; echo 1 > res; git commit -q --allow-empty -m loose\n");
+    let w = format!("{cwd}/w");
+    tauri::async_runtime::block_on(async {
+        let err = repo_worktree_remove(cwd.clone(), w.clone(), false, None).await.unwrap_err();
+        assert!(err.contains("1 ignored") && err.contains("no branch"), "{err}");
+        assert!(dir.join("w/res").exists());
+        std::fs::remove_file(dir.join("w/res")).unwrap();
+        run_shell_at(&w, None, "cd -- \"$1\" && git switch -qc kept", &[]).unwrap();
+        repo_worktree_remove(cwd.clone(), w.clone(), false, None).await.unwrap(); // nothing is lost: the branch stays
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: a copy replaced files without a question, and a copy onto a link to itself emptied the file.
+#[test]
+fn upload_reports_existing_files_and_never_empties_the_source() {
+    let dir = make_temp_dir("upexist");
+    let (src, dst) = (dir.join("s"), dir.join("d"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    for f in ["a", "soft", "hard"] {
+        std::fs::write(src.join(f), "new").unwrap();
+    }
+    std::fs::write(dst.join("a"), "old").unwrap();
+    std::os::unix::fs::symlink(src.join("soft"), dst.join("soft")).unwrap();
+    std::fs::hard_link(src.join("hard"), dst.join("hard")).unwrap();
+    let up = |names: &[&str], overwrite: bool| {
+        let paths = names.iter().map(|n| src.join(n).to_string_lossy().into_owned()).collect();
+        tauri::async_runtime::block_on(file_upload(paths, dst.to_string_lossy().into_owned(), overwrite, None))
+    };
+    let first = up(&["a", "soft", "hard"], false).unwrap();
+    assert_eq!((first.uploaded.len(), first.existing), (0, vec!["a".to_string()]));
+    assert_eq!(std::fs::read_to_string(dst.join("a")).unwrap(), "old");
+    assert_eq!(up(&["a", "soft", "hard"], true).unwrap().uploaded.len(), 3);
+    assert_eq!(std::fs::read_to_string(dst.join("a")).unwrap(), "new");
+    for f in ["soft", "hard"] {
+        assert_eq!(std::fs::read_to_string(src.join(f)).unwrap(), "new", "{f}");
+    }
+    assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 3); // no .part left
+    assert!(up(&["a", "a"], true).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
