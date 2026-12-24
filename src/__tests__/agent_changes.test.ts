@@ -6,13 +6,18 @@ let files: F[] = [];
 let repos: unknown[] = [];
 let entries: string[] = [];
 const calls: string[] = [];
+const removed: unknown[] = [];
+let rmError = "/home/dev/x: Permission denied (os error 13)";
 const invokeMock = vi.fn(async (cmd: string, args: Record<string, unknown> = {}): Promise<unknown> => {
   calls.push(cmd);
   if (cmd === "repo_status") return { branch: repos.length ? "main" : "", ahead: 0, behind: 0, is_jj: false, files: files.map((f) => ({ ...f })) };
   if (cmd === "repo_discover") return repos;
   if (cmd === "list_dir") return entries;
   if (cmd === "list_dirs") return (args.paths as string[]).map(() => []);
-  if (cmd === "file_delete") throw "/home/dev/x: Permission denied (os error 13)";
+  if (cmd === "fs_rm") {
+    removed.push(args.deleteForever);
+    if (!args.deleteForever) throw rmError;
+  }
   return [];
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: Record<string, unknown>) => invokeMock(c, a), Channel: class {} }));
@@ -91,6 +96,28 @@ describe("Source Control", () => {
     } finally {
       invokeMock.mockImplementation(old);
     }
+  });
+
+  it("discards edits to the stash and new files to the trash", async () => {
+    files = [M("a.py"), M("b.py"), { path: "new.py", status: "U", staged: false }];
+    await start("vcs");
+    const sent = () => invokeMock.mock.calls.filter((c) => c[0] === "repo_discard").map((c) => c[1]);
+    const from = sent().length;
+    const discard = async (name: string, says: string) => {
+      const icon = [...explorer.el.querySelectorAll<HTMLElement>('[title="Discard changes"]')].find((b) => b.parentElement!.closest("[title]")?.textContent?.includes(name) || b.closest(".vcs-row, .vcs-file-row, .tree-row")?.textContent?.includes(name))!;
+      expect(icon, name).toBeTruthy();
+      icon.click();
+      expect(document.querySelector(".dialog-detail")?.textContent).toContain(says);
+      button("Discard").click();
+      await later();
+    };
+    await discard("a.py", "kept in git stash");
+    [...explorer.el.querySelectorAll<HTMLElement>(".vcs-sec-head")].find((x) => /new files/i.test(x.textContent!))!.click();
+    await discard("new.py", 'Moves the new file "new.py" to the trash');
+    expect(sent().slice(from)).toMatchObject([
+      { paths: ["a.py"], untracked: false, deleteForever: false },
+      { paths: ["new.py"], untracked: true, deleteForever: false },
+    ]);
   });
 
   it("shows a file that an agent changed, and keeps the message field and its text", async () => {
@@ -235,12 +262,35 @@ describe("Files", () => {
     expect(row).toBeTruthy();
     row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === "Delete")!.click();
-    button("Delete").click();
+    button("Move to Trash").click();
     await later();
     const toast = document.querySelector<HTMLElement>(".toast-item")!;
     expect(toast.textContent).toContain("Permission denied");
     toast.click(); // an error waits for a click
     expect(toast.isConnected).toBe(false);
+  });
+
+  it("deletes for good only after a second question, when there is no trash", async () => {
+    await start("files");
+    const ask = async () => {
+      explorer.el.querySelector<HTMLElement>(".tree-row")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === "Delete")!.click();
+      button("Move to Trash").click();
+      await later();
+    };
+    const usual = rmError;
+    rmError = "Cannot move to the trash: disk full";
+    removed.length = 0;
+    await ask();
+    expect(question()).toContain("Permanently delete");
+    button("Cancel").click();
+    await later();
+    expect(removed).toEqual([false]);
+    await ask();
+    button("Delete Permanently").click();
+    await later();
+    expect(removed).toEqual([false, false, true]);
+    rmError = usual;
   });
 
   it("Search does not take the keyboard when another View has it open", async () => {

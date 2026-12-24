@@ -4,6 +4,7 @@ mod shell;
 mod pty;
 mod hc;
 mod files;
+mod fs;
 mod vcs;
 mod search;
 mod clipboard;
@@ -17,6 +18,7 @@ use shell::*;
 use pty::*;
 use hc::*;
 use files::*;
+use fs::*;
 use vcs::*;
 use search::*;
 use clipboard::*;
@@ -121,15 +123,16 @@ pub fn run() {
             file_stat,
             file_read_b64,
             file_read_text,
-            file_write_text,
-            file_create,
-            temp_dir_create,
+            fs_write,
+            fs_mkdir,
+            fs_touch,
+            fs_mktemp,
             sandbox_available,
             sandbox_create,
             sandbox_remove,
             memory_sync,
-            file_delete,
-            file_rename,
+            fs_rm,
+            fs_mv,
             file_download,
             pick_local_paths,
             file_upload,

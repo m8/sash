@@ -1,6 +1,7 @@
 import { api, type GitWorktree } from "../api";
 import type { SpaceModel } from "../store";
 import { confirmDialog, showToast } from "./dialogs";
+import { trashOrAsk } from "./trash";
 import { escapeHtml } from "./html";
 import { uiIcon } from "./icons";
 import { h } from "./dom";
@@ -100,18 +101,25 @@ export function openWorktreeModal(space: SpaceModel, opts: WorktreeModalOpts) {
                 const ok = await confirmDialog({
                   title: "Remove Worktree",
                   message: `Remove worktree "${label}" and what is only there?`,
-                  detail: `${wt.path}\n${msg.slice(msg.indexOf("Would be lost:"))}`,
+                  detail: `${wt.path}\n${msg.slice(msg.indexOf("Would be lost:")).replace("Would be lost:", "Only there:")}\nThe folder goes to the trash. Commits do not.`,
                   confirmLabel: "Remove",
                   danger: true,
                 });
                 if (ok) {
                   try {
-                    await api.repoWorktreeRemove({
-                      cwd: space.cwd,
-                      worktreePath: wt.path,
-                      force: true,
-                      machine: space.machine,
-                    });
+                    let done = false;
+                    await trashOrAsk(
+                      async (deleteForever) => {
+                        await api.repoWorktreeRemove({ cwd: space.cwd, worktreePath: wt.path, force: true, deleteForever, machine: space.machine });
+                        done = true;
+                      },
+                      `Permanently delete the worktree "${label}" and everything in it?`,
+                      wt.path,
+                    );
+                    if (!done) {
+                      rmBtn.disabled = false;
+                      return;
+                    }
                     opts.onRemoveSpaceByPath?.(space.machine, wt.path);
                     showToast(`Removed worktree ${label}`);
                     await loadList();

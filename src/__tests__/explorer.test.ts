@@ -31,10 +31,10 @@ const invokeMock = vi.fn((cmd: string, args?: Record<string, unknown>) => {
   if (cmd === "repo_discover") {
     return Promise.resolve([]);
   }
-  if (cmd === "file_create") {
+  if (cmd === "fs_mkdir" || cmd === "fs_touch") {
     createdCalls.push({
       path: String(args?.path ?? ""),
-      isDir: Boolean(args?.isDir),
+      isDir: cmd === "fs_mkdir",
       machine: (args?.machine as string | null) ?? null,
     });
     return Promise.resolve(null);

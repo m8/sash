@@ -30,7 +30,7 @@ describe("New Space dialog", () => {
       if (!(p in tree)) throw missing(p);
       return tree[p];
     });
-    vi.spyOn(api, "fileCreate").mockImplementation(async (p: string) => {
+    vi.spyOn(api, "fsMkdir").mockImplementation(async (p: string) => {
       created.push(p);
       tree[p] = [];
       const parent = p.slice(0, p.lastIndexOf("/"));
@@ -87,7 +87,7 @@ describe("New Space dialog", () => {
   });
 
   it("Temporary folder makes one on the chosen machine and opens it", async () => {
-    const make = vi.spyOn(api, "tempDirCreate").mockResolvedValue("/tmp/tmp-a1B2c3");
+    const make = vi.spyOn(api, "fsMktemp").mockResolvedValue("/tmp/tmp-a1B2c3");
     const onSubmit = vi.fn();
     openSpaceModal({ homeDir: "/home/test", defaultMachine: "box", onSubmit });
     await flush();

@@ -87,7 +87,7 @@ describe("unsaved and changed files", () => {
       if (disk instanceof Error) throw disk;
       return disk;
     });
-    vi.spyOn(api, "fileWriteText").mockImplementation(async (_p, c) => {
+    vi.spyOn(api, "fsWrite").mockImplementation(async (_p, c) => {
       disk = c;
     });
   });
@@ -315,7 +315,7 @@ describe("unsaved and changed files", () => {
     type("typed");
     save.click();
     await flush();
-    expect(api.fileWriteText).not.toHaveBeenCalled();
+    expect(api.fsWrite).not.toHaveBeenCalled();
     inst.dispose();
   });
 

@@ -1,4 +1,4 @@
-//! File operations: list, read, write, create, delete, rename, upload and download.
+//! File operations: list, read, upload and download. What changes files goes through `fs`.
 
 use super::*;
 
@@ -235,197 +235,6 @@ pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Res
 }
 
 #[tauri::command]
-pub(crate) async fn file_write_text(
-    path: String,
-    content: String,
-    machine: Option<String>,
-) -> Result<(), String> {
-    blocking(move || {
-        if let Some(m) = machine.filter(|s| !s.is_empty()) {
-            let hc = find_hc();
-            if content.len() <= 8 * 1024 * 1024 {
-                if let Some(client) = GLOBAL_HC_CLIENT.get() {
-                    return client
-                        .rpc(
-                            &hc,
-                            GLOBAL_APP_HANDLE.get(),
-                            "file.write",
-                            serde_json::json!({
-                                "path": path,
-                                "on": m,
-                                "data": B64.encode(content.as_bytes()),
-                            }),
-                            Duration::from_secs(20),
-                        )
-                        .map(|_| ());
-                }
-            }
-            run_cmd_stdin(
-                &hc,
-                &["file".into(), "write".into(), "--on".into(), m, "--".into(), path],
-                content.as_bytes(),
-            )?;
-            Ok(())
-        } else {
-            let p = expand_local_path(&path);
-            write_user_file(&p, content.as_bytes())
-        }
-    }).await
-}
-
-/// Makes a new empty folder in the machine's temporary directory and returns its path.
-pub(crate) fn create_temp_dir(machine: Option<&str>) -> Result<String, String> {
-    let out = run_shell_at(
-        "/",
-        machine,
-        r#"cd -- "${TMPDIR:-/tmp}" && mktemp -d "$(pwd)/tmp-XXXXXX""#,
-        &[],
-    )?;
-    let path = out.trim();
-    if !path.starts_with('/') || path.contains('\n') {
-        return Err(format!("unexpected answer from mktemp: {path}"));
-    }
-    Ok(path.to_string())
-}
-
-#[tauri::command]
-pub(crate) async fn temp_dir_create(machine: Option<String>) -> Result<String, String> {
-    blocking(move || create_temp_dir(machine.as_deref())).await
-}
-
-#[tauri::command]
-pub(crate) async fn file_create(path: String, is_dir: bool, machine: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        if machine.as_deref().filter(|s| !s.is_empty()).is_none() {
-            let p = expand_local_path(&path);
-            if is_dir {
-                std::fs::create_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            } else {
-                if let Some(parent) = p.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&p)
-                    .map_err(|e| format!("{}: {e}", p.display()))?;
-            }
-            return Ok(());
-        }
-        // The path goes in as run_shell_at's cwd ($1), which expands a leading "~" on the remote side.
-        let script = if is_dir {
-            r#"mkdir -p -- "$1""#
-        } else {
-            r#"mkdir -p -- "$(dirname -- "$1")" && : >> "$1""#
-        };
-        run_shell_at(&path, machine.as_deref(), script, &[])?;
-        Ok(())
-    }).await
-}
-
-/// Deletes "$1" on a remote machine, but never the home folder or a folder above it, such as /home.
-/// `pwd -P` follows links in the path; a link itself is only removed as a link.
-pub(crate) const REMOTE_DELETE: &str = r#"if [ -d "$1" ] && [ ! -L "$1" ]; then
-  real=$(cd -- "$1" && pwd -P) || exit 1
-  home=$(cd -- "$HOME" && pwd -P) || exit 1
-  case "$home/" in "${real%/}/"*) echo "refusing to delete a folder that holds the home directory" >&2; exit 1 ;; esac
-fi
-rm -rf -- "$1""#;
-
-/// True for the home folder and every folder above it.
-pub(crate) fn holds_home(path: &std::path::Path, home: &std::path::Path) -> bool {
-    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    real(home).starts_with(real(path))
-}
-
-#[tauri::command]
-pub(crate) async fn file_delete(path: String, machine: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        let trimmed = path.trim().trim_end_matches('/');
-        let home = std::env::var("HOME").unwrap_or_default();
-        // "dir/." and "dir/.." name the folder itself or its parent, whatever the text looks like.
-        let last = trimmed.rsplit('/').next().unwrap_or("");
-        if trimmed.is_empty()
-            || trimmed == "/"
-            || trimmed == "~"
-            || last == "."
-            || last == ".."
-            || (!home.is_empty() && trimmed == home.trim_end_matches('/'))
-        {
-            return Err("refusing to delete root or home directory".into());
-        }
-        if machine.as_deref().filter(|s| !s.is_empty()).is_none() {
-            let p = expand_local_path(&path);
-            let meta = std::fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            if meta.is_dir() {
-                if home.is_empty() || holds_home(&p, std::path::Path::new(&home)) {
-                    return Err("refusing to delete a folder that holds the home directory".into());
-                }
-                std::fs::remove_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            } else {
-                std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            }
-            return Ok(());
-        }
-        run_shell_at(&path, machine.as_deref(), REMOTE_DELETE, &[])?;
-        Ok(())
-    }).await
-}
-
-#[tauri::command]
-pub(crate) async fn file_rename(from: String, to: String, machine: Option<String>) -> Result<(), String> {
-    blocking(move || {
-        if machine.as_deref().filter(|s| !s.is_empty()).is_none() {
-            let src = expand_local_path(&from);
-            let dst = expand_local_path(&to);
-            // rename(2) replaces an existing target without a word.
-            if std::fs::symlink_metadata(&dst).is_ok() {
-                return Err(format!("{} already exists", dst.display()));
-            }
-            std::fs::rename(&src, &dst)
-                .map_err(|e| format!("{} -> {}: {e}", src.display(), dst.display()))?;
-            return Ok(());
-        }
-        // `from` goes in as run_shell_at's cwd ($1), which expands a leading "~"; `to` is expanded here.
-        let script = r#"to="$2"; case "$to" in "~/"*) to="$HOME/${to#"~/"}" ;; esac
-if [ -e "$to" ] || [ -L "$to" ]; then printf '%s already exists\n' "$to" >&2; exit 1; fi
-mv -- "$1" "$to""#;
-        run_shell_at(&from, machine.as_deref(), script, &[&to])?;
-        Ok(())
-    }).await
-}
-
-pub(crate) fn unique_download_path(dir: &std::path::Path, raw_name: &str) -> Result<PathBuf, String> {
-    let base = std::path::Path::new(raw_name)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
-        .ok_or_else(|| "invalid file name".to_string())?;
-
-    let first = dir.join(base);
-    if !first.exists() && first.symlink_metadata().is_err() {
-        return Ok(first);
-    }
-
-    let (stem, ext) = match base.rfind('.') {
-        Some(idx) if idx > 0 => (&base[..idx], Some(&base[idx..])),
-        _ => (base, None),
-    };
-    for i in 1..=9999u32 {
-        let candidate_name = match ext {
-            Some(e) => format!("{stem} ({i}){e}"),
-            None => format!("{stem} ({i})"),
-        };
-        let cand = dir.join(&candidate_name);
-        if !cand.exists() && cand.symlink_metadata().is_err() {
-            return Ok(cand);
-        }
-    }
-    Err("could not allocate unique download filename".into())
-}
-
-#[tauri::command]
 pub(crate) async fn file_download(
     path: String,
     machine: Option<String>,
@@ -447,31 +256,14 @@ pub(crate) async fn file_download(
             return Err(format!("{} is not a directory", target_dir.display()));
         }
 
-        let dst_path = unique_download_path(&target_dir, src_trimmed)?;
+        let name = src_trimmed.rsplit('/').next().unwrap_or(src_trimmed);
+        // Downloaded into a folder of our own and then moved: a failure removes nothing else.
+        let part = Part::new(&target_dir)?;
+        let done = |item: PathBuf, name: &str| Ok(part.place(&item, &target_dir, name)?.to_string_lossy().into_owned());
 
-        // Local Space: copy directly into destination folder
         let remote = machine.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if remote.is_none() {
-            let src = expand_local_path(src_trimmed);
-            let meta = std::fs::metadata(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-            if meta.is_dir() {
-                let status = program("cp")
-                    .args([
-                        "-rp",
-                        "--",
-                        &src.to_string_lossy(),
-                        &dst_path.to_string_lossy(),
-                    ])
-                    .status()
-                    .map_err(|e| format!("cp failed: {e}"))?;
-                if !status.success() {
-                    return Err("failed to copy directory".into());
-                }
-            } else {
-                std::fs::copy(&src, &dst_path)
-                    .map_err(|e| format!("copy failed ({} -> {}): {e}", src.display(), dst_path.display()))?;
-            }
-            return Ok(dst_path.to_string_lossy().into_owned());
+            return done(cp(&expand_local_path(src_trimmed), &part.path(""), false)?, name);
         }
 
         let m_name = remote.unwrap();
@@ -494,16 +286,14 @@ pub(crate) async fn file_download(
                     "ServerAliveCountMax=2",
                     "--",
                     &remote_spec,
-                    &dst_path.to_string_lossy(),
+                    &part.path(name).to_string_lossy(),
                 ])
                 .output();
             if let Ok(o) = out {
-                if o.status.success() && (dst_path.exists() || dst_path.symlink_metadata().is_ok()) {
-                    return Ok(dst_path.to_string_lossy().into_owned());
+                if o.status.success() && part.path(name).symlink_metadata().is_ok() {
+                    return done(part.path(name), name);
                 }
             }
-            let _ = std::fs::remove_file(&dst_path);
-            let _ = std::fs::remove_dir_all(&dst_path);
         }
 
         // Fallback path (works for --via machines too): stream via `hc exec --on <machine>`
@@ -522,22 +312,12 @@ pub(crate) async fn file_download(
             "missing" => return Err(format!("{m_name}:{src_trimmed} not found")),
             "dir" => {
                 let tar_bytes = remote_bytes(r#"tar -czf - -C "$(dirname -- "$1")" -- "$(basename -- "$1")" 2>/dev/null"#)?;
-                let tar_name = format!("{}.tar.gz", dst_path.file_name().unwrap().to_string_lossy());
-                let tar_dst = unique_download_path(&target_dir, &tar_name)?;
-                std::fs::write(&tar_dst, &tar_bytes)
-                    .map_err(|e| format!("write {}: {e}", tar_dst.display()))?;
-                return Ok(tar_dst.to_string_lossy().into_owned());
+                done(part.write("folder.tar.gz", &tar_bytes)?, &format!("{name}.tar.gz"))
             }
             _ => {
                 let bytes = remote_bytes(r#"cat -- "$1""#)?;
-                let part = target_dir.join(format!(".sash-dl-{}.part", std::process::id()));
-                std::fs::write(&part, &bytes)
-                    .map_err(|e| format!("write {}: {e}", part.display()))?;
-                if let Err(e) = std::fs::rename(&part, &dst_path) {
-                    let _ = std::fs::remove_file(&part);
-                    return Err(format!("finalize {}: {e}", dst_path.display()));
-                }
-                return Ok(dst_path.to_string_lossy().into_owned());
+                let whole = Part::new(&target_dir)?; // scp may have left a cut file in the other one
+                done(whole.write("file", &bytes)?, name)
             }
         }
     }).await
@@ -654,11 +434,6 @@ pub(crate) struct UploadResult {
     pub(crate) existing: Vec<String>,
 }
 
-fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
-}
-
 /// Copies local files and folders into a folder of this computer or of a machine.
 #[tauri::command]
 pub(crate) async fn file_upload(
@@ -716,7 +491,6 @@ pub(crate) async fn file_upload(
             if !target_dir.is_dir() {
                 return Err(format!("{} is not a directory", target_dir.display()));
             }
-            let target_canon = std::fs::canonicalize(&target_dir).unwrap_or_else(|_| target_dir.clone());
             if !overwrite {
                 let existing: Vec<String> = sources
                     .iter()
@@ -731,36 +505,8 @@ pub(crate) async fn file_upload(
                 }
             }
             let mut uploaded = Vec::with_capacity(sources.len());
-            for (src, base, is_dir) in &sources {
-                let dst = target_dir.join(base);
-                // Also through a symlink or a hard link: a copy onto itself would empty the file.
-                if same_file(src, &dst) {
-                    uploaded.push(dst.to_string_lossy().into_owned());
-                    continue;
-                }
-                if let Ok(src_canon) = std::fs::canonicalize(src) {
-                    if *is_dir && target_canon.starts_with(&src_canon) {
-                        return Err(format!("cannot copy folder {} into itself", src.display()));
-                    }
-                }
-                if *is_dir {
-                    let target_slash = format!("{}/", target_dir.to_string_lossy().trim_end_matches('/'));
-                    let status = program("cp")
-                        .args(["-rp", "--", &src.to_string_lossy(), &target_slash])
-                        .status()
-                        .map_err(|e| format!("cp failed: {e}"))?;
-                    if !status.success() {
-                        return Err(format!("failed to copy directory {}", src.display()));
-                    }
-                } else {
-                    // Beside the target and then renamed: a failed copy leaves the old file whole.
-                    let part = target_dir.join(format!(".{base}.{}.part", std::process::id()));
-                    std::fs::copy(src, &part).and_then(|_| std::fs::rename(&part, &dst)).map_err(|e| {
-                        let _ = std::fs::remove_file(&part);
-                        format!("copy failed ({} -> {}): {e}", src.display(), dst.display())
-                    })?;
-                }
-                uploaded.push(dst.to_string_lossy().into_owned());
+            for (src, _, _) in &sources {
+                uploaded.push(cp(src, &target_dir, overwrite)?.to_string_lossy().into_owned());
             }
             return Ok(UploadResult { uploaded, existing: vec![] });
         }
@@ -863,22 +609,7 @@ pub(crate) async fn file_upload(
                 let bytes = std::fs::read(src)
                     .map_err(|e| format!("read {}: {e}", src.display()))?;
                 let remote_file = join_remote(base);
-                run_cmd_stdin(
-                    &hc,
-                    &[
-                        "exec".into(),
-                        "-i".into(),
-                        "--on".into(),
-                        m_name.to_string(),
-                        "--".into(),
-                        "sh".into(),
-                        "-c".into(),
-                        r#"cat > "$1""#.into(),
-                        "_".into(),
-                        remote_file.clone(),
-                    ],
-                    &bytes,
-                )?;
+                put(&bytes, &remote_file, Some(m_name))?;
             }
             uploaded.push(join_remote(base));
         }

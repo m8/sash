@@ -144,8 +144,11 @@ pub(crate) async fn blocking<T: Send + 'static>(
 }
 
 pub(crate) fn run_cmd_stdin(name: &str, args: &[String], input: &[u8]) -> Result<String, String> {
-    let mut child = program(name)
-        .args(args)
+    run_child(name, program(name).args(args), input)
+}
+
+fn run_child(name: &str, cmd: &mut Command, input: &[u8]) -> Result<String, String> {
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -175,6 +178,45 @@ pub(crate) fn run_cmd_stdin(name: &str, args: &[String], input: &[u8]) -> Result
         });
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs one program with its arguments, without a shell, from the home folder of this computer or of a
+/// machine. Give paths through `from_home`.
+pub(crate) fn run_at(argv: &[&str], input: Option<&[u8]>, machine: Option<&str>) -> Result<String, String> {
+    let timeout = Duration::from_secs(45);
+    let words = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    if let Some(m) = machine.filter(|m| !m.is_empty()) {
+        let hc = find_hc();
+        if let (None, Some(client)) = (input, GLOBAL_HC_CLIENT.get()) {
+            let out = client.machine_exec(&hc, GLOBAL_APP_HANDLE.get(), m, words(argv), None, timeout)?;
+            return Ok(String::from_utf8_lossy(&out).into_owned());
+        }
+        let mut args = words(&["exec", "--timeout", "45", "--on", m]);
+        args.extend(input.map(|_| "-i".to_string()));
+        args.push("--".into());
+        args.extend(words(argv));
+        return run_cmd_stdin(&hc, &args, input.unwrap_or_default());
+    }
+    let mut cmd = program(argv[0]);
+    cmd.current_dir(get_home());
+    run_child(argv[0], cmd.args(&argv[1..]), input.unwrap_or_default())
+}
+
+/// "~/x" as "./x", because no shell expands the "~" for `run_at`.
+pub(crate) fn from_home(path: &str) -> String {
+    match path.strip_prefix('~') {
+        Some("") => ".".into(),
+        Some(rest) if rest.starts_with('/') => format!(".{rest}"),
+        _ => path.into(),
+    }
+}
+
+/// Runs git in a repository, without a shell.
+pub(crate) fn git(repo: &str, args: &[&str], machine: Option<&str>) -> Result<String, String> {
+    let repo = from_home(repo);
+    let mut argv = vec!["git", "-C", &repo];
+    argv.extend(args);
+    run_at(&argv, None, machine)
 }
 
 /// Prefixes a remote script so that a leading "~" in $1 becomes $HOME. The "~/" in the pattern

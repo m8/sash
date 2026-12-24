@@ -46,7 +46,7 @@ export default {
 };
 ```
 "#;
-            let _ = std::fs::write(&readme, sample);
+            let _ = write_file(&readme, sample.as_bytes());
         }
 
         let mut list = Vec::new();
@@ -132,61 +132,6 @@ pub(crate) async fn tmux_conf() -> Result<Option<String>, String> {
     }).await
 }
 
-/// Saves a user's file so that a crash or a full disk never leaves it cut short: writes a temporary
-/// file next to it, then renames. Keeps symlinks and permissions. Writes in place when a rename would
-/// change more than the content (hard links, another owner) or the folder is not writable.
-pub(crate) fn write_user_file(path: &std::path::Path, content: &[u8]) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // Follow symlinks, so that the link stays and its target is replaced.
-        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let old = std::fs::metadata(&target).ok();
-        // Must fail for a read-only file, as a direct write would.
-        if old.is_some() {
-            std::fs::OpenOptions::new().write(true).open(&target).map_err(fail)?;
-        }
-        let simple = old.as_ref().map(|m| m.is_file() && m.nlink() == 1).unwrap_or(false);
-        if let (true, Some(old), Some(dir), Some(name)) = (simple, old, target.parent(), target.file_name()) {
-            let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp = dir.join(format!(".{}.{}.{seq}.sash-tmp", name.to_string_lossy(), std::process::id()));
-            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-                let same_owner = f
-                    .metadata()
-                    .map(|m| m.uid() == old.uid() && m.gid() == old.gid())
-                    .unwrap_or(false);
-                if same_owner {
-                    let res = f
-                        .set_permissions(old.permissions())
-                        .and_then(|_| f.write_all(content))
-                        .and_then(|_| f.sync_all())
-                        .and_then(|_| std::fs::rename(&tmp, &target));
-                    if res.is_err() {
-                        let _ = std::fs::remove_file(&tmp);
-                    }
-                    return res.map_err(fail);
-                }
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
-    }
-    std::fs::write(path, content).map_err(fail)
-}
-
-pub(crate) fn atomic_write_file(path: &PathBuf, content: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
-    std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
-}
-
 /// A JSON file that cannot be read, such as keys.json after a typing mistake, is kept as `<name>.bad`
 /// before the app writes its own version over it.
 pub(crate) fn keep_broken_json(path: &std::path::Path) {
@@ -195,7 +140,7 @@ pub(crate) fn keep_broken_json(path: &std::path::Path) {
     }
     let Ok(old) = std::fs::read(path) else { return };
     if !old.is_empty() && serde_json::from_slice::<serde::de::IgnoredAny>(&old).is_err() {
-        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+        let _ = mv(path, &path.with_extension("json.bad"), true);
     }
 }
 

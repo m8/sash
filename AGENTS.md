@@ -9,7 +9,7 @@ Simplicity is the main feature. Keep one binary of about 9 MB and a small core. 
 - `src/main.ts` app shell and pane mounting; `src/store.ts` all state; `src/api.ts` one wrapper per Tauri command; `src/settings.ts` settings.
 - `src/panes/` terminal, editor and diff (Monaco, lazy), tab group, image, `helpers` (the agents that an agent started), `pane_tabs` (the one row of tabs of each pane: files, terminals, started agents); `src/ui/` sidebar, explorer, Ctrl+P, settings, shortcuts.
 - `src/extensions/sdk.ts` extension API; `builtins/` pdf, vim, quota, memory, tailscale.
-- `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (a Space that can change one folder, bubblewrap), `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
+- `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `fs` (`fs_rm`, `fs_mv`, `fs_write` and the rest that changes files), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (a Space that can change one folder, bubblewrap), `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
 
 Data flow: UI event → `store` mutation → `renderAll()`. Mounted terminals and editors are cached and moved, never rebuilt. A place in the layout (`LayoutLeaf`) holds one pane or several as tabs; `paneId` is the one in front.
 
@@ -38,6 +38,8 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 ## Security
 
 - User data goes to `sh -c` only as positional `"$1"`, `"$2"`, never in the script text.
+- Writing, moving and deleting go through `fs.rs`; a test checks it. `fs_rm` moves to the trash; `delete_forever` only after its own question.
+- Prefer plain programs (`run_at`, `git`) to shell scripts.
 - Validate argv with `validate_non_flag`, `validate_rev`, `validate_repo_rel_path`.
 - Escape data with `escapeHtml` before `innerHTML`.
 - Automatic git calls use `-c core.fsmonitor=false`: a folder's git settings must not run code.

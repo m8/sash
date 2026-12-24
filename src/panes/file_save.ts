@@ -38,7 +38,7 @@ export async function saveChecked(path: string, machine: string | null, base: st
     if (!ok) return false;
     known = disk;
   }
-  await api.fileWriteText(path, text, machine);
+  await api.fsWrite(path, text, machine);
   return true;
 }
 

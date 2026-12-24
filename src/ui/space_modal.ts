@@ -168,7 +168,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     const yes = h("button", "btn", { textContent: "Create folder" });
     yes.onclick = async () => {
       try {
-        await api.fileCreate(norm, true, machine);
+        await api.fsMkdir(norm, machine);
       } catch (err) {
         if (!closed) showError(`Could not create ${norm}: ${String(err)}`);
         return;
@@ -258,7 +258,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     }
     const full = joinPath(dir, name);
     try {
-      await api.fileCreate(full, true, machine);
+      await api.fsMkdir(full, machine);
     } catch (err) {
       if (!closed) showError(`Could not create ${full}: ${String(err)}`);
       return;
@@ -404,7 +404,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
     const on = machine;
     tempBtn.disabled = true;
     try {
-      const path = await api.tempDirCreate(on);
+      const path = await api.fsMktemp(on);
       if (closed) return;
       machine = on; // the folder exists there, whatever was selected meanwhile
       finish(path);

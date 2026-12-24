@@ -1,5 +1,6 @@
 import { prefetchText } from "../panes/text_prefetch";
 import { folderMissing } from "./space_modal";
+import { trashOrAsk } from "./trash";
 import {
   api,
   basename,
@@ -398,18 +399,22 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       async () => {
         const targetMachine = currentMachine;
         const targetPath = fullPath.replace(/\/+$/, "");
+        const name = basename(targetPath);
         const ok = await confirmDialog({
           title: "Delete",
-          message: isDir
-            ? `Permanently delete the folder "${basename(fullPath)}" and everything in it?`
-            : `Permanently delete "${basename(fullPath)}"?`,
+          message: isDir ? `Move the folder "${name}" and everything in it to the trash?` : `Move "${name}" to the trash?`,
           detail: targetPath,
-          confirmLabel: "Delete",
+          confirmLabel: "Move to Trash",
           danger: true,
         });
         if (!ok) return;
         try {
-          await api.fileDelete(targetPath, targetMachine);
+          const place = await trashOrAsk(
+            (forever) => api.fsRm(targetPath, targetMachine, forever),
+            isDir ? `Permanently delete the folder "${name}" and everything in it?` : `Permanently delete "${name}"?`,
+            targetPath,
+          );
+          if (place !== null) showToast(targetMachine ? `Moved "${name}" to ${place} on ${targetMachine}` : `Moved "${name}" to the trash`);
         } catch (err) {
           showToast(`Delete failed: ${errorText(err)}`, "error");
         }
@@ -818,7 +823,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           if (!raw) return renderFiles();
           const target = parentDir === "/" ? `/${raw}` : `${parentDir}/${raw}`;
           try {
-            await api.fileCreate(target, isDir, currentMachine);
+            await (isDir ? api.fsMkdir(target, currentMachine) : api.fsTouch(target, currentMachine));
             selectedPath = target;
             selectedIsDir = isDir;
             if (isDir) expanded.add(target);
@@ -894,7 +899,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
               // Its tabs follow the new name with a fresh viewer, so unsaved text is saved or dropped first.
               if (!(await guardUnsaved(store.docsUnder(machine, full), () => {}))) return renderFiles();
               try {
-                await api.fileRename(full, nextFull, machine);
+                await api.fsMv(full, nextFull, machine);
                 store.renameDocs(machine, full, nextFull);
                 selectedPath = nextFull;
                 selectedIsDir = isDir;
@@ -1481,22 +1486,29 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const discardFiles = async (all: RepoFile[]) => {
       const reqCwd = repoCwd;
       const reqMachine = currentMachine;
-      const fresh = all.filter((x) => x.status === "U").length;
+      const fresh = all.filter((x) => x.status === "U").map((x) => x.path);
+      const edited = all.filter((x) => x.status !== "U").map((x) => x.path);
+      const isJj = repoStatus.is_jj;
+      const files = (list: string[]) => (list.length > 1 ? `${list.length} new files` : `the new ${list[0].endsWith("/") ? "folder" : "file"} "${basename(list[0])}"`);
+      const back = isJj
+        ? "jj undo brings them back."
+        : [edited.length ? "The edits are kept in git stash." : "", fresh.length ? `Moves ${files(fresh)} to the trash.` : ""].filter(Boolean).join("\n");
       const ok = await confirmDialog({
         title: "Discard Changes",
         message: all.length > 1 ? `Discard the changes to ${all.length} files${inRepo()}?` : `Discard changes to "${basename(all[0].path)}"${inRepo()}?`,
-        detail:
-          all.length > 1
-            ? `${all.map((x) => x.path).slice(0, 8).join("\n")}${all.length > 8 ? "\n…" : ""}${fresh ? `\n${fresh} new file${fresh === 1 ? "" : "s"} will be deleted.` : ""}`
-            : fresh
-              ? `The new ${all[0].path.endsWith("/") ? "folder" : "file"} ${all[0].path} will be deleted.`
-              : all[0].path,
+        detail: `${all.map((x) => x.path).slice(0, 8).join("\n")}${all.length > 8 ? "\n…" : ""}\n${back}`,
         confirmLabel: "Discard",
         danger: true,
       });
       if (!ok) return;
       try {
-        for (const x of all) await api.repoDiscard(reqCwd, x.path, x.status === "U", reqMachine);
+        if (isJj) await api.repoDiscard(reqCwd, all.map((x) => x.path), false, reqMachine);
+        else {
+          if (edited.length) await api.repoDiscard(reqCwd, edited, false, reqMachine);
+          if (fresh.length) {
+            await trashOrAsk((forever) => api.repoDiscard(reqCwd, fresh, true, reqMachine, forever), `Permanently delete ${files(fresh)}?`, fresh.slice(0, 8).join("\n"));
+          }
+        }
       } catch (err) {
         showToast(`Discard stopped: ${errorText(err)}`, "error");
       }
@@ -1518,7 +1530,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         if (isMissingFile(err)) return "";
         throw err;
       });
-      await api.fileWriteText(file, `${old}${old && !old.endsWith("\n") ? "\n" : ""}${patterns.join("\n")}\n`, currentMachine);
+      await api.fsWrite(file, `${old}${old && !old.endsWith("\n") ? "\n" : ""}${patterns.join("\n")}\n`, currentMachine);
       vcsSelected.clear();
       await refreshStatus();
       renderVcs();
@@ -1734,12 +1746,12 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         const ok = await confirmDialog({
           title: "Discard All Changes",
           message: `Discard the changes to ${changedFiles.length === 1 ? `"${basename(changedFiles[0].path)}"` : `all ${changedFiles.length} files`}${inRepo()}?`,
-          detail: repoStatus.is_jj ? "`jj undo` brings them back." : "This cannot be undone.",
+          detail: repoStatus.is_jj ? "jj undo brings them back." : "The edits are kept in git stash. New files stay.",
           confirmLabel: "Discard All",
           danger: true,
         });
         if (!ok) return;
-        await api.repoDiscard(reqCwd, null, false, reqMachine);
+        await api.repoDiscard(reqCwd, null, false, reqMachine).catch((err) => showToast(`Discard stopped: ${errorText(err)}`, "error"));
         await refreshStatus();
         renderVcs();
       };

@@ -412,23 +412,25 @@ export const api = {
   },
   fileReadText: (path: string, machine?: string | null) =>
     invoke<string>("file_read_text", { path, machine: machine ?? null }),
-  fileWriteText: (path: string, content: string, machine?: string | null) =>
-    invoke<void>("file_write_text", { path, content, machine: machine ?? null }),
+  fsWrite: (path: string, content: string, machine?: string | null) =>
+    invoke<void>("fs_write", { path, content, machine: machine ?? null }),
   /** Syncs the shared agent memory folder; returns "<epoch> ok" or "<epoch> error <reason>". */
   memorySync: (dir: string, machine?: string | null) =>
     invoke<string>("memory_sync", { dir, machine: machine ?? null }),
-  fileCreate: (path: string, isDir: boolean, machine?: string | null) =>
-    invoke<void>("file_create", { path, isDir, machine: machine ?? null }),
-  /** New empty folder in the temporary directory of the machine. Returns its path. */
+  fsMkdir: (path: string, machine?: string | null) => invoke<void>("fs_mkdir", { path, machine: machine ?? null }),
+  fsTouch: (path: string, machine?: string | null) => invoke<void>("fs_touch", { path, machine: machine ?? null }),
   sandboxAvailable: () => invoke<boolean>("sandbox_available"),
   /** Starts a sandbox that can change only this folder. `folder` is the path without links. */
   sandboxCreate: (path: string) => invoke<{ machine: string; folder: string }>("sandbox_create", { path }),
   sandboxRemove: (name: string, machine: string) => invoke<void>("sandbox_remove", { name, machine }),
-  tempDirCreate: (machine?: string | null) => invoke<string>("temp_dir_create", { machine: machine ?? null }),
-  fileDelete: (path: string, machine?: string | null) =>
-    invoke<void>("file_delete", { path, machine: machine ?? null }),
-  fileRename: (from: string, to: string, machine?: string | null) =>
-    invoke<void>("file_rename", { from, to, machine: machine ?? null }),
+  /** New empty folder in the temporary directory of the machine. Returns its path. */
+  fsMktemp: (machine?: string | null) => invoke<string>("fs_mktemp", { machine: machine ?? null }),
+  /** Moves to the trash; returns its folder on a machine. `deleteForever` only after its own question. */
+  fsRm: (path: string, machine?: string | null, deleteForever = false) =>
+    invoke<string>("fs_rm", { path, deleteForever, machine: machine ?? null }),
+  /** Fails when `to` exists. */
+  fsMv: (from: string, to: string, machine?: string | null) =>
+    invoke<void>("fs_mv", { from, to, machine: machine ?? null }),
 
   fileDownload: (path: string, machine?: string | null, destDir?: string | null) =>
     invoke<string>("file_download", { path, machine: machine ?? null, destDir: destDir ?? null }),
@@ -445,8 +447,9 @@ export const api = {
     invoke<string>("repo_file_at", { cwd, rev, relPath, machine: machine ?? null }),
   repoStage: (cwd: string, path: string | null, stage: boolean, machine?: string | null) =>
     invoke<void>("repo_stage", { cwd, path, stage, machine: machine ?? null }),
-  repoDiscard: (cwd: string, path: string | null, untracked: boolean, machine?: string | null) =>
-    invoke<void>("repo_discard", { cwd, path, untracked, machine: machine ?? null }),
+  /** Edits go to `git stash`, new files (`untracked`) to the trash. `paths` null: every edited file. */
+  repoDiscard: (cwd: string, paths: string[] | null, untracked: boolean, machine?: string | null, deleteForever = false) =>
+    invoke<void>("repo_discard", { cwd, paths, untracked, deleteForever, machine: machine ?? null }),
   repoCommit: (cwd: string, message: string, stageAll: boolean, machine?: string | null) =>
     invoke<string>("repo_commit", { cwd, message, stageAll, machine: machine ?? null }),
   /** Commits the changes of file `name` (in folder `cwd`) that touch lines from..to; says what it did. */
@@ -484,13 +487,16 @@ export const api = {
   repoWorktreeRemove: (opts: {
     cwd: string;
     worktreePath: string;
+    /** Also when files would be lost: the folder goes to the trash. */
     force?: boolean;
+    deleteForever?: boolean;
     machine?: string | null;
   }) =>
     invoke<string>("repo_worktree_remove", {
       cwd: opts.cwd,
       worktreePath: opts.worktreePath,
       force: opts.force ?? false,
+      deleteForever: opts.deleteForever ?? false,
       machine: opts.machine ?? null,
     }),
   findFiles: (cwd: string, machine?: string | null, limit?: number) =>
