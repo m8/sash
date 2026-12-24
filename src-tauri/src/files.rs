@@ -323,6 +323,21 @@ pub(crate) async fn file_create(path: String, is_dir: bool, machine: Option<Stri
     }).await
 }
 
+/// Deletes "$1" on a remote machine, but never the home folder or a folder above it, such as /home.
+/// `pwd -P` follows links in the path; a link itself is only removed as a link.
+pub(crate) const REMOTE_DELETE: &str = r#"if [ -d "$1" ] && [ ! -L "$1" ]; then
+  real=$(cd -- "$1" && pwd -P) || exit 1
+  home=$(cd -- "$HOME" && pwd -P) || exit 1
+  case "$home/" in "${real%/}/"*) echo "refusing to delete a folder that holds the home directory" >&2; exit 1 ;; esac
+fi
+rm -rf -- "$1""#;
+
+/// True for the home folder and every folder above it.
+pub(crate) fn holds_home(path: &std::path::Path, home: &std::path::Path) -> bool {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    real(home).starts_with(real(path))
+}
+
 #[tauri::command]
 pub(crate) async fn file_delete(path: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || {
@@ -343,15 +358,16 @@ pub(crate) async fn file_delete(path: String, machine: Option<String>) -> Result
             let p = expand_local_path(&path);
             let meta = std::fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             if meta.is_dir() {
+                if home.is_empty() || holds_home(&p, std::path::Path::new(&home)) {
+                    return Err("refusing to delete a folder that holds the home directory".into());
+                }
                 std::fs::remove_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             } else {
                 std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             }
             return Ok(());
         }
-        let script = r#"if [ "${1%/}" = "${HOME%/}" ]; then echo "refusing to delete the home directory" >&2; exit 1; fi
-rm -rf -- "$1""#;
-        run_shell_at(&path, machine.as_deref(), script, &[])?;
+        run_shell_at(&path, machine.as_deref(), REMOTE_DELETE, &[])?;
         Ok(())
     }).await
 }

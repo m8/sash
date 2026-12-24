@@ -1361,3 +1361,29 @@ fn tmux_conf_is_read_from_the_places_of_tmux() {
     assert!(read_tmux_conf(&home, None).unwrap().starts_with("set -g prefix C-Space"));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+// Regression: only the home folder itself was refused, so Delete on /home would have emptied it.
+#[test]
+fn delete_refuses_every_folder_above_home() {
+    // A pretend home in a temporary folder: a failing guard must not reach anything else.
+    let dir = make_temp_dir("delhome");
+    let home = dir.join("users/dev");
+    std::fs::create_dir_all(home.join("a b")).unwrap();
+    std::fs::create_dir_all(dir.join("users/dev2")).unwrap();
+    std::os::unix::fs::symlink(dir.join("users"), dir.join("link")).unwrap();
+    let remote = |p: &std::path::Path| {
+        Command::new("sh").args(["-c", REMOTE_DELETE, "sash"]).arg(p).env("HOME", &home).status().unwrap().success()
+    };
+    for p in [home.clone(), dir.join("users"), dir.join("users/dev2/.."), dir.join("link/dev")] {
+        assert!(holds_home(&p, &home), "{}", p.display());
+        assert!(!remote(&p), "{}", p.display());
+        assert!(home.join("a b").exists());
+    }
+    for p in [home.join("a b"), dir.join("users/dev2")] {
+        assert!(!holds_home(&p, &home));
+        assert!(remote(&p) && !p.exists());
+    }
+    assert!(remote(&dir.join("link"))); // the link goes, its target stays
+    assert!(home.exists() && !dir.join("link").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
