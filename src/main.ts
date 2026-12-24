@@ -40,6 +40,7 @@ import { createScrollStrip, type ScrollStrip } from "./ui/scroll_strip";
 import { keyLabel, loadKeys } from "./ui/keymap";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
+import { attachTitleBarClicks } from "./ui/pane_fold";
 import { agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
 import { createSidebar } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
@@ -1337,7 +1338,7 @@ async function main() {
       store.toggleZoomPane(viewId);
     };
 
-    const header = h("div", "pane-header", { title: "Drag to snap pane · Double-click to zoom" });
+    const header = h("div", "pane-header", { title: "Drag to move · Double-click to fold (beside another pane: to zoom)" });
     const ic = h("span", opts.icon === "agent" ? "pane-ic agent" : "pane-ic", { innerHTML: uiIcon(opts.icon, 13) });
     const titleEl = h("span", "pane-name", { textContent: pane.title });
     const zoomPill = button("pane-zoom-pill", "", "Show all panes (Ctrl+Shift+Z)", () => store.toggleZoomPane(viewId));
@@ -1365,14 +1366,7 @@ async function main() {
     const body = h("div", "pane-body");
     frame.append(header, body);
     attachPaneDrag(header, viewId, pane.id, () => titleEl.textContent || pane.title);
-    header.addEventListener("dblclick", (ev) => {
-      if (!(ev.target as HTMLElement)?.closest("button, .doc-tab")) zoom();
-    });
-    // A folded pane opens again with a click on its title bar.
-    header.addEventListener("click", (ev) => {
-      // Not when the click brought another tab to the front: then this frame has left the layout.
-      if (frame.classList.contains("folded") && frame.closest(".view-layer") && !(ev.target as HTMLElement)?.closest("button")) fold();
-    });
+    attachTitleBarClicks(header, frame, { fold: canFold(pane) ? fold : zoom, zoom });
     return { frame, header, titleEl, iconEl: ic, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
   };
 
@@ -1443,7 +1437,7 @@ async function main() {
       closeTitle: pane.isAgent ? "Close pane (the agent keeps running)" : "Close & stop shell",
       onClose: () => closePaneSmart(viewId, pane.id),
     });
-    header.title = "Drag to snap pane · Double-click to zoom · Right-click for menu";
+    header.title = "Drag to move · Double-click to fold (beside another pane: to zoom) · Right-click for menu";
     header.oncontextmenu = (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
