@@ -1724,3 +1724,12 @@ fn no_random_path_reaches_the_home_folder() {
     assert!(allowed > 100 && refused > 100, "{allowed} {refused}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Regression: hc gives at most about 8 MB of a file on a machine. Sash showed that part, and a save deleted the rest.
+#[test]
+fn a_file_that_arrived_only_in_part_is_not_opened() {
+    let answer = |last: u64, lines: u64| serde_json::json!({ "first": 1, "last": last, "lines": lines, "text": "a\n" });
+    assert_eq!(whole_text(&answer(1, 1)).unwrap(), "a\n");
+    assert!(whole_text(&answer(1, 2)).unwrap_err().contains("only 1 of 2 lines"));
+    assert!(whole_text(&serde_json::json!({ "text": "a" })).is_err());
+}

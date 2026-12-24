@@ -204,6 +204,19 @@ pub(crate) fn parse_list_dirs(out: &str, count: usize) -> Vec<Option<Vec<String>
     dirs
 }
 
+/// The text of an `hc file read`, only when it is the whole file. hc stops at about 8 MB and still reports
+/// success; saving such a text would delete the rest of the file.
+pub(crate) fn whole_text(answer: &Value) -> Result<String, String> {
+    let n = |key| answer.get(key).and_then(Value::as_u64);
+    match (answer.get("text").and_then(Value::as_str), n("last"), n("lines")) {
+        (Some(text), Some(last), Some(lines)) if last >= lines => Ok(text.to_string()),
+        (Some(_), Some(last), Some(lines)) => {
+            Err(format!("This file is too large to open from a machine: only {last} of {lines} lines arrived. Download it instead"))
+        }
+        _ => Err("hc did not say if this is the whole file, so it was not opened".into()),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Result<String, String> {
     blocking(move || {
@@ -217,15 +230,11 @@ pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Res
                     serde_json::json!({ "path": path, "on": m }),
                     Duration::from_secs(15),
                 ) {
-                    if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
-                        return Ok(text.to_string());
-                    }
+                    return whole_text(&val);
                 }
             }
-            run_cmd(
-                &hc,
-                &["file".into(), "read".into(), "--on".into(), m, "--".into(), path],
-            )
+            let out = run_cmd(&hc, &["file", "read", "--json", "--on", &m, "--", &path].map(String::from))?;
+            whole_text(&serde_json::from_str(&out).map_err(|e| format!("invalid hc file json: {e}"))?)
         } else {
             let p = expand_local_path(&path);
             std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))
