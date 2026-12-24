@@ -21,6 +21,8 @@ export interface WorkbenchSettings {
   /** Panes glide when the layout changes. null: not chosen yet, so the desktop decides. */
   animations: boolean | null;
   wordWrapDocs: boolean;
+  /** Save edited files without Ctrl+S (panes/file_save.ts). */
+  autoSave: boolean;
   tabSize: 2 | 4;
   previewTabs: boolean;
   showHiddenDefault: boolean;
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   cursorBlink: true,
   animations: null,
   wordWrapDocs: true,
+  autoSave: false,
   tabSize: 2,
   previewTabs: true,
   showHiddenDefault: false,

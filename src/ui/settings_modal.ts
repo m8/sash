@@ -273,6 +273,7 @@ export function toggleSettingsModal(
     content.append(
       toggleRow("notifyOnAgentAttention", "Notify when an agent is done", "Also when it needs you. Only while Sash is in the background."),
       toggleRow("soundOnAgentAttention", "Play a sound too", ""),
+      toggleRow("autoSave", "Auto save", "When you stop typing or leave the editor. Never over a change by an agent."),
       row(
         "Archive unused Spaces",
         "Pinned Spaces stay. Files are never touched.",

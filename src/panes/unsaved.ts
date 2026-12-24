@@ -4,8 +4,8 @@
 export interface UnsavedDoc {
   title: string;
   isDirty: () => boolean;
-  /** Writes the text to disk. False when it failed or the user cancelled. */
-  save: () => Promise<boolean>;
+  /** Writes the text to disk. False when it failed or the user cancelled. `quiet`: never ask, see saveChecked. */
+  save: (quiet?: boolean) => Promise<boolean>;
 }
 
 const docs = new Map<string, UnsavedDoc>();

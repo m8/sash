@@ -13,7 +13,7 @@ import {
 } from "./languages";
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
-import { onSaveKey, saveChecked } from "./file_save";
+import { autoSave, inTurn, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { attachChangeBars } from "./change_bars";
 import { prefetchText, takeText } from "./text_prefetch";
@@ -260,14 +260,14 @@ export function registerEditorPane() {
         },
       });
 
-      const doSave = async (): Promise<boolean> => {
+      const doSave = inTurn(async (quiet) => {
         if (!dirty) return true;
         if (!loaded || saving || disposed) return false;
         saving = true;
         updateDirty();
         try {
           const text = model.getValue();
-          if (!(await saveChecked(path, machine, diskText, text))) return false;
+          if (!(await saveChecked(path, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
           savedText = text;
           diskText = text;
@@ -283,7 +283,8 @@ export function registerEditorPane() {
           saving = false;
           if (!disposed) updateDirty();
         }
-      };
+      });
+      const auto = autoSave(wrap, () => dirty, doSave);
 
       const unsubLangs = subscribeLanguages(() => {
         if (disposed) return;
@@ -293,7 +294,10 @@ export function registerEditorPane() {
         }
       });
 
-      const changeDisp = model.onDidChangeContent(updateDirty);
+      const changeDisp = model.onDidChangeContent(() => {
+        updateDirty();
+        auto.changed();
+      });
       const bars = attachChangeBars(editor, model, path, machine);
       let shown = true;
       const onRepoChanged = () => {
@@ -400,6 +404,7 @@ export function registerEditorPane() {
           actions.forEach((a) => a?.dispose());
           untrack();
           removeSaveKey();
+          auto.dispose();
           detachAddons();
           unsubSettings();
           stopWheel();

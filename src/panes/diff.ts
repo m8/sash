@@ -8,7 +8,7 @@ import { subscribeLanguages } from "./languages";
 import { registerPane, type PaneContext, type PaneInstance, type PluginPaneInput } from "./registry";
 import { uiIcon } from "../ui/icons";
 import { guardUnsaved } from "../ui/unsaved_guard";
-import { isMissingFile, onSaveKey, saveChecked } from "./file_save";
+import { autoSave, inTurn, isMissingFile, onSaveKey, saveChecked } from "./file_save";
 import { syncWithDisk, updateModelText } from "./disk_sync";
 import { markTab, trackDoc } from "./unsaved";
 import { errorText, fileErrorText } from "../ui/error_text";
@@ -271,17 +271,21 @@ export function registerDiffPane() {
             },
           });
 
-      const save = async (): Promise<boolean> => {
+      const save = inTurn(async (quiet) => {
         if (isCommitDiff || !dirty) return true;
         if (saving || disposed) return false;
         saving = true;
         updateDirty();
         try {
           const text = modModel.getValue();
-          if (!(await saveChecked(fullPath, machine, diskText, text))) return false;
+          if (!(await saveChecked(fullPath, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
           savedText = text;
           diskText = text;
+          if (quiet) {
+            showPath();
+            return true;
+          }
           status.textContent = `Saved ${relPath}`;
           status.style.color = "var(--green)";
           return true;
@@ -296,7 +300,8 @@ export function registerDiffPane() {
           saving = false;
           if (!disposed) updateDirty();
         }
-      };
+      });
+      const auto = autoSave(wrap, () => dirty, save);
 
       const unsubLangs = subscribeLanguages(() => {
         if (disposed) return;
@@ -309,7 +314,10 @@ export function registerDiffPane() {
         }
       });
 
-      const sub = modModel.onDidChangeContent(updateDirty);
+      const sub = modModel.onDidChangeContent(() => {
+        updateDirty();
+        auto.changed();
+      });
       const removeSaveKey = isCommitDiff ? () => {} : onSaveKey(wrap, () => void save());
       saveBtn.onclick = () => void save();
       reloadBtn.onclick = () => void guardUnsaved([pane.id], () => void loadDiff());
@@ -341,6 +349,7 @@ export function registerDiffPane() {
           disk?.dispose();
           untrack();
           removeSaveKey();
+          auto.dispose();
           unsubSettings();
           for (const stop of stopMouse) stop();
           unsubLangs();

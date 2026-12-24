@@ -68,6 +68,7 @@ import { getPanePlugin } from "../panes/registry";
 import { prefetchText, takeText } from "../panes/text_prefetch";
 import { trackDoc, unsavedDocs } from "../panes/unsaved";
 import { store } from "../store";
+import { settings } from "../settings";
 import { guardUnsaved } from "../ui/unsaved_guard";
 
 const flush = async () => {
@@ -168,6 +169,56 @@ describe("unsaved and changed files", () => {
     expect(disk).toBe("mine");
     inst.dispose();
     expect(unsavedDocs()).toHaveLength(0);
+  });
+
+  it("auto save writes after a pause and on leaving, and never over a change by someone else", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api, "fileStat").mockResolvedValue("1");
+      disk = "base";
+      const { inst, type } = await open();
+      const leave = () => document.querySelector(".editor-toolbar")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      type("off");
+      leave();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(disk).toBe("base"); // off by default
+      settings.value.autoSave = true;
+      type("one");
+      await vi.advanceTimersByTimeAsync(900);
+      type("one two");
+      await vi.advanceTimersByTimeAsync(900);
+      expect(disk).toBe("base");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(disk).toBe("one two");
+      expect(unsavedDocs()).toHaveLength(0);
+      type("left");
+      leave();
+      await flush();
+      expect(disk).toBe("left");
+
+      type("closed");
+      const close = vi.fn();
+      await guardUnsaved(["d1"], close);
+      expect([disk, close.mock.calls.length]).toEqual(["closed", 1]); // no question
+
+      disk = "agent";
+      type("mine");
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(disk).toBe("agent");
+      expect(document.querySelector(".modal")).toBeNull();
+      expect(unsavedDocs()).toHaveLength(1);
+      const asked = guardUnsaved(["d1"], close); // now it has to ask
+      await flush();
+      button("Cancel").click();
+      expect(await asked).toBe(false);
+      expect([disk, close.mock.calls.length]).toEqual(["agent", 1]);
+      await vi.advanceTimersByTimeAsync(1); // the dialog gives the keyboard back
+      inst.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      settings.value.autoSave = false;
+      vi.useRealTimers();
+    }
   });
 
   it("shows a change made on disk, but never over unsaved text", async () => {
