@@ -64,7 +64,7 @@ Switch on “Only this folder” for a new Space on this computer. Agents and sh
 - The rest of your home folder, such as SSH keys and other projects, is hidden. Tools and shell setup files stay readable.
 - It protects against mistakes, not against a hostile program: agents can still use the network and read their own login files.
 
-The switch appears when [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) is installed and works.
+The switch appears when [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) is installed and works, so only on Linux.
 
 ## A built-in editor, a diff view and a Git workflow
 
