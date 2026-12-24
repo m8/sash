@@ -34,7 +34,7 @@ function saveJsonMap(key: string, val: unknown) {
   } catch {}
 }
 
-function formatShortAge(ts?: number): string {
+export function formatShortAge(ts?: number): string {
   if (!ts) return "";
   const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (sec < 60) return "<1m";
@@ -63,6 +63,7 @@ export interface SidebarCallbacks {
   onPeekAgent?: (term: HcTerminal) => void;
   onReconnectMachine?: (machine: string) => void;
   onOpenSettings: (tab?: SettingsTab, opts?: { focusAddMachine?: boolean }) => void;
+  onReviewQuiet?: () => void;
 }
 
 const AGENT_PRESETS: Array<{ label: string; cmd: string }> = [
@@ -401,7 +402,20 @@ export function createSidebar(cbs: SidebarCallbacks) {
     h("button", "icon-btn section-add", { type: "button", innerHTML: uiIcon("settings", 13) }),
   );
 
-  el.append(topHead, spacesScroll, foot);
+  // Only while there are quiet tabs.
+  const quietRow = h("div", "rail-bottom", {
+    hidden: true,
+    title: "Tabs that you have not looked at for 2 hours and where nothing is running",
+    onclick: () => cbs.onReviewQuiet?.(),
+  });
+  const quietCount = h("span", "ag-count");
+  quietRow.append(h("span", "rail-title", { textContent: "Quiet tabs" }), quietCount);
+  const setQuiet = (n: number) => {
+    quietRow.hidden = n === 0;
+    quietCount.textContent = String(n);
+  };
+
+  el.append(topHead, spacesScroll, quietRow, foot);
 
   // Bottom sections (from extensions) are reordered by dragging their headers.
   const SECTION_ORDER_KEY = "workbench.railSectionOrder";
@@ -409,7 +423,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const applySectionOrder = (order: string[]) => {
     const known = order.filter((id) => sections.has(id));
     for (const id of sections.keys()) if (!known.includes(id)) known.push(id);
-    for (const id of known) el.insertBefore(sections.get(id)!, foot);
+    for (const id of known) el.insertBefore(sections.get(id)!, quietRow);
   };
   const applySavedOrder = () => {
     try {
@@ -888,5 +902,5 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
   settings.subscribe(() => render());
 
-  return { el, render, isUnseen };
+  return { el, render, isUnseen, setQuiet };
 }

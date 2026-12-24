@@ -586,6 +586,10 @@ body.is-dragging-space * {
   cursor: pointer;
 }
 
+.rail-bottom[hidden] {
+  display: none;
+}
+
 /* Compact subscription / token quota widget above .rail-bottom */
 .rail-quota {
   flex-shrink: 0;
@@ -922,6 +926,67 @@ main.main {
 
 .tab.multi {
   --tail: 16px;
+}
+
+.tab.quiet {
+  --tail: 24px;
+}
+
+.tab.quiet .tab-title {
+  opacity: 0.6;
+}
+
+.tab.quiet .tab-count {
+  width: auto;
+}
+
+.quiet-modal .set-desc {
+  padding: 10px 14px 4px;
+}
+
+.quiet-list {
+  max-height: 60vh;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
+}
+
+.quiet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.quiet-row:hover {
+  background: var(--hover);
+}
+
+.quiet-icon {
+  display: flex;
+  flex: none;
+}
+
+.quiet-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quiet-meta,
+.quiet-age {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quiet-age {
+  width: 28px;
+  text-align: right;
 }
 
 .tab:has(.blocked, .done) {

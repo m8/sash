@@ -43,7 +43,8 @@ import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { attachTitleBarClicks } from "./ui/pane_fold";
 import { agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
-import { createSidebar } from "./ui/sidebar";
+import { noteViews, openQuietModal, quietSince, quietViews } from "./ui/quiet_tabs";
+import { createSidebar, formatShortAge } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
 import { guardUnsaved } from "./ui/unsaved_guard";
@@ -726,6 +727,7 @@ async function main() {
       void reconnectMachine(machine, true);
     },
     onOpenSettings: (tab, opts) => openSettings(tab ?? "behavior", opts),
+    onReviewQuiet: () => openQuietModal({ isUnseen: sidebar.isUnseen, closeView: (id) => void closeViewSmart(id) }),
   });
 
   // --- Explorer (toggled per View via top-right Files / Search / Changes) ---
@@ -1913,20 +1915,22 @@ async function main() {
 
     // Render View tabs for active Space
     const stageOf = (v: ViewModel) => viewStage(v, st.terminals, sidebar.isUnseen);
+    const quietAge = (v: ViewModel) => formatShortAge(quietSince(v) ?? undefined);
     // Only when they change: a rebuild between mouse press and release loses the click.
     const viewTabsSig = JSON.stringify([
       activeView?.id,
       spaceViews.map((v) => {
         const n = collectLeaves(v.root).length;
-        return [v.id, viewName(v), viewIcon(v), n, Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), stageOf(v)];
+        return [v.id, viewName(v), viewIcon(v), n, Boolean(v.zoomedPaneId && v.panes[v.zoomedPaneId] && n > 1), stageOf(v), quietAge(v)];
       }),
     ]);
     const rebuildViewTabs = viewTabsSig !== lastViewTabsSig;
     lastViewTabsSig = viewTabsSig;
     if (rebuildViewTabs) viewsScroll.innerHTML = "";
     for (const v of rebuildViewTabs ? spaceViews : []) {
-      const el = h("div", `tab${v.id === activeView?.id ? " active" : ""}`, {
-        title: `${viewName(v)}\nClick to switch · Double-click to rename`,
+      const age = quietAge(v);
+      const el = h("div", `tab${v.id === activeView?.id ? " active" : ""}${age ? " quiet" : ""}`, {
+        title: `${viewName(v)}\n${age ? `Quiet for ${age}: not looked at, and nothing is running\n` : ""}Click to switch · Double-click to rename`,
       });
 
       const paneCount = collectLeaves(v.root).length;
@@ -1936,7 +1940,9 @@ async function main() {
       const stage = stageOf(v);
       const icon = h("span", `tab-icon ${stage}`, { innerHTML: viewIcon(v), title: stage ? STAGE_TITLES[stage] : "" });
       const title = h("span", "tab-title", { textContent: viewName(v, st.terminals, true) });
-      const count = h("span", "tab-count", { textContent: String(paneCount), title: `${paneCount} panes` });
+      const count = age
+        ? h("span", "tab-count", { textContent: age })
+        : h("span", "tab-count", { textContent: String(paneCount), title: `${paneCount} panes` });
 
       const close = h("button", "tab-close", { innerHTML: uiIcon("close", 11) });
       close.onclick = (e) => {
@@ -1956,7 +1962,7 @@ async function main() {
         };
         el.append(icon, title, zBadge, close);
       } else {
-        el.append(icon, title, ...(paneCount > 1 ? [count] : []), close);
+        el.append(icon, title, ...(paneCount > 1 || age ? [count] : []), close);
       }
       el.classList.toggle("multi", paneCount > 1);
       el.onclick = () => store.selectView(v.id);
@@ -2198,6 +2204,8 @@ async function main() {
     const panelChanged = explorerOpen !== lastExplorerOpen || sidebarCollapsed !== lastSidebarCollapsed;
     // Measured only when a side panel opens or closes: measuring on every draw would cost time.
     const before = panelChanged && view && view.id === lastActiveViewId ? paneRects(paneFrames(view)) : null;
+    noteViews();
+    sidebar.setQuiet(quietViews().length);
     sidebar.render();
     explorer.render();
     sidebarResizer.style.display = sidebarCollapsed ? "none" : "";
@@ -2522,6 +2530,12 @@ async function main() {
       window.setTimeout(() => void refreshHc(), 1500);
     }
   });
+
+  // Tabs become quiet while nothing else changes.
+  window.setInterval(() => {
+    if (document.hidden) noteViews();
+    else renderAll();
+  }, 60_000);
 
   let hcTick = 0;
   window.setInterval(() => {

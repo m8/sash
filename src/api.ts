@@ -44,6 +44,8 @@ export interface HcTerminal {
   offline?: boolean;
   status?: string | null;
   status_msg?: string | null;
+  /** When `status` last changed, in ms since 1970. */
+  status_ms?: number | null;
   turn?: number;
   where?: string | null;
   parent?: string | null;
