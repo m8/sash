@@ -447,9 +447,9 @@ export const api = {
     invoke<string>("repo_file_at", { cwd, rev, relPath, machine: machine ?? null }),
   repoStage: (cwd: string, path: string | null, stage: boolean, machine?: string | null) =>
     invoke<void>("repo_stage", { cwd, path, stage, machine: machine ?? null }),
-  /** Edits go to `git stash`, new files (`untracked`) to the trash. `paths` null: every edited file. */
-  repoDiscard: (cwd: string, paths: string[] | null, untracked: boolean, machine?: string | null, deleteForever = false) =>
-    invoke<void>("repo_discard", { cwd, paths, untracked, deleteForever, machine: machine ?? null }),
+  /** Edits go to `git stash`, new files (`untracked`) to the trash. `jj`: the paths come from jj, which has its own undo. */
+  repoDiscard: (cwd: string, paths: string[], opts: { untracked?: boolean; jj?: boolean; deleteForever?: boolean }, machine: string | null) =>
+    invoke<void>("repo_discard", { cwd, paths, untracked: !!opts.untracked, jj: !!opts.jj, deleteForever: !!opts.deleteForever, machine }),
   repoCommit: (cwd: string, message: string, stageAll: boolean, machine?: string | null) =>
     invoke<string>("repo_commit", { cwd, message, stageAll, machine: machine ?? null }),
   /** Commits the changes of file `name` (in folder `cwd`) that touch lines from..to; says what it did. */

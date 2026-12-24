@@ -98,6 +98,24 @@ describe("Source Control", () => {
     }
   });
 
+  // Regression: it sent no names, so Git reset the whole folder. And after a change of Space, the question
+  // of the old Space acted on the new machine.
+  it("Discard all sends the listed files, to the machine that listed them", async () => {
+    files = [M("a.py"), M("b.py"), { path: "new.py", status: "U", staged: false }];
+    await start("vcs");
+    const cwd = root;
+    explorer.el.querySelector<HTMLElement>('[title^="Discard all"]')!.click();
+    const other = store.addSpace("far", "devbox", "/home/dev/far");
+    store.selectSpace(other.id);
+    explorer.render();
+    await later();
+    button("Discard").click();
+    await later();
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "repo_discard").pop()![1]).toEqual({
+      cwd, paths: ["a.py", "b.py"], untracked: false, jj: false, deleteForever: false, machine: null,
+    });
+  });
+
   it("discards edits to the stash and new files to the trash", async () => {
     files = [M("a.py"), M("b.py"), { path: "new.py", status: "U", staged: false }];
     await start("vcs");
@@ -115,7 +133,7 @@ describe("Source Control", () => {
     [...explorer.el.querySelectorAll<HTMLElement>(".vcs-sec-head")].find((x) => /new files/i.test(x.textContent!))!.click();
     await discard("new.py", 'Moves the new file "new.py" to the trash');
     expect(sent().slice(from)).toMatchObject([
-      { paths: ["a.py"], untracked: false, deleteForever: false },
+      { paths: ["a.py"], untracked: false, jj: false, deleteForever: false },
       { paths: ["new.py"], untracked: true, deleteForever: false },
     ]);
   });

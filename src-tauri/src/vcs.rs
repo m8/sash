@@ -156,6 +156,9 @@ fi
                             path,
                             staged: false,
                         });
+                    } else if x == 'U' || y == 'U' || (x == y && matches!(x, 'A' | 'D')) {
+                        // A merge conflict. "U" is a new file here.
+                        files.push(RepoFile { status: "!".to_string(), path, staged: false });
                     } else {
                         if x != ' ' && x != '?' {
                             files.push(RepoFile {
@@ -267,76 +270,75 @@ fi
     }).await
 }
 
-/// Restores files from the parent commit with jj; false when this is not a jj repository.
-fn jj_restore(top: &str, prefix: &str, paths: Option<&[String]>, on: Option<&str>) -> Result<bool, String> {
-    let top = from_home(top);
-    if run_at(&["test", "-d", &format!("{top}/.jj")], None, on).is_err() {
-        return Ok(false);
-    }
-    // jj is often in ~/.local/bin, which is not on every PATH.
-    let Some(jj) = ["jj", "./.local/bin/jj"].into_iter().find(|jj| run_at(&[jj, "-R", &top, "root"], None, on).is_ok()) else {
-        return Ok(false);
-    };
-    // Quoted: jj reads a bare name such as "all()" as an expression.
-    let quoted = |p: &String| format!("root-file:\"{prefix}{}\"", p.replace('\\', "\\\\").replace('"', "\\\""));
-    let files: Vec<String> = paths.unwrap_or_default().iter().map(quoted).collect();
-    let mut argv = vec![jj, "-R", &top, "--no-pager", "restore", "--"];
-    argv.extend(files.iter().map(String::as_str));
-    run_at(&argv, None, on).map(|_| true)
+/// jj lists a rename as "src/{a => b}.rs". Both names are needed to undo it.
+pub(crate) fn jj_names(path: &str) -> Vec<String> {
+    let parts = path.split_once('{').and_then(|(before, rest)| {
+        let (inside, after) = rest.split_once('}')?;
+        let (old, new) = inside.split_once(" => ")?;
+        // An empty side leaves two slashes: "a/{ => b}/c".
+        Some([old, new].map(|x| format!("{before}{x}{after}").replace("//", "/")).to_vec())
+    });
+    parts.unwrap_or_else(|| vec![path.to_string()])
 }
 
-/// Discards changes so that they can come back: edits go to `git stash`, new files to the trash.
-/// Without `paths`, all edits of tracked files. jj has its own undo.
+/// Discards changes so that they can come back: edits go to `git stash`, new files (`untracked`) to the
+/// trash. `jj` is what the list came from; jj has its own undo.
 #[tauri::command]
 pub(crate) async fn repo_discard(
     cwd: String,
-    paths: Option<Vec<String>>,
+    paths: Vec<String>,
     untracked: bool,
+    jj: bool,
     delete_forever: Option<bool>,
     machine: Option<String>,
 ) -> Result<(), String> {
-    for p in paths.iter().flatten() {
+    for p in &paths {
         validate_repo_rel_path(p)?;
     }
-    if paths.as_ref().map_or(untracked, |p| p.is_empty()) {
+    if paths.is_empty() {
         return Err("no file given".into());
     }
     blocking(move || {
         let on = machine.as_deref();
-        // `git status` prints paths from the repository root.
-        let place = git(&cwd, &["rev-parse", "--show-toplevel", "--show-prefix"], on);
-        let (top, prefix) = match &place {
-            Ok(out) => out.split_once('\n').map(|(top, prefix)| (top, prefix.trim_end_matches('\n'))).unwrap_or((out, "")),
-            Err(_) => (cwd.as_str(), ""), // jj without git
-        };
-        if jj_restore(top, prefix, paths.as_deref(), on)? {
-            return Ok(());
+        if jj {
+            // jj is often in ~/.local/bin, which is not on every PATH.
+            let own = format!("{}/.local/bin/jj", run_at(&["pwd"], None, on)?.trim());
+            let jj = ["jj", &own].into_iter().find(|jj| run_in(&cwd, &[jj, "root"], None, on).is_ok()).ok_or("jj was not found")?;
+            // Quoted: jj reads a bare name such as "all()" as an expression.
+            let quoted = |p: String| format!("file:\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\""));
+            let files: Vec<String> = paths.iter().flat_map(|p| jj_names(p)).map(quoted).collect();
+            let mut argv = vec![jj, "--no-pager", "restore", "--"];
+            argv.extend(files.iter().map(String::as_str));
+            return run_in(&cwd, &argv, None, on).map(|_| ());
         }
-        place.as_ref().map_err(String::clone)?;
-        let names: Vec<&str> = paths.iter().flatten().map(String::as_str).collect();
+        // `git status` prints paths from the repository root.
+        let top = git(&cwd, &["rev-parse", "--show-toplevel"], on)?;
+        let top = top.trim_end_matches('\n');
         if untracked {
-            // A file with a merge conflict also looks new, but Git knows it.
-            let known = git(top, &[&["--literal-pathspecs", "ls-files", "--"], &names[..]].concat(), on)?;
-            if let Some(file) = known.lines().next() {
-                return Err(format!("{file} is not a new file"));
+            for some in paths.chunks(500) {
+                let mut args = vec!["--literal-pathspecs", "ls-files", "--"];
+                args.extend(some.iter().map(String::as_str));
+                if let Some(file) = git(top, &args, on)?.lines().next() {
+                    return Err(format!("{file} is not a new file"));
+                }
             }
-            let files: Vec<String> = names.iter().map(|p| format!("{top}/{p}")).collect();
+            let files: Vec<String> = paths.iter().map(|p| format!("{top}/{p}")).collect();
             return rm(&files, delete_forever.unwrap_or(false), on).map(|_| ());
         }
-        let what = match names[..] {
-            [] => "all changes".to_string(),
-            [one] => one.to_string(),
-            _ => format!("{} files", names.len()),
+        // Always by name: without names Git resets the whole folder, and files it does not track can go.
+        let label = match &paths[..] {
+            [one] => format!("Discarded in Sash: {one}"),
+            _ => format!("Discarded in Sash: {} files", paths.len()),
         };
+        let last = || git(top, &["rev-parse", "-q", "--verify", "refs/stash"], on).unwrap_or_default();
+        let before = last();
         // What is staged stays staged.
-        let label = format!("Discarded in Sash: {what}");
-        let mut args = vec!["stash", "push", "-q", "--keep-index", "-m", &label];
-        if !names.is_empty() {
-            args.insert(0, "--literal-pathspecs"); // fails in Git when no file is named
-            args.push("--");
-            args.extend(names);
+        let args = ["--literal-pathspecs", "stash", "push", "-q", "--keep-index", "-m", &label, "--pathspec-from-file=-", "--pathspec-file-nul"];
+        git_input(top, &args, Some(paths.join("\0").as_bytes()), on)?;
+        if last() == before {
+            return Err("Git found nothing to discard, for example because the change is inside a submodule".into());
         }
-        git(top, &args, on).map(|_| ())
+        Ok(())
     }).await
 }
 
@@ -914,11 +916,19 @@ pub(crate) async fn repo_worktree_remove(
         let on = machine.as_deref();
         let common = git(&cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"], on)?.trim().to_string();
         // Without links, as Git lists it. A folder that is gone has only its name.
-        let there = git(&trimmed, &["rev-parse", "--show-toplevel"], on);
+        let there = git(&trimmed, &["rev-parse", "--show-toplevel", "--absolute-git-dir", "--show-prefix"], on);
         if let Err(e) = &there {
             run_at(&["test", "!", "-e", &from_home(&trimmed)], None, on).map_err(|_| e.clone())?;
         }
-        let wt = there.as_ref().map_or(trimmed.as_str(), |t| t.trim_end_matches('\n'));
+        let mut lines = there.as_deref().unwrap_or(&trimmed).lines();
+        let (wt, own, prefix) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+        if !prefix.is_empty() {
+            return Err(format!("{trimmed} is only a folder inside {wt}"));
+        }
+        // Their commits may exist only in the part that Git would forget.
+        if there.is_ok() && run_at(&["test", "-d", &format!("{own}/modules")], None, on).is_ok() {
+            return Err("This worktree has submodules. Remove it with `git worktree remove`".into());
+        }
         let list = git(&common, &["worktree", "list", "--porcelain"], on)?;
         let mut trees = list.split("\n\n").map(|t| t.lines().collect::<Vec<_>>());
         let is_wt = |t: &Vec<&str>| t.first().and_then(|l| l.strip_prefix("worktree ")) == Some(wt);
@@ -929,11 +939,10 @@ pub(crate) async fn repo_worktree_remove(
         if tree.iter().any(|l| l.starts_with("locked")) {
             return Err("This worktree is locked. `git worktree unlock` opens it".into());
         }
-        let seen = "status.showUntrackedFiles=normal"; // also when the user's settings hide new files
         if !force {
             let mut lost = String::new();
             if there.is_ok() {
-                let status = git(wt, &["-c", "core.fsmonitor=false", "-c", seen, "status", "--porcelain", "--ignored"], on)?;
+                let status = git(wt, &["-c", "core.fsmonitor=false", "-c", "status.showUntrackedFiles=normal", "status", "--porcelain", "--ignored"], on)?;
                 let (ignored, dirty): (Vec<&str>, Vec<&str>) = status.lines().partition(|l| l.starts_with("!!"));
                 if !dirty.is_empty() {
                     lost += &format!("\n{} uncommitted", dirty.len());
@@ -943,15 +952,14 @@ pub(crate) async fn repo_worktree_remove(
                 }
             }
             let head = tree.iter().find_map(|l| l.strip_prefix("HEAD ")).unwrap_or("");
-            if tree.contains(&"detached") && git(&common, &["for-each-ref", "--count=1", "--contains", head], on)?.is_empty() {
+            if tree.contains(&"detached") && git(&common, &["for-each-ref", "--count=1", "--contains", head, "refs/heads", "refs/remotes", "refs/tags"], on)?.is_empty() {
                 lost += "\ncommits that are on no branch";
             }
             if !lost.is_empty() {
                 return Err(format!("Would be lost:{lost}"));
             }
-            git(&common, &["-c", seen, "worktree", "remove", "--", wt], on)?;
-            return Ok("removed".into());
         }
+        // Always to the trash: `git status` does not show every edit, such as in a skip-worktree file.
         if there.is_ok() {
             rm(&[wt.to_string()], delete_forever.unwrap_or(false), on)?;
         }

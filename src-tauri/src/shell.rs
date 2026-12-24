@@ -183,22 +183,33 @@ fn run_child(name: &str, cmd: &mut Command, input: &[u8]) -> Result<String, Stri
 /// Runs one program with its arguments, without a shell, from the home folder of this computer or of a
 /// machine. Give paths through `from_home`.
 pub(crate) fn run_at(argv: &[&str], input: Option<&[u8]>, machine: Option<&str>) -> Result<String, String> {
-    let timeout = Duration::from_secs(45);
+    run_in(".", argv, input, machine)
+}
+
+/// `run_at`, from the folder `dir`.
+pub(crate) fn run_in(dir: &str, argv: &[&str], input: Option<&[u8]>, machine: Option<&str>) -> Result<String, String> {
+    // A big folder may take minutes; stopping halfway is worse than waiting.
+    let quick = matches!(argv[0], "test" | "realpath" | "mkdir" | "pwd");
+    let timeout = if quick { Duration::from_secs(45) } else { REMOTE_SLOW_TIMEOUT };
     let words = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let dir = from_home(dir);
     if let Some(m) = machine.filter(|m| !m.is_empty()) {
         let hc = find_hc();
-        if let (None, Some(client)) = (input, GLOBAL_HC_CLIENT.get()) {
+        if let (".", None, Some(client)) = (dir.as_str(), input, GLOBAL_HC_CLIENT.get()) {
             let out = client.machine_exec(&hc, GLOBAL_APP_HANDLE.get(), m, words(argv), None, timeout)?;
             return Ok(String::from_utf8_lossy(&out).into_owned());
         }
-        let mut args = words(&["exec", "--timeout", "45", "--on", m]);
+        let mut args = words(&["exec", "--timeout", &timeout.as_secs().to_string(), "--on", m]);
+        if dir != "." {
+            args.extend(words(&["--cwd", &dir]));
+        }
         args.extend(input.map(|_| "-i".to_string()));
         args.push("--".into());
         args.extend(words(argv));
         return run_cmd_stdin(&hc, &args, input.unwrap_or_default());
     }
     let mut cmd = program(argv[0]);
-    cmd.current_dir(get_home());
+    cmd.current_dir(PathBuf::from(get_home()).join(dir));
     run_child(argv[0], cmd.args(&argv[1..]), input.unwrap_or_default())
 }
 
@@ -213,10 +224,14 @@ pub(crate) fn from_home(path: &str) -> String {
 
 /// Runs git in a repository, without a shell.
 pub(crate) fn git(repo: &str, args: &[&str], machine: Option<&str>) -> Result<String, String> {
+    git_input(repo, args, None, machine)
+}
+
+pub(crate) fn git_input(repo: &str, args: &[&str], input: Option<&[u8]>, machine: Option<&str>) -> Result<String, String> {
     let repo = from_home(repo);
     let mut argv = vec!["git", "-C", &repo];
     argv.extend(args);
-    run_at(&argv, None, machine)
+    run_at(&argv, input, machine)
 }
 
 /// Prefixes a remote script so that a leading "~" in $1 becomes $HOME. The "~/" in the pattern

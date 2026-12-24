@@ -1,3 +1,4 @@
+import { errorText } from "./error_text";
 import { api, type GitWorktree } from "../api";
 import type { SpaceModel } from "../store";
 import { confirmDialog, showToast } from "./dialogs";
@@ -85,54 +86,44 @@ export function openWorktreeModal(space: SpaceModel, opts: WorktreeModalOpts) {
           const rmBtn = h("button", "btn danger herdr-btn", { textContent: "Remove" });
           rmBtn.onclick = async () => {
             rmBtn.disabled = true;
-            try {
-              await api.repoWorktreeRemove({
-                cwd: space.cwd,
-                worktreePath: wt.path,
-                force: false,
-                machine: space.machine,
-              });
+            const remove = async (force: boolean) => {
+              const done = await trashOrAsk(
+                (deleteForever) => {
+                  if (deleteForever) forGood = true;
+                  return api.repoWorktreeRemove({ cwd: space.cwd, worktreePath: wt.path, force, deleteForever, machine: space.machine });
+                },
+                `Permanently delete the worktree "${label}" and everything in it?`,
+                wt.path,
+              );
+              if (done === null && !forGood) return false; // the user said no
               opts.onRemoveSpaceByPath?.(space.machine, wt.path);
-              showToast(`Removed worktree ${label}`);
+              showToast(forGood ? `Deleted worktree ${label}` : `Moved worktree ${label} to the trash`);
               await loadList();
+              return true;
+            };
+            let forGood = false;
+            try {
+              if (await remove(false)) return;
             } catch (err) {
-              const msg = String(err);
-              if (msg.includes("Would be lost:")) {
+              const msg = errorText(err);
+              const at = msg.indexOf("Would be lost:");
+              if (at < 0) showToast(msg, "error");
+              else {
                 const ok = await confirmDialog({
                   title: "Remove Worktree",
                   message: `Remove worktree "${label}" and what is only there?`,
-                  detail: `${wt.path}\n${msg.slice(msg.indexOf("Would be lost:")).replace("Would be lost:", "Only there:")}\nThe folder goes to the trash. Commits do not.`,
+                  detail: `${wt.path}\n${msg.slice(at).replace("Would be lost:", "Only there:")}\nThe folder goes to the trash. Commits do not.`,
                   confirmLabel: "Remove",
                   danger: true,
                 });
-                if (ok) {
-                  try {
-                    let done = false;
-                    await trashOrAsk(
-                      async (deleteForever) => {
-                        await api.repoWorktreeRemove({ cwd: space.cwd, worktreePath: wt.path, force: true, deleteForever, machine: space.machine });
-                        done = true;
-                      },
-                      `Permanently delete the worktree "${label}" and everything in it?`,
-                      wt.path,
-                    );
-                    if (!done) {
-                      rmBtn.disabled = false;
-                      return;
-                    }
-                    opts.onRemoveSpaceByPath?.(space.machine, wt.path);
-                    showToast(`Removed worktree ${label}`);
-                    await loadList();
-                    return;
-                  } catch (err2) {
-                    showToast(String(err2), "error");
-                  }
+                try {
+                  if (ok && (await remove(true))) return;
+                } catch (err2) {
+                  showToast(errorText(err2), "error");
                 }
-              } else {
-                showToast(msg, "error");
               }
-              rmBtn.disabled = false;
             }
+            rmBtn.disabled = false;
           };
           btns.appendChild(rmBtn);
         }

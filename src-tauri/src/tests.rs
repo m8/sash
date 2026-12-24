@@ -88,7 +88,7 @@ fn git_actions_in_a_subfolder_space_hit_the_listed_file() {
         assert_eq!(repo_status(cwd.clone(), None).await.unwrap().root, root);
         assert_eq!(repo_status(root.clone(), None).await.unwrap().root, "");
         assert_eq!(repo_discover(cwd.clone(), None).await.unwrap()[0].path, root);
-        repo_discard(cwd.clone(), Some(vec!["a.txt".into()]), false, None, None).await.unwrap();
+        repo_discard(cwd.clone(), vec!["a.txt".into()], false, false, None, None).await.unwrap();
         repo_stage(cwd.clone(), Some("sub/a.txt".into()), true, None).await.unwrap();
     });
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
@@ -560,13 +560,13 @@ printf 'untracked\n' > 'temp file.txt'
 
         // 3. repo_discard rejects path traversal
         assert!(
-            repo_discard(cwd.clone(), Some(vec!["../escape".into()]), true, None, None)
+            repo_discard(cwd.clone(), vec!["../escape".into()], true, false, None, None)
                 .await
                 .is_err()
         );
 
         // 4. repo_discard cleans untracked file safely via git clean
-        repo_discard(cwd.clone(), Some(vec!["temp file.txt".into()]), true, None, None)
+        repo_discard(cwd.clone(), vec!["temp file.txt".into()], true, false, None, None)
             .await
             .expect("discard untracked");
         assert!(!dir.join("temp file.txt").exists());
@@ -1262,7 +1262,7 @@ fn discard_and_stage_take_a_name_with_brackets_literally() {
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
     tauri::async_runtime::block_on(async {
         for (f, new) in [("[id].t", false), ("[xy].n", true), ("*.n", true)] {
-            repo_discard(cwd.clone(), Some(vec![f.into()]), new, None, None).await.unwrap();
+            repo_discard(cwd.clone(), vec![f.into()], new, false, None, None).await.unwrap();
         }
         assert_eq!((read("[id].t").as_str(), read("i.t").as_str()), ("a\n", "b\n"));
         assert_eq!((read("[xy].n").as_str(), read("*.n").as_str(), read("x.n").as_str()), ("", "", "n\n"));
@@ -1473,7 +1473,7 @@ fn a_failed_copy_removes_only_its_own_files() {
     assert!(mv(&dir.join("new"), &dir.join("r.pdf"), false).is_err());
     assert_eq!(std::fs::read(dir.join("r.pdf")).unwrap(), b"1");
     // An upload over a slow connection replaces a file whole.
-    let put = |to: &str| put(b"new", &dir.join(to).to_string_lossy(), None);
+    let put = |to: &str| put_bytes(&dir.join(to).to_string_lossy(), b"new", None);
     put("r.pdf").unwrap();
     assert_eq!(std::fs::read(dir.join("r.pdf")).unwrap(), b"new");
     std::fs::create_dir(dir.join("d")).unwrap();
@@ -1491,8 +1491,7 @@ fn discard_can_be_undone() {
     let text = || ["a", "d/b", "gone", "s"].map(|f| read(f).trim().to_string()).join(",");
     let sh = |s: &str| run_shell_at(&cwd, None, &format!("cd -- \"$1\" && {s}"), &[]).unwrap();
     let discard = |p: &[&str], new: bool| {
-        let list = (!p.is_empty()).then(|| p.iter().map(|x| x.to_string()).collect());
-        repo_discard(format!("{cwd}/d"), list, new, None, None) // from a subfolder
+        repo_discard(format!("{cwd}/d"), p.iter().map(|x| x.to_string()).collect(), new, false, None, None) // from a subfolder
     };
     tauri::async_runtime::block_on(async {
         discard(&["new/", "[n].t"], true).await.unwrap();
@@ -1500,7 +1499,6 @@ fn discard_can_be_undone() {
         assert_eq!(read("n.t"), "n\n");
         assert!(discard(&["a"], true).await.is_err() && read("a") == "2\n"); // tracked, so not a new file
         assert!(discard(&[], true).await.is_err());
-        assert!(repo_discard(cwd.clone(), Some(vec![]), false, None, None).await.is_err()); // not "all"
         discard(&["a"], false).await.unwrap();
         assert_eq!(text(), "1,2,,3");
         sh("git stash pop -q");
@@ -1513,8 +1511,9 @@ fn discard_can_be_undone() {
         sh("git restore --source=stash@{0} s");
         assert_eq!(read("s"), "3\n");
         sh("git restore s");
-        discard(&[], false).await.unwrap();
+        discard(&["a", "d/b"], false).await.unwrap();
         assert_eq!(text(), "1,1,1,2");
+        assert!(discard(&["a"], false).await.unwrap_err().contains("nothing to discard"));
         assert_eq!(sh("git show stash@{0}:d/b").trim(), "2");
         assert_eq!(sh("git status --porcelain"), "M  s\n?? n.t\n");
     });
@@ -1526,7 +1525,7 @@ fn discard_can_be_undone() {
 fn discard_as_new_leaves_a_conflicted_file() {
     if !in_test_home("discard_as_new_leaves_a_conflicted_file") { return }
     let (dir, cwd) = git_dir("conflict2", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true\n");
-    let res = tauri::async_runtime::block_on(repo_discard(cwd, Some(vec!["f".into()]), true, None, None));
+    let res = tauri::async_runtime::block_on(repo_discard(cwd, vec!["f".into()], true, false, None, None));
     assert!(res.unwrap_err().contains("not a new file") && dir.join("f").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1559,9 +1558,10 @@ fn worktree_remove_sees_new_files_and_keeps_them_in_the_trash() {
 fn only_fs_changes_files() {
     let bad = [
         "fs::write(", "fs::rename(", "fs::remove_", "fs::copy(", "File::create", "OpenOptions",
-        "rm -", "mv -", "cp -", "git clean", " clean -", "cat > ", "-delete",
+        "\"rm\"", "\"mv\"", "\"dd\"", "File::options", "rm -", "mv -", "cp -", "git clean", " clean -", "cat > ", "-delete",
     ];
     let fine = [
+        "\"machine\".into(), \"rm\"", // hc forgets a machine
         "rm --cached",                 // the index, not the file
         "trap 'rm -f \"$tmp\"' EXIT",  // the script's own mktemp file
     ];
@@ -1579,4 +1579,111 @@ fn only_fs_changes_files() {
         }
     }
     assert!(found.is_empty(), "use fs.rs for these:\n{}", found.join("\n"));
+}
+
+// Regression: "Discard all" let Git reset the whole folder. A file that Git no longer tracks was deleted,
+// an edit that Git was told not to see was lost, and an open merge was ended.
+#[test]
+fn discard_leaves_everything_that_was_not_named() {
+    if !in_test_home("discard_leaves_everything_that_was_not_named") { return }
+    let (dir, cwd) = git_dir("named", "for f in a b c m; do echo 1 > $f; done; git add .; git commit -qm x; git switch -qc o; echo o > m; git commit -qam o; git switch -q main; echo n > m; git commit -qam n; git merge -q o || true; echo solved > m; git add m; echo mine > b; git rm -q --cached b; git update-index --assume-unchanged c; echo hidden > c; echo 2 > a\n");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    tauri::async_runtime::block_on(repo_discard(cwd, vec!["a".into()], false, false, None, None)).unwrap();
+    assert_eq!(["a", "b", "c", "m"].map(read), ["1\n", "mine\n", "hidden\n", "solved\n"]);
+    assert!(dir.join(".git/MERGE_HEAD").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_merge_conflict_is_not_listed_as_a_new_file() {
+    let (dir, cwd) = git_dir("conflict3", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true; echo n > n\n");
+    let files = tauri::async_runtime::block_on(repo_status(cwd, None)).unwrap().files;
+    let got: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.staged)).collect();
+    assert_eq!(got, [("f", "!", false), ("n", "U", false)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regression: in a jj workspace inside another repository, the outer one was restored. A rename did nothing.
+#[test]
+fn jj_discard_restores_the_workspace_that_was_listed() {
+    assert_eq!(jj_names("src/{a => b}.rs"), ["src/a.rs", "src/b.rs"]);
+    assert_eq!(jj_names("a/{ => b}/c"), ["a/c", "a/b/c"]);
+    assert_eq!(jj_names("plain {x}"), ["plain {x}"]);
+    if Command::new("jj").arg("--version").output().is_err() { return }
+    if !in_test_home("jj_discard_restores_the_workspace_that_was_listed") { return }
+    let (dir, cwd) = git_dir("jj", "echo 1 > a; echo 1 > old; git add .; git commit -qm x; jj config set --user user.name T; jj config set --user user.email t@s; jj git init --colocate 2>&1; jj workspace add ws -r main --no-colocate 2>&1 || jj workspace add ws -r main 2>&1; echo outer > a; cd ws; echo inner > a; echo inner > 'all()'; mv old new\n");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let ws = format!("{cwd}/ws");
+    tauri::async_runtime::block_on(async {
+        let status = repo_status(ws.clone(), None).await.unwrap();
+        assert!(status.is_jj);
+        let renamed = status.files.iter().find(|f| f.status == "R").expect("a rename").path.clone();
+        repo_discard(ws.clone(), vec!["all()".into(), renamed], false, true, None, None).await.unwrap();
+        assert_eq!([read("ws/all()"), read("ws/old"), read("ws/new"), read("ws/a")], ["", "1\n", "", "inner\n"]);
+        repo_discard(ws.clone(), vec!["a".into()], false, true, None, None).await.unwrap();
+        assert_eq!([read("ws/a"), read("a")], ["1\n", "outer\n"]);
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn worktree_remove_keeps_what_git_does_not_show() {
+    if !in_test_home("worktree_remove_keeps_what_git_does_not_show") { return }
+    let (dir, cwd) = git_dir("wthid", "echo 1 > a; git add .; git commit -qm x; git worktree add -q -b b w; cd w; mkdir sub; git update-index --skip-worktree a; echo edit > a; cd ..; git worktree add -q --detach l; cd l; git commit -q --allow-empty -m loose; echo 2 > a; git stash -q\n");
+    let remove = |p: &str| repo_worktree_remove(cwd.clone(), format!("{cwd}/{p}"), false, None, None);
+    tauri::async_runtime::block_on(async {
+        assert!(remove("w/sub").await.unwrap_err().contains("only a folder inside"));
+        assert!(remove("l").await.unwrap_err().contains("no branch")); // the stash alone does not keep it
+        remove("w").await.unwrap();
+        let trash = PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap()).join("Trash/files/w/a");
+        assert_eq!(std::fs::read_to_string(trash).unwrap(), "edit\n");
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Regressions from a review: a merge of folders wrote through a link, a read-only folder could not be
+// downloaded, and a replaced file on a machine lost its permissions.
+#[test]
+fn copies_keep_links_permissions_and_other_files() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    if !in_test_home("copies_keep_links_permissions_and_other_files") { return }
+    let dir = make_temp_dir("copies");
+    let write = |f: &str, s: &str| {
+        std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(f), s).unwrap();
+    };
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let mode = |f: &str| std::fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777;
+    let chmod = |f: &str, m: u32| std::fs::set_permissions(dir.join(f), PermissionsExt::from_mode(m)).unwrap();
+    write("src/p/x", "new");
+    write("src/p/in/y", "new");
+    write("dst/p/x", "old");
+    write("dst/p/keep", "keep");
+    write("outside", "outside");
+    std::fs::create_dir_all(dir.join("dst/p/in")).unwrap();
+    symlink(dir.join("outside"), dir.join("dst/p/in/y")).unwrap();
+    assert!(cp(&dir.join("src/p"), &dir.join("dst"), false).is_err());
+    cp(&dir.join("src/p"), &dir.join("dst"), true).unwrap();
+    assert_eq!(["dst/p/x", "dst/p/in/y", "dst/p/keep", "outside"].map(read), ["new", "new", "keep", "outside"]);
+    // A read-only folder: copied with its permissions, and nothing hidden stays behind.
+    chmod("src/p", 0o555);
+    let to = dir.join("down").to_string_lossy().into_owned();
+    let got = tauri::async_runtime::block_on(file_download(dir.join("src/p").to_string_lossy().into_owned(), None, Some(to)));
+    assert_eq!((got.is_ok(), read("down/p/x").as_str(), mode("down/p")), (true, "new", 0o555), "{got:?}");
+    assert_eq!(std::fs::read_dir(dir.join("down")).unwrap().count(), 1);
+    // On a machine.
+    let path = |f: &str| dir.join(f).to_string_lossy().into_owned();
+    write("m/secret", "old");
+    chmod("m/secret", 0o600);
+    symlink(dir.join("m/secret"), dir.join("m/link")).unwrap();
+    put_bytes(&path("m/link"), b"new", None).unwrap();
+    assert!(dir.join("m/link").symlink_metadata().unwrap().is_symlink());
+    assert_eq!((read("m/secret").as_str(), mode("m/secret")), ("new", 0o600));
+    assert!(put(&path("m/secret"), None, |_| Err("the connection broke".into())).is_err());
+    assert_eq!((read("m/secret").as_str(), std::fs::read_dir(dir.join("m")).unwrap().count()), ("new", 2));
+    symlink("missing/file", dir.join("m/dangling")).unwrap();
+    rm_by_command(&path("m/dangling"), true, None).unwrap();
+    assert_eq!(std::fs::read_dir(dir.join("m")).unwrap().count(), 2);
+    for d in ["src/p", "down/p"] { chmod(d, 0o755) }
+    let _ = std::fs::remove_dir_all(&dir);
 }

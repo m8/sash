@@ -123,8 +123,7 @@ pub(crate) async fn list_dir(
             )?;
             Ok(out
                 .lines()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
+                .map(str::to_string) // a name may begin or end with a space
                 .collect())
         } else {
             list_local_dir(&path, newest)
@@ -446,7 +445,7 @@ pub(crate) async fn file_upload(
         if local_paths.is_empty() {
             return Err("no local files specified to upload".into());
         }
-        let dest_raw = dest_dir.trim();
+        let dest_raw = dest_dir.as_str();
         if dest_raw.is_empty() {
             return Err("destination directory is empty".into());
         }
@@ -458,17 +457,15 @@ pub(crate) async fn file_upload(
 
         let mut sources: Vec<(PathBuf, String, bool)> = Vec::with_capacity(local_paths.len());
         for raw in &local_paths {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
+            if raw.is_empty() {
                 continue;
             }
-            let src = expand_local_path(trimmed);
+            let src = expand_local_path(raw);
             let meta = std::fs::metadata(&src)
                 .map_err(|e| format!("cannot access {}: {e}", src.display()))?;
             let base = src
                 .file_name()
                 .and_then(|s| s.to_str())
-                .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != "." && *s != "..")
                 .ok_or_else(|| format!("invalid source filename: {}", src.display()))?
                 .to_string();
@@ -545,30 +542,30 @@ pub(crate) async fn file_upload(
 
         // Fast path: direct scp for plain SSH machines (handles arbitrarily large files & folders)
         if let Some(ssh_target) = resolve_hc_ssh_target(m_name) {
-            let remote_spec = format!("{ssh_target}:{remote_dir}/");
-            let mut scp_args: Vec<String> = vec![
-                "-r".into(),
-                "-p".into(),
-                "-q".into(),
-                "-o".into(),
-                "BatchMode=yes".into(),
-                "-o".into(),
-                "ConnectTimeout=10".into(),
-                "-o".into(),
-                "ServerAliveInterval=5".into(),
-                "-o".into(),
-                "ServerAliveCountMax=2".into(),
-                "--".into(),
-            ];
-            for (src, _, _) in &sources {
-                scp_args.push(src.to_string_lossy().into_owned());
-            }
-            scp_args.push(remote_spec);
-            if let Ok(o) = program("scp").args(&scp_args).stdin(Stdio::null()).output() {
-                if o.status.success() {
-                    let uploaded = sources.iter().map(|(_, base, _)| join_remote(base)).collect();
-                    return Ok(UploadResult { uploaded, existing: vec![] });
-                }
+            let scp = |flags: &[&str], from: Vec<&PathBuf>, to: &str| {
+                let out = program("scp")
+                    .args(flags)
+                    .args(["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+                    .args(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--"])
+                    .args(from)
+                    .arg(format!("{ssh_target}:{to}"))
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                out.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string())
+            };
+            // What replaces a file goes beside it first. The rest can go in one connection.
+            let (replaced, rest): (Vec<_>, Vec<_>) = sources.iter().partition(|(_, _, is_dir)| overwrite && !is_dir);
+            let done = replaced
+                .iter()
+                .try_for_each(|(src, base, _)| put(&join_remote(base), Some(m_name), |part| scp(&[], vec![src], part)))
+                .and_then(|_| match rest.is_empty() {
+                    true => Ok(()),
+                    false => scp(&["-r", "-p"], rest.iter().map(|(src, _, _)| src).collect(), &format!("{remote_dir}/")),
+                });
+            if done.is_ok() {
+                let uploaded = sources.iter().map(|(_, base, _)| join_remote(base)).collect();
+                return Ok(UploadResult { uploaded, existing: vec![] });
             }
         }
 
@@ -609,7 +606,7 @@ pub(crate) async fn file_upload(
                 let bytes = std::fs::read(src)
                     .map_err(|e| format!("read {}: {e}", src.display()))?;
                 let remote_file = join_remote(base);
-                put(&bytes, &remote_file, Some(m_name))?;
+                put_bytes(&remote_file, &bytes, Some(m_name))?;
             }
             uploaded.push(join_remote(base));
         }

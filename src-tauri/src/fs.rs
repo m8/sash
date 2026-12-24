@@ -17,6 +17,13 @@ fn at(path: &Path, e: impl std::fmt::Display) -> String {
 
 // ---- rm ----
 
+/// For tests: is this really inside the temporary folder, also after links and ".."?
+#[cfg(test)]
+fn in_temp(p: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    matches!((p.parent().and_then(real), real(&std::env::temp_dir())), (Some(dir), Some(tmp)) if dir.starts_with(&tmp))
+}
+
 /// True for the home folder and every folder above it.
 pub(crate) fn holds_home(path: &Path, home: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -51,24 +58,27 @@ fn now_ms() -> u128 {
 /// `rm` for a machine: the same rules, with plain commands. Returns the trash folder.
 pub(crate) fn rm_by_command(path: &str, delete_forever: bool, machine: Option<&str>) -> Result<String, String> {
     let p = from_home(&rm_path(path)?);
-    // Both without links. Without a clear answer nothing is removed.
-    let real = run_at(&["realpath", &p, "."], None, machine)?;
-    let [item, home] = real.lines().collect::<Vec<_>>()[..] else { return Err(format!("refusing to delete \"{path}\"")) };
-    if Path::new(home).starts_with(item) {
+    // The folder without links; the item itself may be a link. Without a clear answer nothing is removed.
+    let (dir, name) = p.rsplit_once('/').ok_or("no such item")?;
+    let real = run_at(&["realpath", if dir.is_empty() { "/" } else { dir }, "."], None, machine)?;
+    let [dir, home] = real.lines().collect::<Vec<_>>()[..] else { return Err(format!("refusing to delete \"{path}\"")) };
+    let item = Path::new(dir).join(name);
+    if Path::new(home).starts_with(&item) {
         return Err("refusing to delete a folder that holds the home directory".into());
     }
     // As in `rm`: a test removes only in the temporary folder, whatever the checks above say.
     #[cfg(test)]
-    assert!(machine.is_none() && Path::new(item).starts_with(std::env::temp_dir()) && item != home);
+    assert!(machine.is_none() && in_temp(&item));
     if delete_forever {
         return run_at(&["rm", "-rf", "--", &p], None, machine);
     }
     let trash = "./.local/share/Trash/files";
     // The time keeps two items with one name apart.
-    let to = format!("{trash}/{}.{}", p.rsplit('/').next().unwrap_or(""), now_ms());
-    run_at(&["mkdir", "-p", "--", trash], None, machine)
-        .and_then(|_| run_at(&["mv", "--", &p, &to], None, machine))
-        .map_err(|e| format!("{NO_TRASH}: {e}"))?;
+    let to = format!("{trash}/{name}.{}", now_ms());
+    run_at(&["mkdir", "-p", "--", trash], None, machine).map_err(|e| format!("{NO_TRASH}: {e}"))?;
+    // Not NO_TRASH: on another file system `mv` copies, and may have stopped halfway.
+    run_at(&["mv", "--", &p, &to], None, machine)
+        .map_err(|e| format!("The move to the trash did not finish. Look at the item and at {to}: {e}"))?;
     Ok(trash.replacen('.', "~", 1))
 }
 
@@ -78,7 +88,7 @@ fn trash_local(p: &Path) -> Result<(), String> {
     use gtk::prelude::FileExt;
     // A test must never fill the user's own trash: see `in_test_home`.
     #[cfg(test)]
-    assert!(std::env::var_os("SASH_TEST_HOME").is_some(), "this test needs in_test_home");
+    assert!(in_temp(Path::new(&get_home())) && std::env::var("XDG_DATA_HOME").unwrap().starts_with(&get_home()), "this test needs in_test_home");
     // GIO reads "link/../f" as text, so the folder is resolved first. The item itself may be a link.
     let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return Err(at(p, "no such item")) };
     let real = std::fs::canonicalize(dir).map_err(|e| at(dir, e))?.join(name);
@@ -93,10 +103,17 @@ pub(crate) fn rm(paths: &[String], delete_forever: bool, machine: Option<&str>) 
     #[cfg(target_os = "linux")]
     if machine.is_none() {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-        let items = paths.iter().map(|p| rm_target(p, &home)).collect::<Result<Vec<_>, _>>()?;
+        let mut items = Vec::with_capacity(paths.len());
+        for p in &paths {
+            // After the trash failed halfway, the first items are already there.
+            if delete_forever && paths.len() > 1 && std::fs::symlink_metadata(expand_local_path(p)).is_err() {
+                continue;
+            }
+            items.push(rm_target(p, &home)?);
+        }
         // A wrong check must not cost a developer their files: tests remove only in the temporary folder.
         #[cfg(test)]
-        assert!(items.iter().all(|(p, _)| p.parent().is_some_and(|d| d.starts_with(std::env::temp_dir()))));
+        assert!(items.iter().all(|(p, _)| in_temp(p)));
         for (p, is_dir) in &items {
             match (delete_forever, *is_dir) {
                 (false, _) => trash_local(p)?,
@@ -161,7 +178,9 @@ pub(crate) async fn fs_mv(from: String, to: String, machine: Option<String>) -> 
         let on = machine.as_deref();
         let (src, dst) = (from_home(&from), from_home(&to));
         run_at(&["test", "!", "-e", &dst, "-a", "!", "-L", &dst], None, on).map_err(|_| format!("{to} already exists"))?;
-        run_at(&["mv", "--", &src, &dst], None, on).map(|_| ())
+        run_at(&["mv", "-n", "--", &src, &dst], None, on)?;
+        // `mv -n` says nothing when the target appeared only now.
+        run_at(&["test", "!", "-e", &src, "-a", "!", "-L", &src], None, on).map(|_| ()).map_err(|_| format!("{to} already exists"))
     }).await
 }
 
@@ -173,47 +192,77 @@ pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
 /// Copies a local file or folder into the folder `dir`, under the same name. With `overwrite`, a file
 /// is replaced and a folder is merged into the one that is there.
 pub(crate) fn cp(src: &Path, dir: &Path, overwrite: bool) -> Result<PathBuf, String> {
-    let dst = dir.join(src.file_name().ok_or_else(|| at(src, "no file name"))?);
+    if let (Ok(s), Ok(d)) = (std::fs::canonicalize(src), std::fs::canonicalize(dir)) {
+        if s.is_dir() && d.starts_with(&s) {
+            return Err(format!("cannot copy folder {} into itself", src.display()));
+        }
+    }
+    let name = src.file_name().ok_or_else(|| at(src, "no file name"))?;
+    let dst = dir.join(name);
     // Also through a symlink or a hard link: a copy onto itself would empty the file.
     if same_file(src, &dst) {
         return Ok(dst);
     }
+    let is_real_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
     if !overwrite && std::fs::symlink_metadata(&dst).is_ok() {
         return Err(format!("{} already exists", dst.display()));
     }
-    let fail = |e: String| format!("copy failed ({} -> {}): {e}", src.display(), dst.display());
-    if std::fs::metadata(src).map_err(|e| at(src, e))?.is_dir() {
-        if let (Ok(s), Ok(d)) = (std::fs::canonicalize(src), std::fs::canonicalize(dir)) {
-            if d.starts_with(&s) {
-                return Err(format!("cannot copy folder {} into itself", src.display()));
-            }
+    if is_real_dir(src) && is_real_dir(&dst) {
+        for entry in std::fs::read_dir(src).map_err(|e| at(src, e))? {
+            cp(&entry.map_err(|e| at(src, e))?.path(), &dst, true)?;
         }
-        let into = format!("{}/", dir.to_string_lossy().trim_end_matches('/'));
-        let out = program("cp").args(["-rp", "--", &src.to_string_lossy(), &into]).output().map_err(|e| fail(e.to_string()))?;
-        if !out.status.success() {
-            return Err(fail(String::from_utf8_lossy(&out.stderr).trim().to_string()));
-        }
-    } else {
-        // Beside the target and then renamed: a failed copy leaves the old file whole.
-        let part = Part::new(dir)?;
-        let tmp = part.path("file");
-        std::fs::copy(src, &tmp).and_then(|_| mv(&tmp, &dst, overwrite)).map_err(|e| fail(e.to_string()))?;
+        return Ok(dst);
     }
+    // Beside the target and then renamed: a failed copy leaves the old file whole, and a link in the
+    // target folder is replaced, not written through.
+    let part = Part::new(dir)?;
+    let out = program("cp").args(["-Rp", "--"]).arg(src).arg(part.path("")).output().map_err(|e| at(src, e))?;
+    if !out.status.success() {
+        return Err(format!("copy failed ({} -> {}): {}", src.display(), dst.display(), String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    take(&part.0.join(name), &dst, overwrite).map_err(|e| at(&dst, e))?;
     Ok(dst)
 }
 
-/// Writes a file on a machine beside its target and then renames it, so a broken connection leaves the
-/// old file whole.
-pub(crate) fn put(bytes: &[u8], path: &str, machine: Option<&str>) -> Result<(), String> {
+/// `mv` for a finished copy. A read-only folder cannot be moved, so it is writable for that moment.
+fn take(src: &Path, dst: &Path, overwrite: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::symlink_metadata(src)?.permissions();
+    if !std::fs::symlink_metadata(src)?.is_dir() || mode.mode() & 0o200 != 0 {
+        return mv(src, dst, overwrite);
+    }
+    std::fs::set_permissions(src, PermissionsExt::from_mode(mode.mode() | 0o700))?;
+    mv(src, dst, overwrite)?;
+    std::fs::set_permissions(dst, mode)
+}
+
+/// Replaces or makes a file on a machine. `fill` writes the new text to a file beside the target, which is
+/// then renamed, so a broken connection leaves the old file whole. Links and permissions stay.
+pub(crate) fn put(path: &str, machine: Option<&str>, fill: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
     let p = from_home(path);
-    let part = format!("{p}.{}.sash-part", now_ms());
     run_at(&["test", "!", "-d", &p], None, machine).map_err(|_| format!("{path} is a folder"))?;
-    run_at(&["dd", &format!("of={part}")], Some(bytes), machine)
-        .and_then(|_| run_at(&["mv", "-f", "--", &part, &p], None, machine))
-        .map(|_| ())
-        .inspect_err(|_| {
-            let _ = run_at(&["rm", "-f", "--", &part], None, machine);
-        })
+    let old = match run_at(&["test", "-e", &p], None, machine) {
+        Ok(_) => Some(run_at(&["realpath", &p], None, machine)?.trim_end_matches('\n').to_string()),
+        Err(_) => None,
+    };
+    let target = old.as_deref().unwrap_or(&p);
+    let dir = target.rsplit_once('/').map_or(".", |(dir, _)| dir);
+    let part = format!("{dir}/.sash-part-{}", now_ms());
+    let work = || {
+        if old.is_some() {
+            run_at(&["cp", "-p", "--", target, &part], None, machine)?; // for its permissions
+        }
+        fill(&part)?;
+        run_at(&["mv", "-f", "--", &part, target], None, machine).map(|_| ())
+    };
+    work().inspect_err(|_| {
+        let _ = run_at(&["rm", "-f", "--", &part], None, machine);
+    })
+}
+
+/// `put` with the bytes themselves.
+pub(crate) fn put_bytes(path: &str, bytes: &[u8], machine: Option<&str>) -> Result<(), String> {
+    put(path, machine, |part| run_at(&["dd", &format!("of={part}")], Some(bytes), machine).map(|_| ()))
 }
 
 /// A new folder of our own for files that are not complete yet. It is deleted with what is left in it,
@@ -242,7 +291,7 @@ impl Part {
     pub(crate) fn place(&self, item: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
         loop {
             let dst = unique_download_path(dir, name)?;
-            match mv(item, &dst, false) {
+            match take(item, &dst, false) {
                 Ok(()) => return Ok(dst),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue, // taken just now
                 Err(e) => return Err(at(&dst, e)),
@@ -253,6 +302,17 @@ impl Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
+        // A copied read-only folder cannot be emptied before this. Links are not followed.
+        fn open(dir: &Path) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, PermissionsExt::from_mode(0o700));
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    open(&e.path());
+                }
+            }
+        }
+        open(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -367,7 +427,13 @@ pub(crate) fn write_file(path: &std::path::Path, content: &[u8]) -> Result<(), S
             }
         }
     }
-    std::fs::write(path, content).map_err(fail)
+    let is_new = std::fs::symlink_metadata(path).is_err();
+    std::fs::write(path, content).map_err(|e| {
+        if is_new {
+            let _ = std::fs::remove_file(path); // no empty file on a full disk
+        }
+        fail(e)
+    })
 }
 
 pub(crate) fn atomic_write_file(path: &PathBuf, content: &[u8]) -> Result<(), String> {

@@ -47,7 +47,7 @@ type ExplorerTab = "files" | "search" | "vcs";
 function statusColor(st: string): string {
   if (st.includes("M")) return THEME.yellow;
   if (st.includes("U") || st.includes("A") || st.includes("?")) return THEME.green;
-  if (st.includes("D")) return THEME.red;
+  if (st.includes("D") || st === "!") return THEME.red; // "!" is a merge conflict
   return THEME.muted;
 }
 
@@ -338,6 +338,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
 
   const showContextMenu = (x: number, y: number, fullPath: string, isDir: boolean) => {
     closeMenu();
+    const machine = currentMachine; // the one that lists this file, also when the Space changes
     const { el: menu, item, sep: addSep } = createMenu(closeMenu, {
       left: Math.min(x, window.innerWidth - 205),
       top: y,
@@ -376,7 +377,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     addAction("Copy Path", () => api.clipboardWrite(fullPath.replace(/\/+$/, "")));
     if (isImage) {
       addAction("Copy Image", () => {
-        const targetMachine = currentMachine;
+        const targetMachine = machine;
         const targetPath = fullPath.replace(/\/+$/, "");
         showToast(`Copying ${basename(targetPath)}…`, "info");
         api
@@ -397,13 +398,13 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     addAction(
       "Delete",
       async () => {
-        const targetMachine = currentMachine;
+        const targetMachine = machine;
         const targetPath = fullPath.replace(/\/+$/, "");
         const name = basename(targetPath);
         const ok = await confirmDialog({
           title: "Delete",
           message: isDir ? `Move the folder "${name}" and everything in it to the trash?` : `Move "${name}" to the trash?`,
-          detail: targetPath,
+          detail: targetMachine ? `${targetMachine}: ${targetPath}` : targetPath,
           confirmLabel: "Move to Trash",
           danger: true,
         });
@@ -650,6 +651,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   const refreshAll = async (gen = rootGen) => {
     const sp = store.activeSpace();
     const root = resolveSpaceRoot();
+    if (currentSpaceId !== sp.id) closeMenu(); // it belongs to the files of the last Space
     currentSpaceId = sp.id;
     currentCwd = root.cwd.replace(/\/+$/, "") || "/";
     currentMachine = root.machine;
@@ -1228,6 +1230,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const scrolled = [".vcs-changes-scroll", ".vcs-graph-pane"].map((s) => [s, body.querySelector(s)?.scrollTop ?? 0] as const);
     body.innerHTML = "";
     const repoCwd = activeRepoCwd || currentCwd;
+    // What this list was made from. A question may still be open after the Space has changed.
+    const listMachine = currentMachine;
+    const isJj = repoStatus.is_jj;
     const activeRepo = getActiveRepo();
 
     const head = h("div", "tree-root-head");
@@ -1242,7 +1247,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     });
     pullBtn.onclick = () =>
       runVcs(repoStatus?.is_jj ? "Fetching…" : "Pulling…", async () => {
-        await api.repoSync(repoCwd, "pull", currentMachine);
+        await api.repoSync(repoCwd, "pull", listMachine);
         return repoStatus?.is_jj ? "Fetched" : "Pulled";
       });
 
@@ -1253,7 +1258,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     });
     pushBtn.onclick = () =>
       runVcs("Pushing…", async () => {
-        await api.repoSync(repoCwd, "push", currentMachine);
+        await api.repoSync(repoCwd, "push", listMachine);
         return "Pushed";
       });
 
@@ -1352,7 +1357,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       const msg = (drafts.get(key) ?? "").trim();
       if (!msg || vcsBusy) return;
       const gen = rootGen;
-      const machine = currentMachine;
+      const machine = listMachine;
       if (!(await guardUnsaved(store.docsUnder(machine, repoCwd), () => {}))) return;
       /** What a commit takes now. An agent may have changed more files since the list was drawn. */
       const look = async () => {
@@ -1472,42 +1477,40 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       return repoStatus.files.filter((x) => x.staged === f.staged && vcsSelected.has(`${side}:${x.path}`));
     };
     const stageFiles = async (files: RepoFile[], stage: boolean) => {
-      for (const x of files) await api.repoStage(repoCwd, x.path, stage, currentMachine);
+      for (const x of files) await api.repoStage(repoCwd, x.path, stage, listMachine);
       vcsSelected.clear();
       await refreshStatus();
       renderVcs();
     };
 
     /** For questions, when the Space has several repositories. */
-    const inRepo = () => {
+    const repoName = (() => {
       const r = discoveredRepos.length > 1 ? getActiveRepo() : null;
-      return r ? ` in ${r.rel === "." ? r.name : r.rel}` : "";
-    };
+      return `${r ? ` in ${r.rel === "." ? r.name : r.rel}` : ""}${listMachine ? ` on ${listMachine}` : ""}`;
+    })();
     const discardFiles = async (all: RepoFile[]) => {
-      const reqCwd = repoCwd;
-      const reqMachine = currentMachine;
-      const fresh = all.filter((x) => x.status === "U").map((x) => x.path);
-      const edited = all.filter((x) => x.status !== "U").map((x) => x.path);
-      const isJj = repoStatus.is_jj;
+      const fresh = isJj ? [] : all.filter((x) => x.status === "U").map((x) => x.path);
+      const edited = all.map((x) => x.path).filter((p) => !fresh.includes(p));
       const files = (list: string[]) => (list.length > 1 ? `${list.length} new files` : `the new ${list[0].endsWith("/") ? "folder" : "file"} "${basename(list[0])}"`);
       const back = isJj
-        ? "jj undo brings them back."
-        : [edited.length ? "The edits are kept in git stash." : "", fresh.length ? `Moves ${files(fresh)} to the trash.` : ""].filter(Boolean).join("\n");
+        ? ["jj undo brings them back."]
+        : [...(edited.length ? ["The edits are kept in git stash."] : []), ...(fresh.length ? [`Moves ${files(fresh)} to the trash.`] : [])];
       const ok = await confirmDialog({
         title: "Discard Changes",
-        message: all.length > 1 ? `Discard the changes to ${all.length} files${inRepo()}?` : `Discard changes to "${basename(all[0].path)}"${inRepo()}?`,
-        detail: `${all.map((x) => x.path).slice(0, 8).join("\n")}${all.length > 8 ? "\n…" : ""}\n${back}`,
+        message: `Discard the changes to ${all.length > 1 ? `${all.length} files` : `"${basename(all[0].path)}"`}${repoName}?`,
+        detail: [...all.map((x) => x.path).slice(0, 8), ...(all.length > 8 ? ["…"] : []), ...back].join("\n"),
         confirmLabel: "Discard",
         danger: true,
       });
       if (!ok) return;
       try {
-        if (isJj) await api.repoDiscard(reqCwd, all.map((x) => x.path), false, reqMachine);
-        else {
-          if (edited.length) await api.repoDiscard(reqCwd, edited, false, reqMachine);
-          if (fresh.length) {
-            await trashOrAsk((forever) => api.repoDiscard(reqCwd, fresh, true, reqMachine, forever), `Permanently delete ${files(fresh)}?`, fresh.slice(0, 8).join("\n"));
-          }
+        if (edited.length) await api.repoDiscard(repoCwd, edited, { jj: isJj }, listMachine);
+        if (fresh.length) {
+          await trashOrAsk(
+            (deleteForever) => api.repoDiscard(repoCwd, fresh, { untracked: true, deleteForever }, listMachine),
+            `Permanently delete ${files(fresh)}${repoName}?`,
+            fresh.slice(0, 8).join("\n"),
+          );
         }
       } catch (err) {
         showToast(`Discard stopped: ${errorText(err)}`, "error");
@@ -1526,11 +1529,11 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       });
       if (!ok) return;
       const file = `${repoCwd}/.gitignore`;
-      const old = await api.fileReadText(file, currentMachine).catch((err) => {
+      const old = await api.fileReadText(file, listMachine).catch((err) => {
         if (isMissingFile(err)) return "";
         throw err;
       });
-      await api.fsWrite(file, `${old}${old && !old.endsWith("\n") ? "\n" : ""}${patterns.join("\n")}\n`, currentMachine);
+      await api.fsWrite(file, `${old}${old && !old.endsWith("\n") ? "\n" : ""}${patterns.join("\n")}\n`, listMachine);
       vcsSelected.clear();
       await refreshStatus();
       renderVcs();
@@ -1575,7 +1578,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       const openBtn = h("button", "icon-btn vcs-act", { innerHTML: uiIcon("openFile", 12), title: "Open file" });
       openBtn.onclick = (e) => {
         e.stopPropagation();
-        cbs.onOpenFile(`${repoCwd}/${f.path}`, currentMachine);
+        cbs.onOpenFile(`${repoCwd}/${f.path}`, listMachine);
       };
       actions.appendChild(openBtn);
 
@@ -1635,14 +1638,14 @@ export function createExplorer(cbs: ExplorerCallbacks) {
             renderVcs();
           }
         }
-        cbs.onOpenDiff(repoCwd, f.path, currentMachine, {
+        cbs.onOpenDiff(repoCwd, f.path, listMachine, {
           rev: opts.rev ?? (opts.staged ? STAGED : undefined),
           isJj: repoStatus.is_jj,
           preview: settings.value.previewTabs,
         });
       };
       row.ondblclick = () =>
-        cbs.onOpenDiff(repoCwd, f.path, currentMachine, {
+        cbs.onOpenDiff(repoCwd, f.path, listMachine, {
           rev: opts.rev ?? (opts.staged ? STAGED : undefined),
           isJj: repoStatus.is_jj,
           preview: false,
@@ -1660,7 +1663,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         rowMenu(e, [
           [
             ["Open Changes", () => row.ondblclick?.(e)],
-            [`Open File${n}`, () => all.forEach((x) => cbs.onOpenFile(full(x), currentMachine))],
+            [`Open File${n}`, () => all.forEach((x) => cbs.onOpenFile(full(x), listMachine))],
           ],
           opts.rev || repoStatus.is_jj
             ? []
@@ -1717,7 +1720,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       });
       unstageAll.onclick = async (e) => {
         e.stopPropagation();
-        await api.repoStage(repoCwd, null, false, currentMachine);
+        await api.repoStage(repoCwd, null, false, listMachine);
         await refreshStatus();
         renderVcs();
       };
@@ -1739,21 +1742,9 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         innerHTML: uiIcon("discard", 12),
         title: repoStatus.is_jj ? "Restore all (@)" : "Discard all tracked changes",
       });
-      discAll.onclick = async (e) => {
+      discAll.onclick = (e) => {
         e.stopPropagation();
-        const reqCwd = repoCwd;
-        const reqMachine = currentMachine;
-        const ok = await confirmDialog({
-          title: "Discard All Changes",
-          message: `Discard the changes to ${changedFiles.length === 1 ? `"${basename(changedFiles[0].path)}"` : `all ${changedFiles.length} files`}${inRepo()}?`,
-          detail: repoStatus.is_jj ? "jj undo brings them back." : "The edits are kept in git stash. New files stay.",
-          confirmLabel: "Discard All",
-          danger: true,
-        });
-        if (!ok) return;
-        await api.repoDiscard(reqCwd, null, false, reqMachine).catch((err) => showToast(`Discard stopped: ${errorText(err)}`, "error"));
-        await refreshStatus();
-        renderVcs();
+        void discardFiles(changedFiles);
       };
       chActions.push(discAll);
 
@@ -1764,7 +1755,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         });
         stageAllBtn.onclick = async (e) => {
           e.stopPropagation();
-          await api.repoStage(repoCwd, null, true, currentMachine).catch((err) => showToast(errorText(err), "error"));
+          await api.repoStage(repoCwd, null, true, listMachine).catch((err) => showToast(errorText(err), "error"));
           await refreshStatus();
           renderVcs();
         };
@@ -1817,7 +1808,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         const actions = h("span", "vcs-row-actions");
         actions.append(
           actBtn("minus", "Add this folder to .gitignore", () => ignorePaths([`/${g.dir}/`])),
-          act("plus", "Stage all new files in this folder", () => api.repoStage(repoCwd, g.dir, true, currentMachine)),
+          act("plus", "Stage all new files in this folder", () => api.repoStage(repoCwd, g.dir, true, listMachine)),
         );
         row.append(
           h("span", "tree-chevron", { innerHTML: uiIcon(open ? "chevronDown" : "chevronRight", 11) }),
@@ -1827,7 +1818,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
         );
         row.oncontextmenu = (e) =>
           rowMenu(e, [
-            [[`Stage Folder (${g.files.length} files)`, () => void api.repoStage(repoCwd, g.dir, true, currentMachine).then(() => refreshStatus()).then(renderVcs)]],
+            [[`Stage Folder (${g.files.length} files)`, () => void api.repoStage(repoCwd, g.dir, true, listMachine).then(() => refreshStatus()).then(renderVcs)]],
             [["Copy Path", () => void api.clipboardWrite(`${repoCwd}/${g.dir}`)]],
             [["Add Folder to .gitignore", () => void ignorePaths([`/${g.dir}/`])]],
           ]);
@@ -1877,7 +1868,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
           if (!commitFilesCache.has(c.id)) {
             const myGen = rootGen;
             const reqCwd = repoCwd;
-            const reqMachine = currentMachine;
+            const reqMachine = listMachine;
             renderVcs();
             const cFiles = await api.repoCommitFiles(reqCwd, c.id, reqMachine).catch(() => []);
             if (myGen !== rootGen) return;
