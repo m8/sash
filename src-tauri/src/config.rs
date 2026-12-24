@@ -111,6 +111,27 @@ pub(crate) async fn workbench_load_file(name: String) -> Result<Option<String>, 
     }).await
 }
 
+/// The user's tmux.conf, from the places where tmux looks for it. Only the first MB.
+pub(crate) fn read_tmux_conf(home: &std::path::Path, xdg: Option<PathBuf>) -> Option<String> {
+    use std::io::Read;
+    let mut places = vec![home.join(".tmux.conf")];
+    places.extend(xdg.map(|x| x.join("tmux/tmux.conf")));
+    places.push(home.join(".config/tmux/tmux.conf"));
+    let path = places.into_iter().find(|p| p.is_file())?;
+    let mut raw = Vec::new();
+    std::fs::File::open(path).ok()?.take(1 << 20).read_to_end(&mut raw).ok()?;
+    Some(String::from_utf8_lossy(&raw).into_owned())
+}
+
+#[tauri::command]
+pub(crate) async fn tmux_conf() -> Result<Option<String>, String> {
+    blocking(|| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+        let xdg = std::env::var("XDG_CONFIG_HOME").ok().filter(|x| !x.is_empty()).map(PathBuf::from);
+        Ok(read_tmux_conf(std::path::Path::new(&home), xdg))
+    }).await
+}
+
 /// Saves a user's file so that a crash or a full disk never leaves it cut short: writes a temporary
 /// file next to it, then renames. Keeps symlinks and permissions. Writes in place when a rename would
 /// change more than the content (hard links, another owner) or the folder is not writable.

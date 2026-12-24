@@ -9,6 +9,7 @@ import { promptDialog } from "./dialogs";
 import { escapeHtml } from "./html";
 import { h, isEditorBody, isTextField } from "./dom";
 import { openModal } from "./modal";
+import { createTmuxKeys, focusNextPane, TMUX_KEYS, tmuxPrefixLabel } from "./tmux_keys";
 import { chordLabel, chordOf, commandForEvent, isRecordingKeys, keysOf, KEY_COMMANDS, normalizeChord } from "./keymap";
 
 export type Direction = "left" | "right" | "up" | "down";
@@ -190,6 +191,16 @@ export function toggleShortcutsModal() {
     ],
   });
 
+  if (settings.value.tmuxKeys) {
+    groups.push({
+      title: `tmux keys: ${tmuxPrefixLabel()}, then`,
+      rows: [
+        ...TMUX_KEYS.map((t): [string, string] => [t.label, t.name]),
+        [tmuxPrefixLabel(), "Send the prefix to the program in the terminal"],
+      ],
+    });
+  }
+
   const extShortcuts = extensions.listShortcuts();
   if (extShortcuts.length > 0) {
     groups.push({
@@ -280,8 +291,123 @@ export function installShortcuts(actions: ShortcutActions) {
     if (next) actions.onOpenAgent(next);
   };
 
+  const run = (cmd: string) => {
+    if (cmd === "app.reload") {
+      void guardUnsaved(null, () => window.location.reload());
+      return;
+    }
+
+    if (cmd.startsWith("space.select:")) {
+      store.selectSpaceByIndex(Number(cmd.split(":")[1]));
+    } else if (cmd === "space.next") {
+      store.stepSpace(1);
+    } else if (cmd === "space.prev") {
+      store.stepSpace(-1);
+    } else if (cmd === "space.new") {
+      actions.onNewSpace();
+    } else if (cmd === "space.rename") {
+      const sp = store.activeSpace();
+      promptDialog({
+        title: "Rename Space",
+        defaultValue: sp.name,
+        confirmLabel: "Rename",
+      }).then((next) => {
+        if (next?.trim()) store.renameSpace(sp.id, next.trim());
+      });
+    } else if (cmd.startsWith("view.select:")) {
+      store.selectViewByIndex(Number(cmd.split(":")[1]));
+    } else if (cmd === "view.last") {
+      store.toggleLastView();
+    } else if (cmd === "view.next") {
+      store.stepView(1);
+    } else if (cmd === "view.prev") {
+      store.stepView(-1);
+    } else if (cmd === "view.new") {
+      actions.onNewView();
+    } else if (cmd === "view.close") {
+      actions.onCloseView();
+    } else if (cmd === "view.rename") {
+      const v = store.activeView();
+      if (!v) return;
+      promptDialog({
+        title: "Rename View",
+        defaultValue: v.name,
+        confirmLabel: "Rename",
+      }).then((next) => {
+        if (next?.trim()) store.renameView(v.id, next.trim());
+      });
+    } else if (cmd.startsWith("pane.smart_go:")) {
+      smartNavigate(cmd.split(":")[1] as Direction);
+    } else if (cmd.startsWith("pane.go:")) {
+      const dir = cmd.split(":")[1] as Direction;
+      const view = store.activeView();
+      if (!view) return;
+      const neighbor = findNeighborPane(dir);
+      if (neighbor) store.focusPane(view.id, neighbor);
+    } else if (cmd.startsWith("pane.swap:")) {
+      const dir = cmd.split(":")[1] as Direction;
+      const view = store.activeView();
+      if (!view || !view.activePaneId) return;
+      const neighbor = findNeighborPane(dir);
+      if (neighbor) store.swapPanes(view.id, view.activePaneId, neighbor);
+    } else if (cmd === "pane.split:right") {
+      actions.onSplitPane("row");
+    } else if (cmd === "pane.split:down") {
+      actions.onSplitPane("col");
+    } else if (cmd === "pane.close") {
+      actions.onClosePane();
+    } else if (cmd === "app.undo_close") {
+      actions.onUndoClose();
+    } else if (cmd === "pane.zoom") {
+      store.toggleZoomPane();
+    } else if (cmd.startsWith("pane.layout:")) {
+      const preset = cmd.split(":")[1] as "grid" | "main-stack" | "equalize";
+      const view = store.activeView();
+      if (view) store.applyGridLayout(view.id, preset);
+    } else if (cmd === "agent.next") {
+      cycleAgent(1);
+    } else if (cmd === "agent.prev") {
+      cycleAgent(-1);
+    } else if (cmd === "layout.sidebar") {
+      store.toggleSidebar();
+    } else if (cmd === "explorer.files") {
+      store.toggleExplorer("files");
+    } else if (cmd === "explorer.search") {
+      // Open, but the keyboard is elsewhere: go to its field instead of closing it.
+      const field = document.querySelector<HTMLElement>(".explorer .search-box input");
+      if (field && store.activeView()?.explorerMode === "search" && document.activeElement !== field) field.focus();
+      else store.toggleExplorer("search");
+    } else if (cmd === "explorer.vcs") {
+      store.toggleExplorer("vcs");
+    } else if (cmd === "app.quick_open") {
+      actions.onQuickOpen?.("");
+    } else if (cmd === "app.command_palette") {
+      actions.onQuickOpen?.(">");
+    } else if (cmd === "app.settings") {
+      actions.onOpenSettings();
+    } else if (cmd === "app.help") {
+      toggleShortcutsModal();
+    } else if (cmd === "app.zoom_in") {
+      settings.update({ zoom: Math.min(1.5, +(settings.value.zoom + 0.1).toFixed(2)) });
+    } else if (cmd === "app.zoom_out") {
+      settings.update({ zoom: Math.max(0.75, +(settings.value.zoom - 0.1).toFixed(2)) });
+    } else if (cmd === "app.zoom_reset") {
+      settings.update({ zoom: 1 });
+    } else if (cmd === "tmux.next_pane") {
+      focusNextPane();
+    } else if (cmd === "tmux.spaces") {
+      actions.onQuickOpen?.("@");
+    }
+  };
+
+  const tmuxKeys = createTmuxKeys(run);
   const onKeydown = (e: KeyboardEvent) => {
       if (isRecordingKeys()) return; // Settings, Keys is waiting for a new key
+      if (tmuxKeys.onKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (closeDocTabOnKey(e)) return;
       // Don't hijack typing inside any non-xterm text input, or fire behind open modals
       const target = e.target as HTMLElement | null;
@@ -317,109 +443,11 @@ export function installShortcuts(actions: ShortcutActions) {
       e.preventDefault();
       e.stopPropagation();
 
-      if (cmd === "app.reload") {
-        void guardUnsaved(null, () => window.location.reload());
-        return;
-      }
-
-      if (cmd.startsWith("space.select:")) {
-        store.selectSpaceByIndex(Number(cmd.split(":")[1]));
-      } else if (cmd === "space.next") {
-        store.stepSpace(1);
-      } else if (cmd === "space.prev") {
-        store.stepSpace(-1);
-      } else if (cmd === "space.new") {
-        actions.onNewSpace();
-      } else if (cmd === "space.rename") {
-        const sp = store.activeSpace();
-        promptDialog({
-          title: "Rename Space",
-          defaultValue: sp.name,
-          confirmLabel: "Rename",
-        }).then((next) => {
-          if (next?.trim()) store.renameSpace(sp.id, next.trim());
-        });
-      } else if (cmd.startsWith("view.select:")) {
-        store.selectViewByIndex(Number(cmd.split(":")[1]));
-      } else if (cmd === "view.last") {
-        store.toggleLastView();
-      } else if (cmd === "view.next") {
-        store.stepView(1);
-      } else if (cmd === "view.prev") {
-        store.stepView(-1);
-      } else if (cmd === "view.new") {
-        actions.onNewView();
-      } else if (cmd === "view.close") {
-        actions.onCloseView();
-      } else if (cmd === "view.rename") {
-        const v = store.activeView();
-        if (!v) return;
-        promptDialog({
-          title: "Rename View",
-          defaultValue: v.name,
-          confirmLabel: "Rename",
-        }).then((next) => {
-          if (next?.trim()) store.renameView(v.id, next.trim());
-        });
-      } else if (cmd.startsWith("pane.smart_go:")) {
-        smartNavigate(cmd.split(":")[1] as Direction);
-      } else if (cmd.startsWith("pane.go:")) {
-        const dir = cmd.split(":")[1] as Direction;
-        const view = store.activeView();
-        if (!view) return;
-        const neighbor = findNeighborPane(dir);
-        if (neighbor) store.focusPane(view.id, neighbor);
-      } else if (cmd.startsWith("pane.swap:")) {
-        const dir = cmd.split(":")[1] as Direction;
-        const view = store.activeView();
-        if (!view || !view.activePaneId) return;
-        const neighbor = findNeighborPane(dir);
-        if (neighbor) store.swapPanes(view.id, view.activePaneId, neighbor);
-      } else if (cmd === "pane.split:right") {
-        actions.onSplitPane("row");
-      } else if (cmd === "pane.split:down") {
-        actions.onSplitPane("col");
-      } else if (cmd === "pane.close") {
-        actions.onClosePane();
-      } else if (cmd === "app.undo_close") {
-        actions.onUndoClose();
-      } else if (cmd === "pane.zoom") {
-        store.toggleZoomPane();
-      } else if (cmd.startsWith("pane.layout:")) {
-        const preset = cmd.split(":")[1] as "grid" | "main-stack" | "equalize";
-        const view = store.activeView();
-        if (view) store.applyGridLayout(view.id, preset);
-      } else if (cmd === "agent.next") {
-        cycleAgent(1);
-      } else if (cmd === "agent.prev") {
-        cycleAgent(-1);
-      } else if (cmd === "layout.sidebar") {
-        store.toggleSidebar();
-      } else if (cmd === "explorer.files") {
-        store.toggleExplorer("files");
-      } else if (cmd === "explorer.search") {
-        // Open, but the keyboard is elsewhere: go to its field instead of closing it.
-        const field = document.querySelector<HTMLElement>(".explorer .search-box input");
-        if (field && store.activeView()?.explorerMode === "search" && document.activeElement !== field) field.focus();
-        else store.toggleExplorer("search");
-      } else if (cmd === "explorer.vcs") {
-        store.toggleExplorer("vcs");
-      } else if (cmd === "app.quick_open") {
-        actions.onQuickOpen?.("");
-      } else if (cmd === "app.command_palette") {
-        actions.onQuickOpen?.(">");
-      } else if (cmd === "app.settings") {
-        actions.onOpenSettings();
-      } else if (cmd === "app.help") {
-        toggleShortcutsModal();
-      } else if (cmd === "app.zoom_in") {
-        settings.update({ zoom: Math.min(1.5, +(settings.value.zoom + 0.1).toFixed(2)) });
-      } else if (cmd === "app.zoom_out") {
-        settings.update({ zoom: Math.max(0.75, +(settings.value.zoom - 0.1).toFixed(2)) });
-      } else if (cmd === "app.zoom_reset") {
-        settings.update({ zoom: 1 });
-      }
+      run(cmd);
   };
   window.addEventListener("keydown", onKeydown, { capture: true });
-  return () => window.removeEventListener("keydown", onKeydown, { capture: true });
+  return () => {
+    window.removeEventListener("keydown", onKeydown, { capture: true });
+    tmuxKeys.dispose();
+  };
 }

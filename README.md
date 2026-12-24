@@ -101,6 +101,21 @@ Optional parts are extensions, and you switch each one on or off in Settings.
 
 Your own extension is one JavaScript file in `~/.config/sash/extensions/`, with no build step. Sash is built from plain web page elements (the DOM), without a framework, so an extension is ordinary web code. An extension file runs with the full rights of the app, so install only files you trust.
 
+## Coming from tmux
+
+Switch on “tmux keys” in Settings, Keys. Sash asks once when it finds your `tmux.conf`, and takes the prefix from it.
+
+| tmux | Sash |
+|---|---|
+| Session | Space |
+| Window | View |
+| Pane | Pane |
+| Detach | Close the window; terminals and agents keep running |
+
+After the prefix, these keys work: `%` and `"` split, the arrow keys and `o` move between panes, `c` `n` `p` and `1`–`9` are for Views, `z` zooms, `x` closes, `,` renames, `s` lists the Spaces and `?` shows all shortcuts.
+
+You can also keep tmux and run it in a Sash terminal. There the prefix and its keys go to tmux. When Sash cannot see tmux, for example behind your own `ssh`, press the prefix twice.
+
 ## Next to similar tools
 
 | | Sash | [Herdr app](https://herdr.dev) | [Orca](https://github.com/stablyai/orca) | [T3 Code](https://github.com/pingdotgg/t3code) |

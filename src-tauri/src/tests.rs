@@ -1348,3 +1348,16 @@ fn a_broken_json_file_is_kept() {
     assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{\"a\": [\"ctrl+x\"],,}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tmux_conf_is_read_from_the_places_of_tmux() {
+    let home = make_temp_dir("tmux-conf");
+    assert_eq!(read_tmux_conf(&home, None), None);
+    std::fs::create_dir_all(home.join(".config/tmux")).unwrap();
+    std::fs::write(home.join(".config/tmux/tmux.conf"), "set -g prefix C-a\n").unwrap();
+    assert_eq!(read_tmux_conf(&home, None).as_deref(), Some("set -g prefix C-a\n"));
+    // The file in the home folder comes first, also with bytes that are not UTF-8.
+    std::fs::write(home.join(".tmux.conf"), b"set -g prefix C-Space # \xff\n").unwrap();
+    assert!(read_tmux_conf(&home, None).unwrap().starts_with("set -g prefix C-Space"));
+    let _ = std::fs::remove_dir_all(&home);
+}

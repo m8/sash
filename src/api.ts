@@ -338,6 +338,8 @@ export const api = {
     invoke<string | null>("workbench_load_file", { name }),
   workbenchSaveFile: (name: "state.json" | "settings.json" | "keys.json" | "sash.log", content: string) =>
     invoke<void>("workbench_save_file", { name, content }),
+  /** The text of the user's tmux.conf, or null without one. */
+  tmuxConf: () => invoke<string | null>("tmux_conf"),
   workbenchBinaryChanged: () => invoke<boolean>("workbench_binary_changed"),
   sashExePath: () => invoke<string>("sash_exe_path"),
   workbenchRelaunch: () => invoke<void>("workbench_relaunch"),

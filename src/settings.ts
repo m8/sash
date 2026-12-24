@@ -21,6 +21,8 @@ export interface WorkbenchSettings {
   /** Panes glide when the layout changes. null: not chosen yet, so the desktop decides. */
   animations: boolean | null;
   wordWrapDocs: boolean;
+  /** The tmux prefix and its keys run Sash commands (ui/tmux_keys.ts). null: not asked yet. */
+  tmuxKeys: boolean | null;
   /** Save edited files without Ctrl+S (panes/file_save.ts). */
   autoSave: boolean;
   tabSize: 2 | 4;
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: WorkbenchSettings = {
   cursorBlink: true,
   animations: null,
   wordWrapDocs: true,
+  tmuxKeys: null,
   autoSave: false,
   tabSize: 2,
   previewTabs: true,

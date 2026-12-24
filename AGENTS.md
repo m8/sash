@@ -33,7 +33,7 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 - Guard async results with a generation counter; the user may have switched Space meanwhile.
 - Every close or reload goes through `guardUnsaved`; save editor text with `saveChecked`.
 - Batch remote commands (`api.listDirs`); each one costs about 80 ms.
-- Check `shortcuts.ts` before adding a key; terminal keys follow Herdr.
+- Check `shortcuts.ts` before adding a key; terminal keys follow Herdr. The tmux prefix keys are in `ui/tmux_keys.ts`.
 
 ## Security
 

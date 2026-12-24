@@ -53,6 +53,7 @@ import { unsavedDocs } from "./panes/unsaved";
 import { openPeekModal } from "./ui/peek_modal";
 import { openWorktreeModal } from "./ui/worktree_modal";
 import { installShortcuts, toggleShortcutsModal } from "./ui/shortcuts";
+import { startTmuxKeys } from "./ui/tmux_keys";
 import { focusPaneAfterClicks, setPaneFocus } from "./ui/focus";
 import { toggleSettingsModal } from "./ui/settings_modal";
 import {
@@ -2286,6 +2287,7 @@ async function main() {
     onOpenSettings: () => openSettings("behavior"),
     onQuickOpen: (prefix) => toggleQuickOpen(prefix, quickOpenActions),
   });
+  void startTmuxKeys();
 
   // Commands by id, for extensions (the Vim leader keys): every palette command, and a few for a document.
   window.addEventListener("sash:command", (e) => {

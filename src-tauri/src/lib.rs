@@ -108,6 +108,7 @@ pub fn run() {
             hc_herdr_spaces,
             hc_herdr_sync_space,
             workbench_load_file,
+            tmux_conf,
             workbench_save_file,
             workbench_binary_changed,
             workbench_relaunch,

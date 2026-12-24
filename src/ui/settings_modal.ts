@@ -17,6 +17,7 @@ import { uiIcon } from "./icons";
 import { h } from "./dom";
 import { keepFocus } from "./focus";
 import { createMenu } from "./menu";
+import { setTmuxKeys, tmuxPrefixLabel } from "./tmux_keys";
 import {
   chordLabel,
   chordOf,
@@ -649,6 +650,13 @@ export function toggleSettingsModal(
     keyList = h("div", "key-list");
     content.append(
       search,
+      row(
+        "tmux keys",
+        settings.value.tmuxKeys
+          ? `${tmuxPrefixLabel()}, then a tmux key such as % or c. In a terminal where tmux runs, the keys go to tmux.`
+          : "Use the prefix from your tmux.conf (or Ctrl+B) and the usual tmux keys for panes and Views.",
+        toggle(settings.value.tmuxKeys === true, (v) => void setTmuxKeys(v)),
+      ),
       row(
         "keys.json",
         "Your keys are saved in ~/.config/sash/keys.json. You can also edit the file and reload it here.",
