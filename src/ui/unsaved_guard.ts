@@ -17,25 +17,23 @@ export async function guardUnsaved(ids: Iterable<string> | null, close: () => vo
   if (asking) return false;
   asking = true;
   try {
-    if (settings.value.autoSave) {
-      await Promise.all(list.map((d) => d.save(true)));
-      list = unsavedDocs(ids);
-      if (list.length === 0) {
-        close();
-        return true;
+    // Again after each save: the user can type on while a slow machine writes.
+    for (let first = true; list.length > 0; first = false, list = unsavedDocs(ids)) {
+      if (first && settings.value.autoSave) {
+        await Promise.all(list.map((d) => d.save(true)));
+        continue;
       }
-    }
-    const choice = await choiceDialog<"discard" | "save">({
-      title: "Unsaved Changes",
-      message: list.length === 1 ? `Save changes to "${list[0].title}"?` : `Save changes to ${list.length} files?`,
-      detail: list.length === 1 ? undefined : list.map((d) => d.title).join(", "),
-      choices: [
-        { id: "discard", label: "Don't Save", style: "danger" },
-        { id: "save", label: "Save", style: "primary" },
-      ],
-    });
-    if (!choice) return false;
-    if (choice === "save") {
+      const choice = await choiceDialog<"discard" | "save">({
+        title: "Unsaved Changes",
+        message: list.length === 1 ? `Save changes to "${list[0].title}"?` : `Save changes to ${list.length} files?`,
+        detail: list.length === 1 ? undefined : list.map((d) => d.title).join(", "),
+        choices: [
+          { id: "discard", label: "Don't Save", style: "danger" },
+          { id: "save", label: "Save", style: "primary" },
+        ],
+      });
+      if (!choice) return false;
+      if (choice === "discard") break;
       for (const d of list) if (!(await d.save())) return false;
     }
     close();

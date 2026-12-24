@@ -116,6 +116,8 @@ export function registerDiffPane() {
       /** True while a load sets the text, which must not count as an edit (an edit pins a preview tab). */
       let filling = false;
       let dirty = false;
+      /** The file was deleted while it was open: the text here is the last copy. */
+      let gone = false;
       let saving = false;
       /** True when the last load worked and nothing is loading now. */
       let ready = false;
@@ -153,7 +155,7 @@ export function registerDiffPane() {
       const updateDirty = () => {
         if (isCommitDiff || filling) return;
         const was = dirty;
-        dirty = modModel.getValue() !== savedText;
+        dirty = gone || modModel.getValue() !== savedText;
         if (dirty !== was) markTab(pane.id, dirty);
         if (dirty) _ctx.pinSelf?.();
         saveBtn.disabled = !dirty || saving;
@@ -170,8 +172,11 @@ export function registerDiffPane() {
       };
 
       const loadDiff = async () => {
+        if (loading) return;
         ready = false;
         loading = true;
+        // Text typed while it loads would be replaced by the answer.
+        if (!isCommitDiff) diffEditor.getModifiedEditor().updateOptions({ readOnly: true });
         if (!loadFailed) showPath(); // a retry keeps the reason on the screen until it works
         try {
           let orig = "";
@@ -197,6 +202,7 @@ export function registerDiffPane() {
           if (disposed) return;
           origModel.setValue(orig);
           diskText = cur;
+          gone = false;
           filling = true;
           modModel.setValue(cur);
           filling = false;
@@ -269,6 +275,14 @@ export function registerDiffPane() {
               status.textContent = "Changed on disk. Your unsaved text is kept; saving will ask first.";
               status.style.color = "var(--yellow)";
             },
+            missing: (on) => {
+              if (on && !diskText) return; // it was not there from the start
+              gone = on;
+              updateDirty();
+              if (!on) return showPath();
+              status.textContent = "Deleted on disk. The text here is kept; Ctrl+S writes the file again.";
+              status.style.color = "var(--yellow)";
+            },
             retry: () => {
               if (machine && loadFailed && !loading) void loadDiff();
             },
@@ -282,11 +296,16 @@ export function registerDiffPane() {
         try {
           const shownText = modModel.getValue();
           const text = keepBom(diskText, shownText);
-          if (quiet && mixedLineEnds(diskText)) return false; // Ctrl+S may change them, auto save not
+          if (quiet && mixedLineEnds(diskText)) {
+            status.textContent = "Not saved: this file has several kinds of line ends. Ctrl+S saves it with one kind.";
+            status.style.color = "var(--yellow)";
+            return false;
+          }
           if (!(await saveChecked(fullPath, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
           savedText = shownText;
           diskText = text;
+          gone = false;
           if (quiet) {
             showPath();
             return true;

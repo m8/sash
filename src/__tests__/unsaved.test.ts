@@ -335,6 +335,23 @@ describe("unsaved and changed files", () => {
     untrack();
   });
 
+  it("asks again when the user typed while the save was writing", async () => {
+    let dirty = true;
+    const save = vi.fn(async () => true); // written, but new text came meanwhile
+    const untrack = trackDoc("y", { title: "y.ts", isDirty: () => dirty, save });
+    const close = vi.fn();
+    const p = guardUnsaved(["y"], close);
+    button("Save").click();
+    await flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(close).not.toHaveBeenCalled();
+    dirty = false;
+    button("Save").click();
+    expect(await p).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    untrack();
+  });
+
   it("automatic clean-up keeps a Space with unsaved text", () => {
     const keep = store.addSpace("mem-old", null, "/mem");
     store.openDoc({ kind: "editor", title: "n", path: "/mem/n", machine: null }, { spaceId: keep.id });

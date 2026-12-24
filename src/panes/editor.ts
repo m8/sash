@@ -183,6 +183,8 @@ export function registerEditorPane() {
       /** True while a load sets the text, which must not count as an edit (an edit pins a preview tab). */
       let filling = false;
       let dirty = false;
+      /** The file was deleted: the text here is the last copy, so it counts as unsaved. */
+      let gone = false;
       let saving = false;
       let loading = false;
       let loadFailed = false;
@@ -191,7 +193,7 @@ export function registerEditorPane() {
       const updateDirty = () => {
         if (filling) return;
         const was = dirty;
-        dirty = model.getValue() !== savedText;
+        dirty = gone || model.getValue() !== savedText;
         if (dirty !== was) markTab(pane.id, dirty);
         if (dirty) _ctx.pinSelf?.();
         saveBtn.disabled = saving;
@@ -206,6 +208,7 @@ export function registerEditorPane() {
       };
 
       const loadFile = async () => {
+        if (loading) return; // a second answer would replace what was typed after the first
         loading = true;
         // Only for a slow read, so that the text does not jump. A retry keeps the reason until it works.
         const slow = loadFailed ? 0 : window.setTimeout(() => !disposed && say("Loading…"), 400);
@@ -215,6 +218,7 @@ export function registerEditorPane() {
           if (disposed) return;
           openStep(path, "read");
           diskText = text;
+          gone = false;
           filling = true;
           model.setValue(text);
           filling = false;
@@ -257,7 +261,9 @@ export function registerEditorPane() {
           say(on ? "Changed on disk. Your unsaved text is kept; saving will ask first." : "", "var(--yellow)");
         },
         missing: (on) => {
-          say(on ? "Deleted on disk. The text here is kept." : "", "var(--yellow)");
+          gone = on;
+          updateDirty();
+          say(on ? "Deleted on disk. The text here is kept; Ctrl+S writes the file again." : "", "var(--yellow)");
         },
         retry: () => {
           if (machine && loadFailed && !loading) void loadFile();
@@ -272,11 +278,15 @@ export function registerEditorPane() {
         try {
           const shownText = model.getValue();
           const text = keepBom(diskText, shownText);
-          if (quiet && mixedLineEnds(diskText)) return false; // Ctrl+S may change them, auto save not
+          if (quiet && mixedLineEnds(diskText)) {
+            say("Not saved: this file has several kinds of line ends. Ctrl+S saves it with one kind.", "var(--yellow)");
+            return false;
+          }
           if (!(await saveChecked(path, machine, diskText, text, quiet))) return false;
           if (disposed) return true;
           savedText = shownText;
           diskText = text;
+          gone = false;
           bars.refresh();
           say("");
           return true;
