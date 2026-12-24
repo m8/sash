@@ -1494,6 +1494,12 @@ class Store {
     this.syncSpaceToHerdr("upsert", sp.machine, sp.herdrId, sp.name, sp.cwd, sp.id);
   }
 
+  /** The name after a move to `cwd`. A name that the user chose stays; "space" or the old folder's name does not. */
+  nameInFolder(sp: SpaceModel, cwd: string): string {
+    const own = !/^space( \d+)?$/.test(sp.name) && sp.name !== basename(sp.cwd);
+    return own ? sp.name : basename(cwd) || sp.name;
+  }
+
   updateSpaceRoot(spaceId: string, machine: string | null, cwd: string, name?: string) {
     const sp = this.state.spaces.find((s) => s.id === spaceId);
     if (!sp) return;
@@ -1501,7 +1507,7 @@ class Store {
     const oldHerdrId = sp.herdrId;
     sp.machine = machine;
     sp.cwd = cwd.replace(/\/+$/, "") || "/";
-    if (name && name.trim()) sp.name = name.trim();
+    sp.name = name?.trim() || sp.name;
     if (!sp.herdrId) sp.herdrId = makeHerdrSpaceId();
     delete this.state.spaceStatus[spaceId];
     this.emit();

@@ -127,6 +127,7 @@ pub fn run() {
             fs_write,
             fs_mkdir,
             fs_touch,
+            fs_pwd,
             fs_mktemp,
             sandbox_available,
             sandbox_create,

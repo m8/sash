@@ -106,7 +106,8 @@ export function openSpaceModal(opts: SpaceModalOpts) {
 
   const finish = (path: string) => {
     const norm = normPath(path);
-    const name = (edit ? nameInput.value.trim() : "") || basename(norm) || "space";
+    const typed = edit ? nameInput.value.trim() : "";
+    const name = (edit && typed === edit.name ? store.nameInFolder(edit, norm) : typed) || basename(norm) || "space";
     if (!edit && machine === null && canSandbox && sandboxInput.checked) {
       void openInSandbox(name, norm);
       return;
@@ -150,15 +151,17 @@ export function openSpaceModal(opts: SpaceModalOpts) {
   const submit = async (path: string) => {
     const norm = normPath(path);
     const my = ++submitGen;
+    let full = norm;
     try {
       await api.listDir(norm, machine);
+      full = await api.fullFolder(norm, machine);
     } catch (err) {
       if (closed || my !== submitGen) return;
       if (folderMissing(String(err))) showCreatePrompt(norm);
       else showError(String(err));
       return;
     }
-    if (!closed && my === submitGen) finish(norm);
+    if (!closed && my === submitGen) finish(full);
   };
 
   const showCreatePrompt = (norm: string) => {
@@ -173,7 +176,7 @@ export function openSpaceModal(opts: SpaceModalOpts) {
         if (!closed) showError(`Could not create ${norm}: ${String(err)}`);
         return;
       }
-      if (!closed) finish(norm);
+      if (!closed) void submit(norm);
     };
     footMsg.append(txt, yes);
   };

@@ -150,6 +150,11 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   /** The search for repositories in this folder has ended. */
   let reposKnown = false;
   const selectedRepoBySpace = new Map<string, string>();
+  /** The repository chosen in this Space, unless the Space has moved to a folder without it. */
+  const selectedRepo = (spaceId: string, cwd: string): string => {
+    const repo = selectedRepoBySpace.get(spaceId);
+    return repo && (cwd === "/" || `${repo}/`.startsWith(`${cwd}/`)) ? repo : cwd;
+  };
   let activeRepoCwd = "";
 
   interface SpaceExplorerSnapshot {
@@ -189,7 +194,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       discoveredRepos = snap.discoveredRepos.map((r) => ({ ...r }));
       repoStatus = snap.repoStatus;
       repoCommits = snap.repoCommits;
-      activeRepoCwd = snap.activeRepoCwd || selectedRepoBySpace.get(spaceId) || cwd;
+      activeRepoCwd = snap.activeRepoCwd || selectedRepo(spaceId, cwd);
       return;
     }
     dirCache = new Map();
@@ -201,7 +206,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       ? { ...cachedStoreStatus }
       : { branch: "", ahead: 0, behind: 0, is_jj: false, files: [] };
     repoCommits = [];
-    activeRepoCwd = selectedRepoBySpace.get(spaceId) || cwd;
+    activeRepoCwd = selectedRepo(spaceId, cwd);
   };
   let secReposOpen = true;
   let expandedCommits = new Set<string>();
@@ -336,6 +341,17 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     }
   };
 
+  /** The active Space shows this folder from now on. Its terminals keep running where they are. */
+  const useAsSpaceFolder = async (path: string) => {
+    const sp = store.activeSpace();
+    try {
+      const full = await api.fullFolder(path, sp.machine);
+      store.updateSpaceRoot(sp.id, sp.machine, full, store.nameInFolder(sp, full));
+    } catch (err) {
+      showToast(`Could not use this folder: ${errorText(err)}`, "error");
+    }
+  };
+
   const showContextMenu = (x: number, y: number, fullPath: string, isDir: boolean) => {
     closeMenu();
     const machine = currentMachine; // the one that lists this file, also when the Space changes
@@ -367,6 +383,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       } else {
         addAction("Import Files…", () => void uploadToDir(parentDir, undefined, false));
       }
+      addSep();
+      addAction("Use as Space Folder", () => void useAsSpaceFolder(parentDir));
     } else {
       addAction("Open in Split", () => cbs.onOpenFile(fullPath, currentMachine, { split: true }));
     }
@@ -655,7 +673,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     currentSpaceId = sp.id;
     currentCwd = root.cwd.replace(/\/+$/, "") || "/";
     currentMachine = root.machine;
-    activeRepoCwd = activeRepoCwd || selectedRepoBySpace.get(currentSpaceId) || currentCwd;
+    activeRepoCwd = activeRepoCwd || selectedRepo(currentSpaceId, currentCwd);
     rootLoading = !dirCache.has(currentCwd);
     rootLoadError = "";
     // Paint cached or fresh Space header, git badge, and files immediately (0ms perceived switch!)
@@ -711,7 +729,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     const head = h("div", "tree-root-head");
     const title = h("span", "tree-root-title", {
       textContent: basename(currentCwd).toUpperCase(),
-      title: currentMachine ? `${currentMachine}:${currentCwd}` : currentCwd,
+      title: `${currentMachine ? `${currentMachine}:${currentCwd}` : currentCwd}\nClick: choose another folder`,
+      onclick: () => cbs.onEditSpace?.(),
     });
 
     const resolveCreateParent = (): string => {

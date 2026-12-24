@@ -474,3 +474,9 @@ pub(crate) fn create_temp_dir(machine: Option<&str>) -> Result<String, String> {
 pub(crate) async fn fs_mktemp(machine: Option<String>) -> Result<String, String> {
     blocking(move || create_temp_dir(machine.as_deref())).await
 }
+/// The full path of a folder, without "~" and links. A terminal cannot start in "~/x".
+#[tauri::command]
+pub(crate) async fn fs_pwd(path: String, machine: Option<String>) -> Result<String, String> {
+    blocking(move || run_in(&path, &["pwd", "-P"], None, machine.as_deref()).map(|out| out.trim_end_matches('\n').to_string())).await
+}
+

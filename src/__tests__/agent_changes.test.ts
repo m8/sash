@@ -288,6 +288,20 @@ describe("Files", () => {
     expect(toast.isConnected).toBe(false);
   });
 
+  it("a folder can become the Space folder from its menu", async () => {
+    await start("files");
+    entries = ["lib/"];
+    await explorer.poll();
+    const sp = store.activeSpace();
+    const old = sp.cwd;
+    const row = [...explorer.el.querySelectorAll<HTMLElement>(".tree-row")].find((r) => r.textContent?.includes("lib"))!;
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLElement>(".ctx-item")].find((i) => i.textContent === "Use as Space Folder")!.click();
+    await later();
+    expect(store.activeSpace().id).toBe(sp.id);
+    expect(sp.cwd).toBe(`${old}/lib`);
+  });
+
   it("deletes for good only after a second question, when there is no trash", async () => {
     await start("files");
     const ask = async () => {

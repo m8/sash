@@ -184,4 +184,21 @@ describe("New Space dialog", () => {
     await flush();
     expect(onSubmit).toHaveBeenCalledWith("birch", null, "/home/test/research/birch");
   });
+
+  it("a folder under ~ on a machine is saved as a full path, and an automatic name follows it", async () => {
+    tree["~"] = ["research/"];
+    tree["~/research"] = [];
+    vi.spyOn(api, "fullFolder").mockImplementation(async (p: string) => p.replace("~", "/home/dev"));
+    const sp = store.addHomeSpace("devbox", "/home/test");
+    const onSubmit = vi.fn();
+    openSpaceModal({ homeDir: "/home/test", editSpace: sp, onSubmit });
+    await flush();
+    row("research").click();
+    await flush();
+    openBtn().click();
+    await flush();
+    expect(onSubmit).toHaveBeenCalledWith("research", "devbox", "/home/dev/research");
+    store.renameSpace(sp.id, "my notes");
+    expect(store.nameInFolder(sp, "/home/dev/research")).toBe("my notes");
+  });
 });
