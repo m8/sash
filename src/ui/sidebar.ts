@@ -866,6 +866,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
         const hHead = h("div", "machine-head");
         hHead.innerHTML = `
           <span class="machine-left">
+            <span class="machine-ic">${uiIcon("archive", 13)}</span>
             <span class="machine-label">Archived</span>
             <span class="ag-count">${archivedSpaces.length}</span>
           </span>
