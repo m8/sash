@@ -43,8 +43,8 @@ export interface ExtensionCommand {
   label: string;
   icon: UiIconName;
   run: () => void;
-  /** What waits there, such as the number of quiet tabs. Asked on every draw. */
-  count?: () => number;
+  /** What waits there: a number, such as of quiet tabs, or a short problem. Asked on every draw. */
+  note?: () => number | string;
 }
 
 export interface ExtensionTerminal {
@@ -85,7 +85,9 @@ export interface ExtensionContext {
   registerTopBarButton: (spec: TopBarButtonSpec) => TopBarButtonHandle;
   registerShortcut: (chord: string, description: string, handler: () => void) => void;
   /** A command in Ctrl+P and in the Extensions menu of the sidebar, without a key. */
-  registerCommand: (id: string, label: string, icon: UiIconName, run: () => void, count?: () => number) => void;
+  registerCommand: (id: string, label: string, icon: UiIconName, run: () => void, note?: () => number | string) => void;
+  /** Draws the notes of the commands again. */
+  refreshCommands: () => void;
   /** Runs a program in a lasting terminal. */
   openTerminal: (spec: ExtensionTerminal) => Promise<void>;
   openPane: (
@@ -277,13 +279,14 @@ class ExtensionManager {
           this.shortcuts = this.shortcuts.filter((s) => s !== item);
         });
       },
-      registerCommand: (id, label, icon, run, count) => {
-        const item: ExtensionCommand = { id: `ext.${extId}.${id}`, extId, extName: rec.ext.name, label, icon, run, count };
+      registerCommand: (id, label, icon, run, note) => {
+        const item: ExtensionCommand = { id: `ext.${extId}.${id}`, extId, extName: rec.ext.name, label, icon, run, note };
         this.commands.push(item);
         cleanups.push(() => {
           this.commands = this.commands.filter((c) => c !== item);
         });
       },
+      refreshCommands: () => this.emit(),
       openTerminal,
       openPane: (pluginType, title, props = {}, opts = {}) => {
         store.openCustomPane(pluginType, title, props, opts);

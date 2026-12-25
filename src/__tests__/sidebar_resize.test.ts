@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { api } from "../api";
 import { store } from "../store";
 import { memoryExtension } from "../extensions/builtins/memory";
-import { parseLastSync } from "../extensions/builtins/memory_section";
+import { parseLastSync } from "../extensions/builtins/memory_sync";
 import { quotaExtension } from "../extensions/builtins/quota";
 import { extensions } from "../extensions/sdk";
 import { registerRailSection } from "../ui/rail_sections";
@@ -111,78 +111,86 @@ describe("sidebar sections", () => {
     sidebar.el.remove();
   });
 
-  it("Memory is one row: quiet while the sync works, says when it fails, click opens the Space", async () => {
+  it("Memory is in the Extensions menu: it syncs at the start, and the row says when that fails", async () => {
     const at = Math.floor(Date.now() / 1000);
     const syncSpy = vi.spyOn(api, "memorySync").mockResolvedValue(`${at} ok`);
-    onOpenMemory.mockClear();
     store.setHcData([], [{ name: "peer", state: "connected" } as never]);
     const sidebar = createSidebar(callbacks());
     const settle = () => new Promise((r) => setTimeout(r, 0));
+    const run = (id: string) => extensions.listCommands().find((c) => c.id === `ext.memory.${id}`)!.run();
+    const note = () => {
+      sidebar.renderExtensions();
+      return [...sidebar.el.querySelectorAll(".rail-bottom")].find((r) => r.textContent!.startsWith("Extensions"))!.textContent;
+    };
+    let redraws = 0;
+    const unsub = extensions.subscribe(() => redraws++);
+    extensions.setEnabled("memory", false);
+    extensions.setEnabled("memory", true);
     await settle();
-    const mem = sidebar.el.querySelector<HTMLElement>(".rail-memory")!;
-    const head = mem.querySelector<HTMLElement>(".rail-memory-head")!;
-    const status = mem.querySelector(".memory-status")!;
-    expect(mem.children.length).toBe(1); // header only, no extra lines
-    expect(status.textContent).toBe("");
-    expect(head.title).toMatch(/^Synced \d\d:\d\d\n/);
-    // Sync updates this machine, then every connected peer's copy, then this machine again.
+    // This machine, then every connected peer's copy, then this machine again.
     expect(syncSpy.mock.calls.map((c) => c[1])).toEqual(["box", "peer", "box"]);
+    expect(note()).toBe("Extensions");
     store.setHcData([], []);
 
-    head.click();
+    onOpenMemory.mockClear();
+    run("open");
     expect(onOpenMemory).toHaveBeenCalledTimes(1);
     syncSpy.mockResolvedValue(`${at} error no network`);
-    mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
+    redraws = 0;
+    run("sync");
     await settle();
-    expect(onOpenMemory).toHaveBeenCalledTimes(1); // the button does not open the Space
-    expect(status.textContent).toBe("Sync failed");
-    expect(head.title).toContain("no network");
-    syncSpy.mockResolvedValue(`${at - 3 * 86400} error old`);
-    mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
-    await settle();
-    expect(status.textContent).toBe("Sync failed"); // without the date
+    expect(redraws).toBe(1);
+    expect(note()).toBe("ExtensionsSync failed"); // without the time
+    expect(document.body.textContent).toContain("no network");
     syncSpy.mockResolvedValue("0 error never synced");
-    mem.querySelector<HTMLElement>(".memory-refresh-btn")!.click();
+    run("sync");
     await settle();
-    expect(status.textContent).toBe("Never synced");
-
-    // Memory sits at the bottom, between the Extensions row and Quotas, and both rows end with their refresh icon.
-    expect(mem.previousElementSibling?.textContent).toMatch(/^Extensions/);
-    const quota = mem.nextElementSibling!;
-    expect(quota.classList.contains("rail-quota")).toBe(true);
-    expect(head.lastElementChild?.classList.contains("memory-refresh-btn")).toBe(true);
-    expect(quota.querySelector(".rail-quota-head")!.lastElementChild?.classList.contains("quota-refresh-btn")).toBe(true);
+    expect(note()).toBe("ExtensionsNever synced");
+    syncSpy.mockResolvedValue(`${at} ok`);
+    run("sync");
+    await settle();
+    expect(note()).toBe("Extensions");
+    unsub();
     syncSpy.mockRestore();
   });
 
   it("reorders bottom sections by dragging a header, persists it, and does not toggle", () => {
     localStorage.removeItem("workbench.railSectionOrder");
+    const offNotes = registerRailSection({
+      id: "notes",
+      create: () => {
+        const el = document.createElement("div");
+        el.append(document.createElement("div"));
+        return { el, dispose: () => {} };
+      },
+    });
     const sidebar = makeSidebar();
     const order = () =>
       [...sidebar.el.children].map((c) => (c as HTMLElement).dataset.section).filter(Boolean);
-    expect(order()).toEqual(["memory", "quotas"]);
-    const quotas = sidebar.el.querySelector<HTMLElement>('[data-section="quotas"]')!;
-    sidebar.el.querySelector<HTMLElement>('[data-section="memory"]')!.getBoundingClientRect = () =>
+    expect(order()).toEqual(["quotas", "notes"]);
+    const notes = sidebar.el.querySelector<HTMLElement>('[data-section="notes"]')!;
+    sidebar.el.querySelector<HTMLElement>('[data-section="quotas"]')!.getBoundingClientRect = () =>
       ({ top: 200, height: 100 }) as DOMRect;
-    quotas.getBoundingClientRect = () => ({ top: 300, height: 50 }) as DOMRect;
+    notes.getBoundingClientRect = () => ({ top: 300, height: 50 }) as DOMRect;
 
-    // Drag the Quotas header above Memory.
-    const head = quotas.firstElementChild as HTMLElement;
-    const before = quotas.className;
+    // Drag the Notes header above Quotas.
+    const head = notes.firstElementChild as HTMLElement;
+    const before = notes.className;
     head.dispatchEvent(new MouseEvent("mousedown", { button: 0, clientY: 310, bubbles: true }));
     window.dispatchEvent(new MouseEvent("mousemove", { clientY: 210 }));
     window.dispatchEvent(new MouseEvent("mouseup"));
     head.click(); // the click after a drag must not toggle
-    expect(order()).toEqual(["quotas", "memory"]);
-    expect(quotas.className).toBe(before);
+    expect(order()).toEqual(["notes", "quotas"]);
+    expect(notes.className).toBe(before);
 
     // A new sidebar restores the saved order, also one saved when there was still an Agents section.
-    localStorage.setItem("workbench.railSectionOrder", '["quotas","agents","memory"]');
+    localStorage.setItem("workbench.railSectionOrder", '["notes","agents","quotas"]');
     expect([...makeSidebar().el.children].map((c) => (c as HTMLElement).dataset.section).filter(Boolean)).toEqual([
+      "notes",
       "quotas",
-      "memory",
     ]);
     localStorage.removeItem("workbench.railSectionOrder");
+    offNotes();
   });
 
   it("Memory sync status line", () => {

@@ -20,7 +20,7 @@ describe("the Extensions row of the sidebar", () => {
     bar.renderExtensions();
     expect(row.hidden).toBe(true);
 
-    // Above the sections of other extensions, such as Memory and Quotas.
+    // Above the sections of other extensions, such as Quotas.
     const section = document.createElement("div");
     section.append(document.createElement("div"));
     const remove = registerRailSection({ id: "x", create: () => ({ el: section, dispose: () => section.remove() }) });

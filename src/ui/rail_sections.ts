@@ -1,4 +1,4 @@
-/** Sidebar sections that an extension adds below Agents and Memory. The sidebar mounts and removes them. */
+/** Sidebar sections that an extension adds below the Extensions row. The sidebar mounts and removes them. */
 export interface RailSectionInstance {
   /** The first child is the header: click collapses, drag reorders. */
   el: HTMLElement;

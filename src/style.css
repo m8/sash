@@ -517,44 +517,6 @@ body.is-dragging-space * {
   cursor: pointer;
 }
 
-/* Memory section at the bottom of the rail: one row for the shared agent memory folder */
-.rail-memory {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border);
-}
-
-.rail-memory-head {
-  height: 32px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 12px;
-  cursor: pointer;
-}
-
-/* While the memory Space is open, its header looks selected like an active Space row. */
-.rail-memory.active .rail-memory-head {
-  background: var(--selected);
-}
-
-.rail-memory.active .rail-memory-head .rail-title {
-  color: var(--bright);
-}
-
-.memory-status {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--yellow);
-  white-space: nowrap;
-}
-
-.memory-refresh-btn.spinning svg {
-  animation: quotaSpin 0.8s linear infinite;
-}
-
 /* Bottom sections reordered by dragging their headers */
 .section-dragging {
   opacity: 0.5;

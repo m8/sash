@@ -413,7 +413,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
       const commands = extensions.listCommands();
       for (const c of commands) {
         const name = commands.filter((o) => o.extId === c.extId).length > 1 ? c.label : c.extName;
-        const innerHTML = `<span class="ctx-icon">${uiIcon(c.icon, 13)}</span><span>${escapeHtml(name)}</span><span class="meta">${c.count?.() || ""}</span>`;
+        const innerHTML = `<span class="ctx-icon">${uiIcon(c.icon, 13)}</span><span>${escapeHtml(name)}</span><span class="meta">${escapeHtml(String(c.note?.() || ""))}</span>`;
         item({ innerHTML }, c.run, "ctx-row");
       }
       sep();
@@ -426,10 +426,13 @@ export function createSidebar(cbs: SidebarCallbacks) {
   extRow.append(h("span", "rail-title", { textContent: "Extensions" }), extCount);
   const renderExtensions = () => {
     const commands = extensions.listCommands();
-    const waiting = commands.map((c) => ({ name: c.extName, n: c.count?.() ?? 0 })).filter((c) => c.n > 0);
+    const waiting = commands.map((c) => ({ name: c.extName, note: c.note?.() || 0 })).filter((c) => c.note);
     extRow.hidden = commands.length === 0;
-    extRow.title = waiting.map((c) => `${c.name}: ${c.n}`).join("\n");
-    extCount.textContent = String(waiting.reduce((sum, c) => sum + c.n, 0) || "");
+    extRow.title = waiting.map((c) => `${c.name}: ${c.note}`).join("\n");
+    // A problem in words, then the sum of the numbers.
+    const words = waiting.map((c) => c.note).filter((n) => typeof n === "string");
+    const sum = waiting.reduce((all, c) => all + (typeof c.note === "number" ? c.note : 0), 0);
+    extCount.textContent = [...words, ...(sum ? [sum] : [])].join(" · ");
   };
 
   el.append(topHead, spacesScroll, extRow, foot);
