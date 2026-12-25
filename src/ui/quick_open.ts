@@ -9,6 +9,7 @@ import type { SettingsTab } from "./settings_modal";
 import { h } from "./dom";
 import { keepFocus } from "./focus";
 import { showToast } from "./dialogs";
+import { errorText } from "./error_text";
 import { logger } from "../log";
 import { keyLabel } from "./keymap";
 import { viewName } from "./view_label";
@@ -47,6 +48,10 @@ interface PaletteItem {
   iconHtml: string;
   searchKey: string;
   run: (opts: { split: boolean }) => void;
+  /** A folder: Enter puts this path into the input instead of closing. */
+  into?: string;
+  /** The list does not tell a link to a folder from a file. This path is tried as a folder first. */
+  maybeFolder?: { path: string; into: string };
 }
 
 export interface FileHistoryEntry {
@@ -505,6 +510,31 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
   return list;
 }
 
+/** "~", "~/x" and "/x" name a path on the machine of the Space, not a file to search for. */
+const isPathQuery = (raw: string) => /^(~$|~\/|\/)/.test(raw);
+
+/** The folder to list and the start of a name in it. One file has one path here, or it would open twice. */
+export function splitPathQuery(query: string, home: string): { dir: string; name: string } {
+  const full = query === "~" ? `${home}/` : query.replace(/^~(?=\/)/, home);
+  const at = full.lastIndexOf("/");
+  const parts: string[] = [];
+  for (const part of full.slice(0, at).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return { dir: `/${parts.join("/")}`, name: full.slice(at + 1) };
+}
+
+/** Names that start with the text come first, hidden ones last. */
+export function matchNames(names: string[], text: string): string[] {
+  const q = text.toLowerCase();
+  const rank = (n: string) => (n.toLowerCase().startsWith(q) ? 0 : 2) + (n.startsWith(".") && !q.startsWith(".") ? 1 : 0);
+  return names.filter((n) => n.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+}
+
+/** The home folder of each machine; it does not change. */
+const homes = new Map<string, string>();
+
 /** "store.ts:120" and "store.ts:120:7" name a line; ":120" alone means the open file. */
 export function parseFileQuery(raw: string): { query: string; line?: number } {
   const m = /^(.*?):(\d+)(?::\d+)?:?$/.exec(raw.trim());
@@ -630,7 +660,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   const modeIcon = h("span", "quick-open-ic", { innerHTML: uiIcon("search", 14) });
 
   const input = h("input", "quick-open-input", { type: "text" });
-  input.placeholder = "Go to file";
+  input.placeholder = "Go to file, or type a path from ~/ or /";
   input.value = initialPrefix;
 
   head.append(modeIcon, input);
@@ -657,6 +687,9 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
   let liveSearching = false;
   let liveTimer: number | null = null;
   let liveGen = 0;
+  let home = rootMachine ? (homes.get(rootMachine) ?? "") : actions.homeDir;
+  /** Folder → its names, null when it cannot be read. */
+  const folders = new Map<string, string[] | null>();
   let textHits: SearchHit[] = [];
   let textQuery = "";
   let textSearching = false;
@@ -799,6 +832,30 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
       });
     }
 
+    if (isPathQuery(raw)) {
+      modeIcon.innerHTML = uiIcon("files", 14);
+      const { query, line } = parseFileQuery(raw);
+      const { dir, name } = splitPathQuery(query, home);
+      const typed = query === "~" ? "~/" : query.slice(0, query.lastIndexOf("/") + 1);
+      return matchNames((home && folders.get(dir)) || [], name).slice(0, 200).map((n) => {
+        const isDir = n.endsWith("/");
+        const label = isDir ? n.slice(0, -1) : n;
+        const full = `${dir === "/" ? "" : dir}/${label}`;
+        return {
+          id: `path:${full}`,
+          label,
+          badge: isDir ? "folder" : line ? `line ${line}` : undefined,
+          badgeTone: "muted",
+          iconHtml: isDir ? uiIcon("files", 14) : fileTypeIcon(label, false, false),
+          searchKey: label,
+          into: isDir ? `${typed}${n}` : undefined,
+          // A name with an ending is a file: no extra question to the machine.
+          maybeFolder: isDir || /.\.[^.]+$/.test(n) ? undefined : { path: `${full}/`, into: `${typed}${n}/` },
+          run: ({ split }) => actions.onOpenFile(full, rootMachine, { split, preview: false, line }),
+        };
+      });
+    }
+
     modeIcon.innerHTML = uiIcon("search", 14);
     const { query: q, line } = parseFileQuery(raw);
     if (!q && line) {
@@ -899,6 +956,47 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
     return rankItems(scored, 60);
   };
 
+  const goTo = (path: string) => {
+    input.value = path;
+    input.focus();
+    input.dispatchEvent(new Event("input"));
+  };
+
+  const choose = async (item: PaletteItem, split: boolean) => {
+    if (item.into) return goTo(item.into);
+    if (item.maybeFolder) {
+      const before = input.value;
+      const isFolder = await api.listDir(item.maybeFolder.path, rootMachine).then(() => true, () => false);
+      if (closed || input.value !== before) return;
+      if (isFolder) return goTo(item.maybeFolder.into);
+    }
+    close();
+    item.run({ split });
+  };
+
+  /** Reads the folder of the typed path, once while the palette is open. */
+  const readFolder = async () => {
+    const gen = ++liveGen;
+    const stale = () => closed || gen !== liveGen;
+    try {
+      if (!home) {
+        home = await api.fullFolder("~/", rootMachine);
+        homes.set(rootMachine!, home);
+      }
+    } catch (err) {
+      if (!stale()) showToast(`Could not read ${rootMachine}: ${errorText(err)}`, "error");
+      return;
+    }
+    if (stale()) return;
+    const { dir } = splitPathQuery(parseFileQuery(input.value).query, home);
+    if (!folders.has(dir)) {
+      const names = await api.listDir(dir, rootMachine).catch(() => null);
+      if (closed) return;
+      folders.set(dir, names);
+    }
+    if (!stale()) renderList();
+  };
+
   const renderList = () => {
     if (closed) return;
     visibleItems = computeItems();
@@ -907,12 +1005,21 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
 
     const rawQuery = input.value;
     const mode = prefixOf(rawQuery);
-    const hlQuery = mode ? rawQuery.slice(1).trim() : parseFileQuery(rawQuery).query;
+    const path = isPathQuery(rawQuery) ? splitPathQuery(parseFileQuery(rawQuery).query, home) : null;
+    const hlQuery = path ? path.name : mode ? rawQuery.slice(1).trim() : parseFileQuery(rawQuery).query;
 
     if (visibleItems.length === 0) {
       const empty = h("div", "modal-empty");
-      empty.textContent =
-        mode === "#"
+      const names = path && home ? folders.get(path.dir) : undefined;
+      empty.textContent = path
+        ? names === undefined
+          ? "Reading the folder…"
+          : names === null
+            ? "This folder does not exist or cannot be read"
+            : names.length === 0
+              ? "This folder is empty"
+              : "No file here has this name"
+        : mode === "#"
           ? hlQuery.length < 2
             ? `Type the text to find in ${sp.name}`
             : textSearching || textQuery !== hlQuery
@@ -951,10 +1058,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
         selectedIdx = idx;
         row.classList.add("selected");
       };
-      row.onclick = (e) => {
-        close();
-        item.run({ split: e.shiftKey || e.ctrlKey || e.metaKey });
-      };
+      row.onclick = (e) => void choose(item, e.shiftKey || e.ctrlKey || e.metaKey);
       list.appendChild(row);
     });
 
@@ -991,10 +1095,14 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
       e.stopPropagation();
       const chosen = visibleItems[selectedIdx];
       if (chosen) {
-        const split = e.shiftKey || e.ctrlKey || e.metaKey;
-        close();
-        chosen.run({ split });
+        void choose(chosen, e.shiftKey || e.ctrlKey || e.metaKey);
       }
+    }
+    // Tab completes a path, as in a shell.
+    if (e.key === "Tab" && isPathQuery(input.value)) {
+      e.preventDefault();
+      const chosen = visibleItems[selectedIdx];
+      if (chosen) goTo(chosen.into ?? input.value.slice(0, input.value.lastIndexOf("/") + 1) + chosen.label);
     }
   };
 
@@ -1040,6 +1148,12 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
             renderList();
           });
       }, 150);
+      return;
+    }
+    if (isPathQuery(raw)) {
+      liveSearching = false;
+      const { dir } = splitPathQuery(parseFileQuery(raw).query, home);
+      if (!home || !folders.has(dir)) liveTimer = window.setTimeout(() => void readFolder(), 60);
       return;
     }
     const q = parseFileQuery(raw).query;
