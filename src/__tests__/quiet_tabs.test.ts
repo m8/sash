@@ -3,7 +3,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channe
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcTerminal } from "../api";
 import { store } from "../store";
-import { noteViews, openQuietModal, quietSince, quietViews, QUIET_MS } from "../ui/quiet_tabs";
+import { noteViews, openQuietModal, quietCount, quietSince, quietSpaceSince, quietViews, QUIET_MS } from "../ui/quiet_tabs";
 
 const T0 = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -14,6 +14,7 @@ describe("quiet tabs", () => {
   beforeEach(() => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     store.state.views = [];
+    store.state.spaces = [];
     const sp = store.addSpace("atlas", null, "/home/dev/atlas");
     store.openTerminalPane({ spaceId: sp.id, title: "Claude", address: "t1", machine: null, cwd: "/home/dev/atlas", isAgent: true });
     store.addSpace("birch", null, "/home/dev/birch"); // another View is in front now
@@ -62,11 +63,37 @@ describe("quiet tabs", () => {
     expect(quietViews().map((q) => q.view.id)).toEqual([viewOf("t1").id]);
     const closeView = vi.fn((id: string) => store.closeView(id));
     openQuietModal({ isUnseen: () => false, closeView });
-    const row = document.querySelector(".quiet-row")!;
-    expect(row.textContent).toBe("ClaudeWaiting for you · atlas3h");
-    row.querySelector("button")!.click();
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".quiet-row")];
+    expect(rows().map((r) => r.textContent)).toEqual(["atlas3hArchive", "ClaudeWaiting for you3h"]);
+    rows()[1].querySelector("button")!.click();
     expect(closeView).toHaveBeenCalledOnce();
+    // The Space is still quiet, now without a tab.
+    expect(rows().map((r) => r.textContent)).toEqual(["atlas3hArchive"]);
+    expect(quietCount()).toBe(1);
+    rows()[0].querySelector("button")!.click();
+    expect(store.state.spaces.find((s) => s.name === "atlas")!.hidden).toBe(true);
     expect(document.querySelector(".quiet-modal")).toBeNull();
     vi.mocked(Date.now).mockRestore();
+  });
+
+  it("a Space is quiet only as a whole", () => {
+    const late = T0 + 3 * HOUR;
+    const atlas = store.state.spaces.find((s) => s.name === "atlas")!;
+    const birch = store.state.spaces.find((s) => s.name === "birch")!;
+    store.setHcData([term({})], [], true);
+    expect(quietSpaceSince(atlas, late)).toBe(T0);
+    expect(quietSpaceSince(birch, late)).toBeNull(); // in front
+    // An agent without a tab works in its folder.
+    store.setHcData([term({}), term({ address: "t7", status: "working", cwd: "/home/dev/atlas/sub" })], [], true);
+    expect(quietSpaceSince(atlas, late)).toBeNull();
+    // One of its tabs is busy; the other is still listed.
+    const second = store.createView(atlas.id);
+    store.openTerminalPane({ spaceId: atlas.id, title: "x", address: "t8", machine: null, cwd: "/", isAgent: true });
+    store.selectSpace(birch.id);
+    noteViews(T0);
+    store.setHcData([term({}), term({ address: "t8", status: "working" })], [], true);
+    expect(quietSpaceSince(atlas, late)).toBeNull();
+    expect(quietViews(late).map((q) => q.view.id)).toEqual([viewOf("t1").id]);
+    expect(second).toBeTruthy();
   });
 });

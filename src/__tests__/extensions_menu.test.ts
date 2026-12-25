@@ -28,6 +28,7 @@ describe("the Extensions row of the sidebar", () => {
     remove();
 
     store.state.views = [];
+    store.state.spaces = [];
     const sp = store.addSpace("atlas", null, "/home/dev/atlas");
     store.openTerminalPane({ spaceId: sp.id, title: "x", address: "t1", machine: null, cwd: "/", isAgent: false });
     store.setHcData([{ address: "t1", state: "live", agent: "zsh", status: null } as HcTerminal], [], true);
@@ -41,7 +42,7 @@ describe("the Extensions row of the sidebar", () => {
     const items = () => [...document.querySelectorAll<HTMLElement>(".ctx-menu .ctx-item")];
     expect(items().map((i) => i.textContent)).toEqual(["Quiet tabs1", "Manage Extensions…"]);
     items()[0].click();
-    expect(document.querySelectorAll(".quiet-row")).toHaveLength(1);
+    expect(document.querySelectorAll(".quiet-row:not(.quiet-space)")).toHaveLength(1);
     row.click();
     items()[1].click();
     expect(onOpenSettings).toHaveBeenCalledWith("extensions");

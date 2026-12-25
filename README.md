@@ -93,7 +93,7 @@ Optional parts are extensions, and you switch each one on or off in Settings.
 | PDF viewer | on | Shows PDF files in a tab, with text search. |
 | LaTeX | on | Suggests citations inside `\cite{}` and labels inside `\ref{}`. |
 | Tailscale login | on | Shows an Auth button when a machine asks for a Tailscale SSH login. |
-| Quiet tabs | on | Shows the age of tabs that you have not looked at for 2 hours and where nothing runs, and lists them to close. |
+| Quiet tabs | on | Lists the tabs and Spaces that you have not looked at for 2 hours and where nothing runs, to close or archive them. |
 | Vim mode | off | Vim keys in the editor, with surround and Space-leader keys. |
 | Quota display | off | Shows the usage limits of Claude and Codex. It reads their login files and asks their servers. |
 | Agent memory | off | Opens a notes folder that your agents share through git, and syncs it on all connected machines. |
