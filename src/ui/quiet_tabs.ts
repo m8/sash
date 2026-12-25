@@ -13,6 +13,12 @@ import { viewIcon, viewName } from "./view_label";
 export const QUIET_MS = 2 * 3_600_000;
 const KEY = "sash.viewSeen.v1";
 
+let on = true;
+/** Off with its extension: then no tab counts as quiet. */
+export const setQuietOn = (v: boolean) => {
+  on = v;
+};
+
 /** View id → when the user last looked at it, or something last ran in it. */
 let seen: Record<string, number> = {};
 try {
@@ -51,7 +57,7 @@ export function noteViews(now = Date.now()) {
 /** Since when a View is quiet. Null when it is not, or when that is not known. */
 export function quietSince(v: ViewModel, now = Date.now()): number | null {
   const { terminals, activeViewId } = store.state;
-  if (!v.root || v.id === activeViewId || seen[v.id] === undefined) return null;
+  if (!on || !v.root || v.id === activeViewId || seen[v.id] === undefined) return null;
   const { at, terms } = termsOf(v, terminals);
   if (at.size > 0 && terminals.length === 0) return null; // hc has not answered yet
   if (terms.some((t) => t.offline || isBusy(t))) return null;

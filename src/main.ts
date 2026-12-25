@@ -43,7 +43,7 @@ import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { attachTitleBarClicks } from "./ui/pane_fold";
 import { agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
-import { noteViews, openQuietModal, quietSince, quietViews } from "./ui/quiet_tabs";
+import { noteViews, quietSince } from "./ui/quiet_tabs";
 import { createSidebar, formatShortAge } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
 import { openSpaceModal } from "./ui/space_modal";
@@ -76,6 +76,7 @@ import { vimExtension } from "./extensions/builtins/vim";
 import { pdfExtension } from "./extensions/builtins/pdf";
 import { latexExtension } from "./extensions/builtins/latex";
 import { dockerExtension } from "./extensions/builtins/docker";
+import { quietExtension } from "./extensions/builtins/quiet";
 import { quotaExtension } from "./extensions/builtins/quota";
 import { tailscaleExtension, tailscaleLoginOn } from "./extensions/builtins/tailscale";
 import { h, isTextField } from "./ui/dom";
@@ -737,7 +738,6 @@ async function main() {
       void reconnectMachine(machine, true);
     },
     onOpenSettings: (tab, opts) => openSettings(tab ?? "behavior", opts),
-    onReviewQuiet: () => openQuietModal({ isUnseen: sidebar.isUnseen, closeView: (id) => void closeViewSmart(id) }),
   });
 
   // --- Explorer (toggled per View via top-right Files / Search / Changes) ---
@@ -2217,7 +2217,7 @@ async function main() {
     // Measured only when a side panel opens or closes: measuring on every draw would cost time.
     const before = panelChanged && view && view.id === lastActiveViewId ? paneRects(paneFrames(view)) : null;
     noteViews();
-    sidebar.setQuiet(quietViews().length);
+    sidebar.renderExtensions();
     sidebar.render();
     explorer.render();
     sidebarResizer.style.display = sidebarCollapsed ? "none" : "";
@@ -2353,7 +2353,12 @@ async function main() {
   );
   extensions.register(quotaExtension, "built-in");
   extensions.register(tailscaleExtension, "built-in");
+  extensions.register(
+    quietExtension({ isUnseen: sidebar.isUnseen, closeView: (id) => void closeViewSmart(id) }),
+    "built-in",
+  );
   extensions.register(dockerExtension, "built-in");
+  extensions.subscribe(renderAll);
   renderExtTopButtons();
   extensions.reloadUserExtensions().catch(() => {});
 

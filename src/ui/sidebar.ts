@@ -5,6 +5,7 @@ import {
   type HcTerminal,
 } from "../api";
 import { paneAddresses } from "../panes/helpers";
+import { extensions } from "../extensions/sdk";
 import { store, visiblePanes, type SpaceModel } from "../store";
 import { settings } from "../settings";
 import { SANDBOX_REMOVE_DETAIL, sandboxOf, sandboxRemovedWith } from "../sandbox";
@@ -63,7 +64,6 @@ export interface SidebarCallbacks {
   onPeekAgent?: (term: HcTerminal) => void;
   onReconnectMachine?: (machine: string) => void;
   onOpenSettings: (tab?: SettingsTab, opts?: { focusAddMachine?: boolean }) => void;
-  onReviewQuiet?: () => void;
 }
 
 const AGENT_PRESETS: Array<{ label: string; cmd: string }> = [
@@ -402,20 +402,37 @@ export function createSidebar(cbs: SidebarCallbacks) {
     h("button", "icon-btn section-add", { type: "button", innerHTML: uiIcon("settings", 13) }),
   );
 
-  // Only while there are quiet tabs.
-  const quietRow = h("div", "rail-bottom", {
+  // One row for all small extensions, so that each does not need its own.
+  const extRow = h("div", "rail-bottom", {
     hidden: true,
-    title: "Tabs that you have not looked at for 2 hours and where nothing is running",
-    onclick: () => cbs.onReviewQuiet?.(),
+    onclick: (e) => {
+      e.stopPropagation();
+      closeMenu();
+      const { left, top } = extRow.getBoundingClientRect();
+      const { el: menu, item, sep } = createMenu(closeMenu, { left: left + 6, bottom: window.innerHeight - top + 4 });
+      const commands = extensions.listCommands();
+      for (const c of commands) {
+        const name = commands.filter((o) => o.extId === c.extId).length > 1 ? c.label : c.extName;
+        const innerHTML = `<span class="ctx-icon">${uiIcon(c.icon, 13)}</span><span>${escapeHtml(name)}</span><span class="meta">${c.count?.() || ""}</span>`;
+        item({ innerHTML }, c.run, "ctx-row");
+      }
+      sep();
+      item("Manage Extensions…", () => cbs.onOpenSettings("extensions"));
+      document.body.appendChild(menu);
+      activeMenu = menu;
+    },
   });
-  const quietCount = h("span", "ag-count");
-  quietRow.append(h("span", "rail-title", { textContent: "Quiet tabs" }), quietCount);
-  const setQuiet = (n: number) => {
-    quietRow.hidden = n === 0;
-    quietCount.textContent = String(n);
+  const extCount = h("span", "ag-count");
+  extRow.append(h("span", "rail-title", { textContent: "Extensions" }), extCount);
+  const renderExtensions = () => {
+    const commands = extensions.listCommands();
+    const waiting = commands.map((c) => ({ name: c.extName, n: c.count?.() ?? 0 })).filter((c) => c.n > 0);
+    extRow.hidden = commands.length === 0;
+    extRow.title = waiting.map((c) => `${c.name}: ${c.n}`).join("\n");
+    extCount.textContent = String(waiting.reduce((sum, c) => sum + c.n, 0) || "");
   };
 
-  el.append(topHead, spacesScroll, quietRow, foot);
+  el.append(topHead, spacesScroll, extRow, foot);
 
   // Bottom sections (from extensions) are reordered by dragging their headers.
   const SECTION_ORDER_KEY = "workbench.railSectionOrder";
@@ -423,7 +440,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const applySectionOrder = (order: string[]) => {
     const known = order.filter((id) => sections.has(id));
     for (const id of sections.keys()) if (!known.includes(id)) known.push(id);
-    for (const id of known) el.insertBefore(sections.get(id)!, quietRow);
+    for (const id of known) el.insertBefore(sections.get(id)!, extRow);
   };
   const applySavedOrder = () => {
     try {
@@ -902,5 +919,5 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
   settings.subscribe(() => render());
 
-  return { el, render, isUnseen, setQuiet };
+  return { el, render, isUnseen, renderExtensions };
 }
