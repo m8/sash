@@ -111,6 +111,29 @@ export function recordRecentFile(path: string, machine: string | null) {
   saveFileHistory(entries);
 }
 
+const COMMAND_HISTORY_KEY = "sash.commandHistory.v1";
+
+/** Command id → when it was last chosen here. */
+function loadCommandHistory(): Record<string, number> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COMMAND_HISTORY_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordCommand(id: string) {
+  const newest = Object.entries({ ...loadCommandHistory(), [id]: Date.now() }).sort((a, b) => b[1] - a[1]);
+  try {
+    localStorage.setItem(COMMAND_HISTORY_KEY, JSON.stringify(Object.fromEntries(newest.slice(0, 30))));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const RECENT_SHOWN = 10;
+
 // Intent keywords -> preferred file extensions (helps "paper pdf", "attn cuda", "fig", "cfg" etc.)
 const TYPE_INTENTS: Record<string, { exts: string[]; exact?: boolean }> = {
   pdf: { exts: [".pdf"], exact: true },
@@ -784,11 +807,44 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
     };
   };
 
+  const usedAt = loadCommandHistory();
+  const recentCommands = commandItems.filter((c) => usedAt[c.id]).sort((a, b) => usedAt[b.id] - usedAt[a.id]);
+
+  /** The files and commands used last, the newest first. Without the file in front: it is open already. */
+  const recentItems = (): PaletteItem[] => {
+    const pane = activeView?.activePaneId ? activeView.panes[activeView.activePaneId] : undefined;
+    const front = pane?.type === "docs" ? pane.docs.find((d) => d.id === pane.activeDocId)?.path : undefined;
+    const files = historyList
+      .filter((e) => e.machine === rootMachine && e.path !== front)
+      .map((e) => {
+        const rel = toRel(e.path);
+        const { name, dir } = splitPath(e.path);
+        const outside: PaletteItem = {
+          id: `path:${e.path}`,
+          label: name,
+          detail: dir,
+          iconHtml: fileTypeIcon(name, false, false),
+          searchKey: e.path,
+          run: ({ split }) => actions.onOpenFile(e.path, rootMachine, { split, preview: false }),
+        };
+        return { at: e.lastUsed, item: rel ? makeFileItem(rel) : outside };
+      });
+    const commands = recentCommands.map((c) => ({
+      at: usedAt[c.id],
+      item: { ...c, badge: c.badge ?? "Command", badgeTone: "muted" as const },
+    }));
+    return [...files, ...commands]
+      .sort((a, b) => b.at - a.at)
+      .slice(0, RECENT_SHOWN)
+      .map((r) => r.item);
+  };
+
   const computeItems = (): PaletteItem[] => {
     const raw = input.value;
     if (raw.startsWith(">")) {
       modeIcon.innerHTML = uiIcon("terminal", 14);
       const q = raw.slice(1).trim();
+      if (!q) return [...recentCommands, ...commandItems.filter((c) => !usedAt[c.id])];
       return rankItems(commandItems.map((item) => ({ item, score: fuzzyScore(q, item.searchKey) })), 60);
     }
 
@@ -875,7 +931,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
       ];
     }
     if (!q) {
-      // Empty query: open tabs -> recent/frequent files -> dirty files -> top PDFs & shallow files -> Views
+      // Empty query: used last -> open tabs -> frequent files -> dirty files -> top PDFs & shallow files -> Views
       const out: PaletteItem[] = [];
       const seen = new Set<string>();
       const pushRel = (rel: string) => {
@@ -883,10 +939,14 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
         seen.add(rel);
         out.push(makeFileItem(rel));
       };
+      for (const item of recentItems()) {
+        out.push(item);
+        if (item.id.startsWith("file:")) seen.add(item.id.slice(5));
+      }
       for (const rel of openRelPaths) pushRel(rel);
       for (const rel of recentRels.slice(0, 12)) pushRel(rel);
       for (const rel of gitDirtyMap.keys()) {
-        if (out.length >= 20) break;
+        if (out.length >= 30) break;
         pushRel(rel);
       }
       for (const sv of spaceViewItems.slice(0, 5)) out.push(sv);
@@ -971,6 +1031,7 @@ export function toggleQuickOpen(initialPrefix: Prefix, actions: QuickOpenActions
       if (isFolder) return goTo(item.maybeFolder.into);
     }
     close();
+    if (commandItems.some((c) => c.id === item.id)) recordCommand(item.id);
     item.run({ split });
   };
 
