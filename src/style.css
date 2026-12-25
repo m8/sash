@@ -2257,6 +2257,148 @@ body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > 
   font-size: 13px;
 }
 
+.docker-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.docker-filter {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+.docker-filter:focus {
+  border-color: var(--border-focus);
+}
+
+.docker-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  container-type: inline-size;
+}
+
+.docker-group,
+.docker-note {
+  padding: 10px 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.docker-row.chosen {
+  background: var(--selected);
+}
+
+.docker-row:not(.chosen):hover {
+  background: var(--hover);
+}
+
+.docker-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.docker-dot.up {
+  background: var(--green);
+}
+
+.docker-name,
+.docker-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.docker-name {
+  flex: 1 1 40%;
+}
+
+.docker-meta {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docker-actions {
+  display: none;
+  flex: none;
+}
+
+.docker-row:hover .docker-actions,
+.docker-row.chosen .docker-actions {
+  display: flex;
+}
+
+.docker-row:hover:has(.docker-actions) .docker-meta,
+.docker-row.chosen:has(.docker-actions) .docker-meta {
+  display: none;
+}
+
+/* In a narrow pane the buttons get a line of their own, in the chosen row only. */
+@container (max-width: 420px) {
+  .docker-row.chosen {
+    flex-wrap: wrap;
+    height: auto;
+    line-height: 30px;
+    padding-bottom: 3px;
+    row-gap: 0;
+  }
+
+  .docker-row.chosen .docker-actions {
+    flex-basis: 100%;
+    padding-left: 8px;
+  }
+
+  .docker-row:not(.chosen):hover .docker-actions {
+    display: none;
+  }
+
+  .docker-row.docker-row:has(.docker-actions) .docker-meta {
+    display: block;
+  }
+}
+
+.docker-btn {
+  height: 24px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+}
+
+.docker-btn:hover {
+  background: var(--border);
+  color: var(--bright);
+}
+
 /* --- Empty state, Context Menus & Modals --- */
 .empty-state {
   margin: auto;

@@ -8,8 +8,9 @@ import { registerCompletionSource, type CompletionSource } from "../panes/comple
 import { registerEditorAddon, type EditorAddon } from "../panes/editor_addons";
 import { registerPane, unregisterPane, type PanePlugin } from "../panes/registry";
 import { settings } from "../settings";
-import { store } from "../store";
+import { store, type PaneModel } from "../store";
 import { showToast } from "../ui/dialogs";
+import { errorText } from "../ui/error_text";
 import { uiIcon, type UiIconName } from "../ui/icons";
 import { registerRailSection, type RailSectionSpec } from "../ui/rail_sections";
 
@@ -32,6 +33,25 @@ export interface ExtensionShortcut {
   chord: string; // e.g. "ctrl+shift+m"
   description: string;
   handler: () => void;
+}
+
+export interface ExtensionCommand {
+  id: string;
+  label: string;
+  icon: UiIconName;
+  run: () => void;
+}
+
+export interface ExtensionTerminal {
+  title: string;
+  /** The program and its arguments. No shell reads them. */
+  argv: string[];
+  machine: string | null;
+  /** It only shows something, such as a log: closing its tab stops it, and a second click finds the open one. */
+  view?: boolean;
+  /** It becomes a tab of this pane. */
+  viewId: string;
+  paneId: string;
 }
 
 export interface ExtensionContext {
@@ -59,11 +79,15 @@ export interface ExtensionContext {
   registerSidebarSection: (spec: RailSectionSpec) => void;
   registerTopBarButton: (spec: TopBarButtonSpec) => TopBarButtonHandle;
   registerShortcut: (chord: string, description: string, handler: () => void) => void;
+  /** A command in Ctrl+P, without a key. */
+  registerCommand: (id: string, label: string, icon: UiIconName, run: () => void) => void;
+  /** Runs a program in a lasting terminal. */
+  openTerminal: (spec: ExtensionTerminal) => Promise<void>;
   openPane: (
     pluginType: string,
     title: string,
     props?: Record<string, unknown>,
-    opts?: { dir?: "row" | "col"; ratio?: number; dedupeKey?: string; toggle?: boolean },
+    opts?: { dir?: "row" | "col"; ratio?: number; dedupeKey?: string; toggle?: boolean; asTab?: boolean },
   ) => void;
 }
 
@@ -90,11 +114,40 @@ interface ActiveDisposables {
 
 type ChangeListener = () => void;
 
+async function openTerminal({ title, argv, machine, view, viewId, paneId }: ExtensionTerminal) {
+  const home = () => store.state.views.find((v) => v.id === viewId);
+  const same = (p: PaneModel) =>
+    p.type === "terminal" && Boolean(p.address) && p.machine === machine && p.program?.argv.join("\0") === argv.join("\0");
+  try {
+    const old = view ? Object.values(home()?.panes ?? {}).find(same) : undefined;
+    const live = old?.type === "terminal" && store.state.terminals.some((t) => t.address === old.address && t.state === "live");
+    const address = live ? old.address : (await api.hcNewTerminal({ machine, argv })).address;
+    if (!address) throw new Error("no terminal was started");
+    const v = home();
+    if (!v) return void api.hcKill(address).catch(() => {}); // the View was closed meanwhile
+    store.selectView(viewId);
+    store.openTerminalPane({
+      spaceId: v.spaceId,
+      title,
+      address,
+      machine,
+      cwd: null,
+      isAgent: false,
+      program: { argv, view },
+      targetPaneId: v.panes[paneId] ? paneId : null,
+      asTab: true,
+    });
+  } catch (err) {
+    showToast(`Could not open ${title}: ${errorText(err)}`, "error");
+  }
+}
+
 class ExtensionManager {
   private entries = new Map<string, RegisteredExtension>();
   private active = new Map<string, ActiveDisposables>();
   private topButtons = new Map<string, TopBarButtonSpec & { extId: string }>();
   private shortcuts: ExtensionShortcut[] = [];
+  private commands: ExtensionCommand[] = [];
   private listeners = new Set<ChangeListener>();
   extensionsDir = "~/.config/sash/extensions";
 
@@ -117,6 +170,10 @@ class ExtensionManager {
 
   listShortcuts(): ExtensionShortcut[] {
     return [...this.shortcuts];
+  }
+
+  listCommands(): ExtensionCommand[] {
+    return [...this.commands];
   }
 
   register(ext: WorkbenchExtension, source: "built-in" | "user" = "built-in", path?: string) {
@@ -215,6 +272,14 @@ class ExtensionManager {
           this.shortcuts = this.shortcuts.filter((s) => s !== item);
         });
       },
+      registerCommand: (id, label, icon, run) => {
+        const item: ExtensionCommand = { id: `ext.${extId}.${id}`, label, icon, run };
+        this.commands.push(item);
+        cleanups.push(() => {
+          this.commands = this.commands.filter((c) => c !== item);
+        });
+      },
+      openTerminal,
       openPane: (pluginType, title, props = {}, opts = {}) => {
         store.openCustomPane(pluginType, title, props, opts);
       },

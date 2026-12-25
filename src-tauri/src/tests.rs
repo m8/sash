@@ -1840,3 +1840,19 @@ fn unstage_commit_and_discard_never_drop_the_only_copy() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn docker_containers_are_read_and_only_plain_names_reach_docker() {
+    let out = "web-1\tnginx:1\trunning\tUp 2 hours\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\tatlas\nold\tubuntu\texited\tExited (0) 2 days ago\t\t\n\n";
+    let got = parse_containers(out);
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].name.as_str(), got[0].state.as_str(), got[0].project.as_str()), ("web-1", "running", "atlas"));
+    assert_eq!((got[1].name.as_str(), got[1].ports.as_str(), got[1].project.as_str()), ("old", "", ""));
+    assert!(validate_container("atlas-web_1.x").is_ok());
+    for bad in ["", "-f", "a b", "a;b", "a\n", "--all"] {
+        assert!(validate_container(bad).is_err(), "{bad:?}");
+    }
+    let run = |a: &str, n: &str| tauri::async_runtime::block_on(docker_action(a.into(), n.into(), None)).unwrap_err();
+    assert_eq!(run("rm", "web-1"), "unknown Docker action");
+    assert_eq!(run("stop", "--all"), "invalid container name");
+}

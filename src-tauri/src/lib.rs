@@ -11,6 +11,7 @@ mod search;
 mod clipboard;
 mod machines;
 mod sandbox;
+mod docker;
 mod config;
 mod herdr;
 mod app;
@@ -25,6 +26,7 @@ use search::*;
 use clipboard::*;
 use machines::*;
 use sandbox::*;
+use docker::*;
 use config::*;
 use herdr::*;
 use app::*;
@@ -84,6 +86,9 @@ pub fn run() {
             initial_sig,
         })
         .invoke_handler(tauri::generate_handler![
+            docker_ps,
+            docker_gone_after_stop,
+            docker_action,
             hc_ls,
             hc_machines,
             hc_new_terminal,

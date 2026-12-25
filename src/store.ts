@@ -47,6 +47,8 @@ export type PaneModel =
       cwd: string | null;
       isAgent: boolean;
       agent?: string | null;
+      /** An extension started this program here instead of a shell. `view`: it only shows something, so closing stops it. */
+      program?: { argv: string[]; view?: boolean };
       /** Shown as its title bar only (when it is stacked above or below another pane). */
       folded?: boolean;
       /** The agents it started that already had their pane below: a closed pane stays closed for them. */
@@ -1728,6 +1730,7 @@ class Store {
       cwd: string | null;
       isAgent: boolean;
       agent?: string | null;
+      program?: { argv: string[]; view?: boolean };
       dir?: "row" | "col";
       targetPaneId?: string | null;
       /** As a tab of the target pane. */
@@ -1765,6 +1768,7 @@ class Store {
       cwd: opts.cwd,
       isAgent: opts.isAgent,
       agent: opts.agent ?? null,
+      ...(opts.program ? { program: opts.program } : {}),
     };
     view.panes[paneId] = pane;
 
@@ -2176,6 +2180,8 @@ class Store {
       ratio?: number;
       dedupeKey?: string;
       toggle?: boolean;
+      /** As a tab of the active pane. */
+      asTab?: boolean;
     } = {},
   ) {
     const spaceId = opts.spaceId ?? this.state.activeSpaceId;
@@ -2205,6 +2211,11 @@ class Store {
       props: opts.dedupeKey ? { ...props, _dedupe: opts.dedupeKey } : { ...props },
     };
     view.panes[paneId] = pane;
+    const at = view.activePaneId;
+    if (opts.asTab && at && findLeaf(view.root, at)) {
+      this.showPane(view, this.joinTabs(view, paneId, at));
+      return;
+    }
     insertPane(
       view,
       view.activePaneId ?? firstLeafId(view.root),

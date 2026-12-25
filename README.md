@@ -96,6 +96,7 @@ Optional parts are extensions, and you switch each one on or off in Settings.
 | Vim mode | off | Vim keys in the editor, with surround and Space-leader keys. |
 | Quota display | off | Shows the usage limits of Claude and Codex. It reads their login files and asks their servers. |
 | Agent memory | off | A sidebar row for a notes folder that your agents share through git. |
+| Docker | off | Lists the containers of the Space's machine, with a shell, logs, start, stop and restart. Open it from Ctrl+P. |
 
 ![The Extensions page in Settings](docs/screenshots/extensions.webp)
 

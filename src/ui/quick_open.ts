@@ -489,6 +489,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
     );
   }
 
+  for (const c of extensions.listCommands()) list.push(cmd(c.id, c.label, c.icon, c.run));
   for (const extSc of extensions.listShortcuts()) {
     list.push(
       cmd(

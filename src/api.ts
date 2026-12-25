@@ -55,6 +55,16 @@ export interface HcTerminal {
   foreground?: { cwd?: string; name?: string; pid?: number };
 }
 
+export interface DockerContainer {
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  /** The Compose project, or "". */
+  project: string;
+}
+
 export interface SshConfigHost {
   alias: string;
   hostname?: string | null;
@@ -280,6 +290,11 @@ export const api = {
       cwd: opts.cwd ?? null,
       argv: opts.argv ?? null,
     }),
+  dockerPs: (machine: string | null) => invoke<DockerContainer[]>("docker_ps", { machine }),
+  /** Started with --rm: Docker deletes it when it stops. */
+  dockerGoneAfterStop: (name: string, machine: string | null) => invoke<boolean>("docker_gone_after_stop", { name, machine }),
+  dockerAction: (action: "start" | "stop" | "restart", name: string, machine: string | null) =>
+    invoke<void>("docker_action", { action, name, machine }),
   hcKill: (address: string) => invoke<void>("hc_kill", { address }),
   hcInterrupt: (address: string) => invoke<void>("hc_interrupt", { address }),
   hcLiveCwd: (address: string) => invoke<string>("hc_live_cwd", { address }),

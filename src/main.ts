@@ -75,6 +75,7 @@ import { registerExtraLanguages } from "./panes/language_grammars";
 import { vimExtension } from "./extensions/builtins/vim";
 import { pdfExtension } from "./extensions/builtins/pdf";
 import { latexExtension } from "./extensions/builtins/latex";
+import { dockerExtension } from "./extensions/builtins/docker";
 import { quotaExtension } from "./extensions/builtins/quota";
 import { tailscaleExtension, tailscaleLoginOn } from "./extensions/builtins/tailscale";
 import { h, isTextField } from "./ui/dom";
@@ -333,7 +334,7 @@ async function main() {
     const { cwd, machine } = resolveLivePaneCwd(old, sp);
     const cmd = old.agent || "claude";
     // Claude keeps its conversations on disk, so the last one of this folder comes back.
-    const argv = old.isAgent ? (cmd === "claude" ? ["claude", "--continue"] : [cmd]) : undefined;
+    const argv = old.isAgent ? (cmd === "claude" ? ["claude", "--continue"] : [cmd]) : old.program?.argv;
     try {
       const res = await api.hcNewTerminal({ machine, cwd, argv });
       if (!res.address) return;
@@ -346,6 +347,7 @@ async function main() {
         cwd,
         isAgent: old.isAgent,
         agent: old.agent,
+        program: old.program,
         dir: "row",
         targetPaneId: paneId,
         asTab: Boolean(findLeaf(view.root, paneId)?.tabs),
@@ -437,7 +439,7 @@ async function main() {
   /** Closing stops only an idle shell. A shell with a running program goes on in the background, like an agent. */
   const idleShells = async (panes: PaneModel[]) => {
     const shells = panes.filter((p) => p.type === "terminal" && Boolean(p.address) && !p.isAgent) as Extract<PaneModel, { type: "terminal" }>[];
-    const works = await Promise.all(shells.map((p) => workNow(p.address!)));
+    const works = await Promise.all(shells.map((p) => (p.program?.view ? [] : workNow(p.address!))));
     const work = works.flat();
     return {
       idle: shells.filter((p, i) => works[i].length === 0 && !isAgentPane(p, store.state.terminals)),
@@ -568,7 +570,7 @@ async function main() {
     try {
       const started = await Promise.allSettled(
         shells.map(async (p) => {
-          const { address } = await api.hcNewTerminal({ machine: p.machine, cwd: p.cwd });
+          const { address } = await api.hcNewTerminal({ machine: p.machine, cwd: p.cwd, argv: p.program?.argv });
           if (!address) throw new Error("no terminal was started");
           return address;
         }),
@@ -2351,6 +2353,7 @@ async function main() {
   );
   extensions.register(quotaExtension, "built-in");
   extensions.register(tailscaleExtension, "built-in");
+  extensions.register(dockerExtension, "built-in");
   renderExtTopButtons();
   extensions.reloadUserExtensions().catch(() => {});
 

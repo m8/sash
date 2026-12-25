@@ -14,7 +14,7 @@ const termOf = (p: PaneModel, terminals: HcTerminal[]) =>
 
 /** An agent pane, or a shell in which the user started an agent: hc knows the program that runs now. */
 export function isAgentPane(p: PaneModel, terminals: HcTerminal[]): boolean {
-  if (p.type !== "terminal") return false;
+  if (p.type !== "terminal" || p.program) return false;
   const t = termOf(p, terminals);
   return p.isAgent || Boolean(t && isAgentTerminal(t));
 }
@@ -46,7 +46,7 @@ export function viewName(v: ViewModel, terminals: HcTerminal[] = store.state.ter
 /** What a pane shows: the agent's task, the open file, or the shell's folder. */
 export function paneName(p: PaneModel, terminals: HcTerminal[], short = false): string {
   if (p.type === "docs") return openDoc(p)?.title ?? "";
-  if (p.type === "custom") return p.title;
+  if (p.type === "custom" || p.program) return p.title;
   const t = termOf(p, terminals);
   if (isAgentPane(p, terminals)) {
     const agent = agentShortName(t?.agent || p.agent);
