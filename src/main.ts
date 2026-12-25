@@ -235,7 +235,7 @@ async function main() {
 
   const openNewTerminal = async (
     space?: SpaceModel,
-    opts: { dir?: "row" | "col"; targetPaneId?: string | null; asTab?: boolean; newView?: boolean } = {},
+    opts: { dir?: "row" | "col"; targetPaneId?: string | null; asTab?: boolean; newView?: boolean; temp?: boolean } = {},
   ) => {
     const sp = space ?? store.activeSpace();
     // The new View appears together with its terminal. Created earlier, it shows the empty screen
@@ -243,7 +243,15 @@ async function main() {
     const intoNewView = () => {
       if (opts.newView) store.createView(sp.id);
     };
-    const cwd = sp.cwd === "~" ? (sp.machine ? null : homeDir) : sp.cwd;
+    let cwd = sp.cwd === "~" ? (sp.machine ? null : homeDir) : sp.cwd;
+    if (opts.temp) {
+      try {
+        cwd = await api.fsMktemp(sp.machine);
+      } catch (err) {
+        showToast(`Could not make a temporary folder: ${String(err)}`, "error");
+        return;
+      }
+    }
     try {
       const res = await api.hcNewTerminal({ machine: sp.machine, cwd });
       if (res.address) {
@@ -278,7 +286,7 @@ async function main() {
       title: sp.name,
       address: null,
       machine: null,
-      cwd: sp.cwd || homeDir,
+      cwd: cwd || homeDir,
       isAgent: false,
       dir: opts.dir,
       targetPaneId: opts.targetPaneId,
@@ -785,7 +793,7 @@ async function main() {
       top: rect.bottom + 4,
     });
 
-    const addPreset = (label: string, icon: "terminal" | "agent" | "files", fn: () => void) =>
+    const addPreset = (label: string, icon: "terminal" | "timer" | "agent" | "files", fn: () => void) =>
       item(
         { innerHTML: `<span class="ctx-icon">${uiIcon(icon, 13)}</span><span>${label}</span>` },
         fn,
@@ -797,6 +805,8 @@ async function main() {
       store.createView(sp.id, "Shell");
       openNewTerminal(sp);
     });
+    // A new empty folder on the machine of the Space. The system may delete it, for example at a restart.
+    addPreset("New Shell in Temp Folder", "timer", () => void openNewTerminal(sp, { newView: true, temp: true }));
     addPreset("New Claude View", "agent", () => {
       store.createView(sp.id, "Claude");
       openNewAgent(sp, "claude", "Claude");
