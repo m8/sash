@@ -440,7 +440,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
   const applySectionOrder = (order: string[]) => {
     const known = order.filter((id) => sections.has(id));
     for (const id of sections.keys()) if (!known.includes(id)) known.push(id);
-    for (const id of known) el.insertBefore(sections.get(id)!, extRow);
+    for (const id of known) el.insertBefore(sections.get(id)!, foot);
   };
   const applySavedOrder = () => {
     try {

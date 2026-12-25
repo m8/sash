@@ -6,6 +6,7 @@ import { quietExtension } from "../extensions/builtins/quiet";
 import { extensions } from "../extensions/sdk";
 import { store } from "../store";
 import { noteViews, quietViews, QUIET_MS } from "../ui/quiet_tabs";
+import { registerRailSection } from "../ui/rail_sections";
 import { createSidebar } from "../ui/sidebar";
 
 describe("the Extensions row of the sidebar", () => {
@@ -18,6 +19,13 @@ describe("the Extensions row of the sidebar", () => {
     const row = [...bar.el.querySelectorAll<HTMLElement>(".rail-bottom")].find((r) => r.textContent!.startsWith("Extensions"))!;
     bar.renderExtensions();
     expect(row.hidden).toBe(true);
+
+    // Above the sections of other extensions, such as Memory and Quotas.
+    const section = document.createElement("div");
+    section.append(document.createElement("div"));
+    const remove = registerRailSection({ id: "x", create: () => ({ el: section, dispose: () => section.remove() }) });
+    expect(row.nextElementSibling).toBe(section);
+    remove();
 
     store.state.views = [];
     const sp = store.addSpace("atlas", null, "/home/dev/atlas");

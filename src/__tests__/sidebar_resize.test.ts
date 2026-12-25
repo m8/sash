@@ -146,8 +146,8 @@ describe("sidebar sections", () => {
     await settle();
     expect(status.textContent).toBe("Never synced");
 
-    // Memory sits at the bottom, above Quotas, and both rows end with their refresh icon.
-    expect(mem.previousElementSibling?.classList.contains("rail-spaces")).toBe(true);
+    // Memory sits at the bottom, between the Extensions row and Quotas, and both rows end with their refresh icon.
+    expect(mem.previousElementSibling?.textContent).toMatch(/^Extensions/);
     const quota = mem.nextElementSibling!;
     expect(quota.classList.contains("rail-quota")).toBe(true);
     expect(head.lastElementChild?.classList.contains("memory-refresh-btn")).toBe(true);
