@@ -401,13 +401,15 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     bytesSpy.mockRestore();
   });
 
-  it("keeps the drawn PDF pages in normal memory, so that a pane that moves does not turn white", async () => {
+  it("keeps the drawn PDF pages in normal memory, so that a pane that moves does not turn white and plots keep their scale", async () => {
     vi.spyOn(api, "fileStat").mockResolvedValue("100:500");
     vi.spyOn(api, "fileReadBytes").mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     const onPage: unknown[] = [];
+    const all: unknown[] = [];
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, _type: string, opts?: unknown) {
+      all.push(opts);
       if (this.closest(".pdf-page-wrap")) onPage.push(opts);
       return { setTransform: () => {}, drawImage: () => {} } as never;
     } as never);
@@ -420,7 +422,9 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
       { viewId: "v1", openPdf: vi.fn(), closeSelf: vi.fn() },
     );
     await vi.waitFor(() => expect(onPage.length).toBeGreaterThan(0));
-    expect(onPage.every((o) => (o as { willReadFrequently?: boolean })?.willReadFrequently)).toBe(true);
+    // The hidden canvas that pdf.js draws on counts too: on the graphics card WebKitGTK loses the scale partway.
+    expect(all.length).toBeGreaterThan(onPage.length);
+    expect(all.every((o) => (o as { willReadFrequently?: boolean })?.willReadFrequently)).toBe(true);
     inst.dispose();
     vi.restoreAllMocks();
   });

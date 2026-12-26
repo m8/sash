@@ -347,7 +347,9 @@ export function registerPdfPane() {
           const pxH = Math.max(1, Math.floor(vp.height * dpr));
           off.width = pxW;
           off.height = pxH;
-          const offCtx = off.getContext("2d");
+          // Drawn in normal memory: on the graphics card WebKitGTK loses the scale and colours partway through
+          // a page with many small drawings, such as plots with Type 3 fonts.
+          const offCtx = off.getContext("2d", { willReadFrequently: true });
           if (!offCtx) return;
           offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
