@@ -28,6 +28,9 @@ const invokeMock = vi.fn((cmd: string, args?: Record<string, unknown>) => {
   if (cmd === "repo_switch" && args?.branch === "fix/a") {
     return Promise.reject("error: Your local changes would be overwritten");
   }
+  if (cmd === "repo_log") {
+    return Promise.resolve([{ hash: "c166dc2c", subject: "first", author: "dev", date: "1 day ago", refs: "" }]);
+  }
   if (cmd === "repo_discover") {
     return Promise.resolve([]);
   }
@@ -374,5 +377,29 @@ describe("Explorer inline New File / New Folder interactions", () => {
     rows[2].click();
     await flush();
     expect(document.body.textContent).toContain("Your local changes would be overwritten");
+  });
+
+  it("the Graph is folded until the user opens it, and stays open after that", async () => {
+    localStorage.removeItem("sash.vcsGraphOpen");
+    const sp = store.addSpace("graph", null, "/g");
+    store.selectSpace(sp.id);
+    store.activeView()!.explorerMode = "vcs";
+    const start = async () => {
+      document.body.innerHTML = "";
+      const explorer = createExplorer({ onOpenFile: vi.fn(), onOpenDiff: vi.fn() });
+      document.body.appendChild(explorer.el);
+      explorer.render();
+      await flush();
+      await flush();
+      return () => explorer.el.querySelector<HTMLElement>(".vcs-graph-pane")!;
+    };
+    let pane = await start();
+    expect(pane().querySelector(".vcs-sec-title")!.textContent).toBe("Graph");
+    expect(pane().querySelector(".vcs-sec-body")).toBeNull();
+    pane().querySelector<HTMLElement>(".vcs-sec-head")!.click();
+    expect(pane().querySelector(".vcs-sec-body")).not.toBeNull();
+    pane = await start();
+    expect(pane().querySelector(".vcs-sec-body")).not.toBeNull();
+    localStorage.removeItem("sash.vcsGraphOpen");
   });
 });

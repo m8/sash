@@ -225,7 +225,8 @@ export function createExplorer(cbs: ExplorerCallbacks) {
   let vcsAnchor = "";
   let vcsOrder: string[] = [];
   const openUntrackedDirs = new Set<string>();
-  let secGraphOpen = true;
+  // Folded until the user opens it; that choice is kept.
+  let secGraphOpen = localStorage.getItem("sash.vcsGraphOpen") === "1";
   let graphHeight = (() => {
     const v = Number(localStorage.getItem("workbench.vcsGraphHeight"));
     return Number.isFinite(v) && v >= 80 && v <= 600 ? v : 220;
@@ -1921,7 +1922,10 @@ export function createExplorer(cbs: ExplorerCallbacks) {
       "Graph",
       repoCommits.length,
       secGraphOpen,
-      () => (secGraphOpen = !secGraphOpen),
+      () => {
+        secGraphOpen = !secGraphOpen;
+        localStorage.setItem("sash.vcsGraphOpen", secGraphOpen ? "1" : "0");
+      },
       [],
       graphRows,
     );
