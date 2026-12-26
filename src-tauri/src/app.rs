@@ -22,6 +22,25 @@ pub(crate) async fn memory_sync(dir: String, machine: Option<String>) -> Result<
     }).await
 }
 
+/// A pinch on the touchpad zooms the whole page in WebKitGTK. Then the window buttons and the bottom rows are
+/// outside the window. WebKit has no setting for it, so its gesture stops getting events.
+#[cfg(target_os = "linux")]
+pub(crate) fn no_pinch_zoom(window: &tauri::WebviewWindow) {
+    use gtk::glib::translate::from_glib_none;
+    use gtk::prelude::*;
+    let _ = window.with_webview(|webview| {
+        let view = webview.inner();
+        // SAFETY: WebKit stores its GtkGestureZoom, a GObject, under this name, and it lives as long as the view.
+        let gesture: Option<gtk::GestureZoom> = unsafe {
+            view.data::<gtk::ffi::GtkGestureZoom>("wk-view-zoom-gesture").map(|g| from_glib_none(g.as_ptr()))
+        };
+        match gesture {
+            Some(g) => g.set_propagation_phase(gtk::PropagationPhase::None),
+            None => eprintln!("sash: no zoom gesture in this WebKit; a pinch may zoom the page"),
+        }
+    });
+}
+
 pub(crate) struct BinaryWatchState {
     pub(crate) exe_path: PathBuf,
     pub(crate) initial_sig: String,

@@ -77,6 +77,10 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let _ = GLOBAL_APP_HANDLE.set(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            for window in tauri::Manager::webview_windows(app).values() {
+                no_pinch_zoom(window);
+            }
             Ok(())
         })
         .manage(PtyManager(Arc::new(Mutex::new(HashMap::new()))))

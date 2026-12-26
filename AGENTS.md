@@ -60,3 +60,4 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 - An agent changes files at any time: read the state again right before an action that depends on it, such as a commit.
 - `scrollIntoView` and `focus` need `preventScroll`, or WebKitGTK cuts off the title bar.
 - Tauri drag-drop exists only inside Tauri; guard it with `"__TAURI_INTERNALS__" in window`.
+- A touchpad pinch zooms the whole WebKitGTK page and pushes the window buttons out of view; `no_pinch_zoom` in `app.rs` switches that gesture off.
