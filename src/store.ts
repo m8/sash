@@ -1631,6 +1631,32 @@ class Store {
     this.emit();
   }
 
+  /** Moves a View to another Space and goes there. Its terminals and open files stay as they are. */
+  moveViewToSpace(viewId: string, spaceId: string) {
+    const view = this.state.views.find((v) => v.id === viewId);
+    const to = this.state.spaces.find((s) => s.id === spaceId);
+    if (!view || !to || view.spaceId === spaceId) return;
+    view.spaceId = spaceId;
+    to.lastActiveAt = Date.now();
+    this.selectView(viewId);
+  }
+
+  /** Moves one terminal to another Space, as a View of its own. The terminal itself goes on. */
+  moveTerminalToSpace(viewId: string, paneId: string, spaceId: string) {
+    const view = this.state.views.find((v) => v.id === viewId);
+    const pane = view?.panes[paneId];
+    if (!view || pane?.type !== "terminal" || view.spaceId === spaceId || !this.state.spaces.some((s) => s.id === spaceId)) return;
+    const helpers = Object.values(view.panes).filter((p) => isHelpersPane(p) && p.props.parent === pane.address);
+    if (Object.keys(view.panes).length === 1 + helpers.length) return this.moveViewToSpace(viewId, spaceId);
+    for (const p of [...helpers, pane]) this.removePane(view, p.id);
+    // A new id: what is mounted for the old one belongs to the old View. The started agents open again there.
+    const id = uid("pane");
+    const next = this.createView(spaceId);
+    next.panes[id] = { ...pane, id, folded: false, helpersSeen: undefined };
+    next.root = makeLeaf([id], id);
+    this.showPane(next, id);
+  }
+
   closeView(viewId: string) {
     const idx = this.state.views.findIndex((v) => v.id === viewId);
     if (idx < 0) return;

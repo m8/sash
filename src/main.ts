@@ -1438,6 +1438,23 @@ async function main() {
     return { frame, header, titleEl, iconEl: ic, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
   };
 
+  /** The second step of "Move to Space…": the Spaces to choose from. */
+  const showSpacePicker = (x: number, y: number, fromSpaceId: string, move: (spaceId: string) => void) => {
+    const dismiss = () => {
+      menu.remove();
+      window.removeEventListener("click", dismiss);
+    };
+    const { el: menu, item } = createMenu(dismiss, { left: Math.min(x, window.innerWidth - 220), top: y });
+    for (const sp of store.orderedSpaces()) {
+      if (sp.id === fromSpaceId || sp.memory) continue;
+      item(sp.name, () => move(sp.id), "", sp.machine ?? "this computer");
+    }
+    document.body.appendChild(menu);
+    menu.style.top = `${Math.min(y, Math.max(8, window.innerHeight - menu.offsetHeight - 8))}px`;
+    window.addEventListener("click", dismiss);
+  };
+  const hasOtherSpace = (spaceId: string) => store.orderedSpaces().some((s) => s.id !== spaceId && !s.memory);
+
   /** The menu of a terminal: on its title bar and on its tab. */
   const showPaneMenu = (viewId: string, paneId: string, x: number, y: number) => {
     const view = store.state.views.find((v) => v.id === viewId);
@@ -1463,6 +1480,9 @@ async function main() {
     );
     const inTabs = Boolean(findLeaf(view.root, paneId)?.tabs);
     if (inTabs) add("Move to Own Pane", () => store.moveTab(viewId, { paneId }, paneId, "right"));
+    if (pane.address && !pane.program && hasOtherSpace(view.spaceId)) {
+      add("Move to Space…", () => showSpacePicker(x, y, view.spaceId, (to) => store.moveTerminalToSpace(viewId, paneId, to)));
+    }
     if (pane.address) {
       const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
       add("Send to Background (Park)", () => parkPane(viewId, pane.id));
@@ -2034,6 +2054,9 @@ async function main() {
           top: e.clientY + 4,
         });
 
+        if (hasOtherSpace(v.spaceId)) {
+          addItem("Move to Space…", () => showSpacePicker(e.clientX, e.clientY + 4, v.spaceId, (to) => store.moveViewToSpace(v.id, to)));
+        }
         addItem("Convert View to Space", () => convertViewToSpace(v.id));
         addItem("Rename View…", async () => {
           const next = await promptDialog({

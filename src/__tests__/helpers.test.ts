@@ -190,3 +190,35 @@ describe("agents without a tab", () => {
     expect(names()).toContain("box3/t1");
   });
 });
+
+describe("moving to another Space", () => {
+  it("moves a whole tab with everything in it", () => {
+    const from = store.activeSpace();
+    const to = store.addSpace("birch", "box3", `/home/dev/${Math.random()}`);
+    store.selectSpace(from.id);
+    const v = view();
+    store.moveViewToSpace(v.id, to.id);
+    expect(store.state.activeSpaceId).toBe(to.id);
+    expect(view()).toBe(v);
+    expect(v.panes[parentPane]).toMatchObject({ address: "box3/t1" });
+    store.selectSpace(from.id);
+    expect(view().spaceId).toBe(from.id); // the Space that lost its last tab still opens
+  });
+
+  it("moves one terminal of a split, with the agents it started", () => {
+    const from = store.activeSpace();
+    const to = store.addSpace("cedar", null, `/home/dev/${Math.random()}`);
+    store.selectSpace(from.id);
+    store.openTerminalPane({ title: "shell", address: "box3/t9", machine: "box3", cwd: from.cwd, isAgent: false });
+    const old = view();
+    const both = [agent("box3/t1"), agent("box3/t2", "box3/t1"), agent("box3/t9", null, { agent: "bash", status: undefined })];
+    tick(both);
+    store.moveTerminalToSpace(old.id, parentPane, to.id);
+    tick(both);
+    expect(Object.values(old.panes).map((p) => p.type === "terminal" && p.address)).toEqual(["box3/t9"]);
+    expect(view().spaceId).toBe(to.id);
+    expect(Object.values(view().panes).find((p) => p.type === "terminal")).toMatchObject({ address: "box3/t1", machine: "box3" });
+    expect(helperPane()!.props.parent).toBe("box3/t1");
+    expect(collectLeafIds(view().root)).toHaveLength(2);
+  });
+});
