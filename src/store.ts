@@ -1641,6 +1641,49 @@ class Store {
     this.selectView(viewId);
   }
 
+  /**
+   * Puts everything of one View into another one, at an edge of it, and goes there. The layout of both stays.
+   * Files open again in the new place, so the caller asks about unsaved text first.
+   */
+  mergeViews(fromId: string, toId: string, zone: SnapZone = "outer-right") {
+    const from = this.state.views.find((v) => v.id === fromId);
+    const to = this.state.views.find((v) => v.id === toId);
+    if (!from || !to || from === to) return;
+    // New ids: what is mounted for the old ones belongs to the old View.
+    const ids = new Map(Object.keys(from.panes).map((id) => [id, uid("pane")]));
+    for (const [old, id] of ids) {
+      const p = from.panes[old];
+      if (p.type !== "docs") {
+        to.panes[id] = { ...p, id };
+        continue;
+      }
+      const docs = p.docs.map((d) => ({ ...d, id: uid("doc") }));
+      const front = p.docs.findIndex((d) => d.id === p.activeDocId);
+      to.panes[id] = { ...p, id, docs, activeDocId: docs[front]?.id ?? docs[0]?.id ?? null };
+    }
+    const copy = (n: LayoutNode): LayoutNode =>
+      n.kind === "split"
+        ? { ...n, id: uid("sp"), a: copy(n.a), b: copy(n.b) }
+        : { ...n, paneId: ids.get(n.paneId)!, ...(n.tabs ? { tabs: n.tabs.map((t) => ids.get(t)!) } : {}) };
+    const moved = from.root && copy(from.root);
+    const before = /left|top/.test(zone);
+    if (!to.root || !moved) to.root ??= moved;
+    else if (to.scrolling) {
+      const cols = [layoutColumns(to.root), layoutColumns(moved)];
+      to.root = buildEqualLine((before ? cols.reverse() : cols).flat(), "row");
+    } else {
+      const dir = /left|right/.test(zone) ? "row" : "col";
+      const [a, b] = before ? [moved, to.root] : [to.root, moved];
+      const n = countAxisTracks(a, dir);
+      const ratio = Math.min(0.85, Math.max(0.15, n / (n + countAxisTracks(b, dir))));
+      to.root = { kind: "split", id: uid("sp"), dir, ratio, a, b };
+    }
+    const active = (from.activePaneId && ids.get(from.activePaneId)) || to.activePaneId;
+    if (active) this.showPane(to, active);
+    else this.selectView(toId);
+    this.closeView(fromId);
+  }
+
   /** Moves one terminal to another View, or to a View of its own in a Space. The terminal itself goes on. */
   moveTerminal(viewId: string, paneId: string, to: { viewId: string } | { spaceId: string }) {
     const view = this.state.views.find((v) => v.id === viewId);

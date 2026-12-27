@@ -3766,6 +3766,10 @@ body.is-dragging-pane * {
   will-change: transform, width, height;
 }
 
+.pane-snap-label:empty {
+  display: none;
+}
+
 .pane-snap-label {
   padding: 4px 10px;
   border-radius: 999px;

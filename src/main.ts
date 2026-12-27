@@ -1087,6 +1087,101 @@ async function main() {
     store.moveTab(viewId, tab, targetId, zone);
   };
 
+  /** A tab in the top bar or a Space in the sidebar under the mouse, as a place to drop a View or a terminal. */
+  const dropPlaceAt = (x: number, y: number, fromViewId: string) => {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>(".tab[data-view-id], .space-row[data-space-id]");
+    const { viewId, spaceId } = el?.dataset ?? {};
+    const from = store.state.views.find((v) => v.id === fromViewId);
+    if (!el || !from || viewId === fromViewId || spaceId === from.spaceId) return null;
+    const r = el.getBoundingClientRect();
+    return { rect: r, to: viewId ? { viewId } : { spaceId: spaceId! } };
+  };
+  type DropPlace = NonNullable<ReturnType<typeof dropPlaceAt>>;
+  const paintDropPlace = ({ rect }: DropPlace) => {
+    snapPreview.style.display = "flex";
+    snapPreview.style.transform = `translate3d(${Math.round(rect.left)}px, ${Math.round(rect.top)}px, 0)`;
+    snapPreview.style.width = `${Math.round(rect.width)}px`;
+    snapPreview.style.height = `${Math.round(rect.height)}px`;
+    snapLabel.textContent = "";
+  };
+
+  /** A tab of the top bar: dropped on another tab or into the open View, both become one. On a Space, it moves there. */
+  const attachViewDrag = (tabEl: HTMLElement, viewId: string, name: string) => {
+    tabEl.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0 || (ev.target as HTMLElement).closest("button, .tab-zoom-badge")) return;
+      let dragging = false;
+      let drop: (() => void) | null = null;
+
+      const merge = (toId: string, zone: SnapZone) =>
+        void guardUnsaved(store.docIds({ viewId }), () => {
+          store.mergeViews(viewId, toId, zone);
+          requestAnimationFrame(resizeActiveViewPanes);
+        });
+
+      const onMove = (m: MouseEvent) => {
+        if (!dragging) {
+          if (Math.hypot(m.clientX - ev.clientX, m.clientY - ev.clientY) < 8) return;
+          dragging = true;
+          document.body.classList.add("is-dragging-pane");
+          dragChip.textContent = name;
+          dragChip.style.display = "block";
+        }
+        dragChip.style.transform = `translate3d(${Math.round(m.clientX + 14)}px, ${Math.round(m.clientY + 14)}px, 0)`;
+        drop = null;
+        const place = dropPlaceAt(m.clientX, m.clientY, viewId);
+        if (place) {
+          const { to } = place;
+          drop = "viewId" in to ? () => merge(to.viewId!, "outer-right") : () => store.moveViewToSpace(viewId, to.spaceId);
+          return paintDropPlace(place);
+        }
+        const open = store.activeView();
+        const r = canvasHost.getBoundingClientRect();
+        const nx = (m.clientX - r.left) / Math.max(1, r.width);
+        const ny = (m.clientY - r.top) / Math.max(1, r.height);
+        if (!open || open.id === viewId || nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+          snapPreview.style.display = "none";
+          return;
+        }
+        // The nearest edge of the open View.
+        const edges: Array<[SnapZone, number]> = [["outer-left", nx], ["outer-right", 1 - nx]];
+        if (!open.scrolling) edges.push(["outer-top", ny], ["outer-bottom", 1 - ny]);
+        const zone = edges.sort((a, b) => a[1] - b[1])[0][0];
+        drop = () => merge(open.id, zone);
+        const wide = zone === "outer-top" || zone === "outer-bottom";
+        const w = wide ? r.width : r.width / 2;
+        const ht = wide ? r.height / 2 : r.height;
+        snapPreview.style.display = "flex";
+        snapPreview.style.transform = `translate3d(${Math.round(zone === "outer-right" ? r.right - w : r.left) + 4}px, ${Math.round(zone === "outer-bottom" ? r.bottom - ht : r.top) + 4}px, 0)`;
+        snapPreview.style.width = `${Math.round(w) - 8}px`;
+        snapPreview.style.height = `${Math.round(ht) - 8}px`;
+        snapLabel.textContent = ZONE_LABELS[zone];
+      };
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", cleanup);
+        window.removeEventListener("keydown", onKey, true);
+        snapPreview.style.display = "none";
+        dragChip.style.display = "none";
+        document.body.classList.remove("is-dragging-pane");
+      };
+      const onKey = (ke: KeyboardEvent) => {
+        if (ke.key !== "Escape" || !dragging) return;
+        ke.preventDefault();
+        ke.stopPropagation();
+        cleanup();
+      };
+      const onUp = () => {
+        cleanup();
+        if (dragging) drop?.();
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", cleanup);
+      window.addEventListener("keydown", onKey, true);
+    });
+  };
+
   const attachPaneDrag = (
     handleEl: HTMLElement,
     viewId: string,
@@ -1112,6 +1207,11 @@ async function main() {
       const startY = ev.clientY;
       let dragging = false;
       let dropTarget: { targetId: string | null; zone: SnapZone } | null = null;
+      // One terminal can also go to another tab of the top bar or to a Space. A title bar with several tabs moves them all.
+      const single = tab && !tab.docId && !tab.address ? tab.paneId : !tab && !findLeaf(view.root, paneId)?.tabs ? paneId : null;
+      const lone = single ? view.panes[single] : undefined;
+      const canLeave = lone?.type === "terminal" && Boolean(lone.address) && !lone.program;
+      let place: DropPlace | null = null;
       let canvasRect: DOMRect | null = null;
       let paneRects: Array<{ id: string; rect: DOMRect }> = [];
       let sourceFrame: HTMLElement | null = null;
@@ -1163,9 +1263,12 @@ async function main() {
         // Outside canvas -> no drop target
         if (cx < canvasRect.left || cx > canvasRect.right || cy < canvasRect.top || cy > canvasRect.bottom) {
           dropTarget = null;
-          snapPreview.style.display = "none";
+          place = canLeave ? dropPlaceAt(cx, cy, viewId) : null;
+          if (place) paintDropPlace(place);
+          else snapPreview.style.display = "none";
           return;
         }
+        place = null;
 
         const pad = 4;
         const hit = paneRects.find(
@@ -1286,6 +1389,7 @@ async function main() {
 
       const onCancel = () => {
         dropTarget = null;
+        place = null;
         cleanup();
       };
 
@@ -1300,6 +1404,7 @@ async function main() {
       const onUp = () => {
         const committed = dragging ? dropTarget : null;
         cleanup();
+        if (dragging && place) return store.moveTerminal(viewId, single!, place.to);
         if (committed) {
           if (tab) moveTab(viewId, tab, committed.targetId, committed.zone);
           else store.movePane(viewId, paneId, committed.targetId, committed.zone);
@@ -2038,6 +2143,8 @@ async function main() {
       }
       el.classList.toggle("multi", paneCount > 1);
       el.onclick = () => store.selectView(v.id);
+      el.dataset.viewId = v.id;
+      attachViewDrag(el, v.id, viewName(v, st.terminals, true));
       // Middle-click closes the View (browser/VS Code convention)
       el.onmousedown = (e) => {
         if (e.button === 1) e.preventDefault(); // block autoscroll / X11 primary paste

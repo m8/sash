@@ -206,6 +206,32 @@ describe("moving to another tab or Space", () => {
     expect(collectLeafIds(view().root)).toHaveLength(1);
   });
 
+  it("merges two tabs: both layouts stay, side by side or stacked", () => {
+    const a = view();
+    store.openDoc({ kind: "editor", title: "a.ts", path: "/home/dev/a.ts", machine: null });
+    store.openDoc({ kind: "editor", title: "b.ts", path: "/home/dev/b.ts", machine: null });
+    const b = store.createView(a.spaceId);
+    store.openTerminalPane({ title: "shell", address: "box3/t9", machine: "box3", cwd: "/home/dev", isAgent: false });
+    const [oldRoot, oldDocs] = [b.root, store.docIds({ viewId: a.id })];
+    store.mergeViews(a.id, b.id);
+    expect(store.viewsInSpace(b.spaceId)).toEqual([b]);
+    expect(view()).toBe(b);
+    expect(b.root).toMatchObject({ kind: "split", dir: "row", a: oldRoot, b: { kind: "split" } });
+    expect(collectLeafIds(b.root).sort()).toEqual(Object.keys(b.panes).sort());
+    for (const [id, p] of Object.entries(b.panes)) expect(p.id).toBe(id);
+    const docs = Object.values(b.panes).find((p) => p.type === "docs")!;
+    expect(docs).toMatchObject({ docs: [{ title: "a.ts" }, { title: "b.ts" }] });
+    if (docs.type === "docs") expect(docs.docs.find((d) => d.id === docs.activeDocId)?.title).toBe("b.ts");
+    expect(store.docIds({ viewId: b.id }).some((d) => oldDocs.includes(d))).toBe(false);
+
+    const c = store.createView(b.spaceId); // an empty one adds nothing
+    store.mergeViews(c.id, b.id, "outer-top");
+    expect(collectLeafIds(b.root)).toHaveLength(3);
+    const d = store.createView(b.spaceId);
+    store.mergeViews(b.id, d.id, "outer-top"); // into an empty one
+    expect(collectLeafIds(d.root)).toHaveLength(3);
+  });
+
   it("moves a whole tab with everything in it", () => {
     const from = store.activeSpace();
     const to = store.addSpace("birch", "box3", `/home/dev/${Math.random()}`);
