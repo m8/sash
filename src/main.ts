@@ -1438,15 +1438,24 @@ async function main() {
     return { frame, header, titleEl, iconEl: ic, zoomPill, subEl, zoomBtn, actions, body, zoom, tabs };
   };
 
-  /** The second step of "Move to Space…": the Spaces to choose from. */
-  const showSpacePicker = (x: number, y: number, fromSpaceId: string, move: (spaceId: string) => void) => {
+  /** The second step of "Move to Space…" and "Move to…": the places to choose from. A terminal can also go to another tab. */
+  const showMovePicker = (x: number, y: number, view: ViewModel, move: (spaceId: string) => void, terminal?: string) => {
     const dismiss = () => {
       menu.remove();
       window.removeEventListener("click", dismiss);
     };
-    const { el: menu, item } = createMenu(dismiss, { left: Math.min(x, window.innerWidth - 220), top: y });
+    const { el: menu, item, sep } = createMenu(dismiss, { left: Math.max(8, Math.min(x, window.innerWidth - 370)), top: y }, "move-menu");
+    if (terminal) {
+      for (const v of store.viewsInSpace(view.spaceId)) {
+        if (v.id === view.id) continue;
+        const name = viewName(v, store.state.terminals, true);
+        item({ innerHTML: escapeHtml(name), title: name }, () => store.moveTerminal(view.id, terminal, { viewId: v.id }), "", "tab");
+      }
+      if (Object.keys(view.panes).length > 1) item("New Tab", () => store.moveTerminal(view.id, terminal, { spaceId: view.spaceId }));
+      sep();
+    }
     for (const sp of store.orderedSpaces()) {
-      if (sp.id === fromSpaceId || sp.memory) continue;
+      if (sp.id === view.spaceId || sp.memory) continue;
       item(sp.name, () => move(sp.id), "", sp.machine ?? "this computer");
     }
     document.body.appendChild(menu);
@@ -1480,8 +1489,9 @@ async function main() {
     );
     const inTabs = Boolean(findLeaf(view.root, paneId)?.tabs);
     if (inTabs) add("Move to Own Pane", () => store.moveTab(viewId, { paneId }, paneId, "right"));
-    if (pane.address && !pane.program && hasOtherSpace(view.spaceId)) {
-      add("Move to Space…", () => showSpacePicker(x, y, view.spaceId, (to) => store.moveTerminalToSpace(viewId, paneId, to)));
+    const canMove = Object.keys(view.panes).length > 1 || store.viewsInSpace(view.spaceId).length > 1 || hasOtherSpace(view.spaceId);
+    if (pane.address && !pane.program && canMove) {
+      add("Move to…", () => showMovePicker(x, y, view, (spaceId) => store.moveTerminal(viewId, paneId, { spaceId }), paneId));
     }
     if (pane.address) {
       const hcTerm = store.state.terminals.find((t) => t.address === pane.address);
@@ -2055,7 +2065,7 @@ async function main() {
         });
 
         if (hasOtherSpace(v.spaceId)) {
-          addItem("Move to Space…", () => showSpacePicker(e.clientX, e.clientY + 4, v.spaceId, (to) => store.moveViewToSpace(v.id, to)));
+          addItem("Move to Space…", () => showMovePicker(e.clientX, e.clientY + 4, v, (to) => store.moveViewToSpace(v.id, to)));
         }
         addItem("Convert View to Space", () => convertViewToSpace(v.id));
         addItem("Rename View…", async () => {

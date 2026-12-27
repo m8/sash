@@ -2608,11 +2608,12 @@ body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > 
   font-size: 11px;
 }
 
-.background-agents-menu {
+.background-agents-menu,
+.move-menu {
   max-width: 360px;
 }
 
-.background-agents-menu .ctx-label {
+:is(.background-agents-menu, .move-menu) .ctx-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -1641,20 +1641,25 @@ class Store {
     this.selectView(viewId);
   }
 
-  /** Moves one terminal to another Space, as a View of its own. The terminal itself goes on. */
-  moveTerminalToSpace(viewId: string, paneId: string, spaceId: string) {
+  /** Moves one terminal to another View, or to a View of its own in a Space. The terminal itself goes on. */
+  moveTerminal(viewId: string, paneId: string, to: { viewId: string } | { spaceId: string }) {
     const view = this.state.views.find((v) => v.id === viewId);
     const pane = view?.panes[paneId];
-    if (!view || pane?.type !== "terminal" || view.spaceId === spaceId || !this.state.spaces.some((s) => s.id === spaceId)) return;
+    if (!view || pane?.type !== "terminal") return;
+    const other = "viewId" in to ? this.state.views.find((v) => v.id === to.viewId) : undefined;
+    if ("viewId" in to ? !other || other === view : !this.state.spaces.some((s) => s.id === to.spaceId)) return;
     const helpers = Object.values(view.panes).filter((p) => isHelpersPane(p) && p.props.parent === pane.address);
-    if (Object.keys(view.panes).length === 1 + helpers.length) return this.moveViewToSpace(viewId, spaceId);
+    const alone = Object.keys(view.panes).length === 1 + helpers.length;
+    if (alone && "spaceId" in to) return this.moveViewToSpace(viewId, to.spaceId);
     for (const p of [...helpers, pane]) this.removePane(view, p.id);
     // A new id: what is mounted for the old one belongs to the old View. The started agents open again there.
     const id = uid("pane");
-    const next = this.createView(spaceId);
+    const next = other ?? this.createView((to as { spaceId: string }).spaceId);
     next.panes[id] = { ...pane, id, folded: false, helpersSeen: undefined };
-    next.root = makeLeaf([id], id);
+    const place = next.scrolling && next.activePaneId ? { paneId: next.activePaneId, dir: "row" as const } : findLargestLeaf(next.root);
+    insertPane(next, place?.paneId ?? null, id, place?.dir ?? "row");
     this.showPane(next, id);
+    if (alone) this.closeView(viewId); // nothing is left in it
   }
 
   closeView(viewId: string) {

@@ -191,7 +191,21 @@ describe("agents without a tab", () => {
   });
 });
 
-describe("moving to another Space", () => {
+describe("moving to another tab or Space", () => {
+  it("moves a terminal into another tab of the Space, and an empty tab closes", () => {
+    const a = view();
+    const b = store.createView(a.spaceId);
+    store.openTerminalPane({ title: "shell", address: "box3/t9", machine: "box3", cwd: "/home/dev", isAgent: false });
+    store.moveTerminal(a.id, parentPane, { viewId: b.id });
+    expect(store.viewsInSpace(a.spaceId)).toEqual([b]);
+    expect(view()).toBe(b);
+    expect(Object.values(b.panes).map((p) => p.type === "terminal" && p.address)).toEqual(["box3/t9", "box3/t1"]);
+    expect(collectLeafIds(b.root)).toHaveLength(2);
+    store.moveTerminal(b.id, b.activePaneId!, { spaceId: b.spaceId }); // back to a tab of its own
+    expect(store.viewsInSpace(b.spaceId)).toHaveLength(2);
+    expect(collectLeafIds(view().root)).toHaveLength(1);
+  });
+
   it("moves a whole tab with everything in it", () => {
     const from = store.activeSpace();
     const to = store.addSpace("birch", "box3", `/home/dev/${Math.random()}`);
@@ -213,7 +227,7 @@ describe("moving to another Space", () => {
     const old = view();
     const both = [agent("box3/t1"), agent("box3/t2", "box3/t1"), agent("box3/t9", null, { agent: "bash", status: undefined })];
     tick(both);
-    store.moveTerminalToSpace(old.id, parentPane, to.id);
+    store.moveTerminal(old.id, parentPane, { spaceId: to.id });
     tick(both);
     expect(Object.values(old.panes).map((p) => p.type === "terminal" && p.address)).toEqual(["box3/t9"]);
     expect(view().spaceId).toBe(to.id);
