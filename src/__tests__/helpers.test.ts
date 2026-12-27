@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcMachine, HcTerminal } from "../api";
-import { isHelpersPane, registerHelpersPane } from "../panes/helpers";
+import { backgroundAgents, isHelpersPane, registerHelpersPane } from "../panes/helpers";
 import { createTabBar, tabsOf } from "../panes/pane_tabs";
 import { getPanePlugin, registerPane, type PaneContext } from "../panes/registry";
 import { collectLeafIds, store } from "../store";
@@ -167,5 +167,26 @@ describe("its tabs", () => {
     store.setHcData([], up);
     expect(log).toEqual(["dispose box3/t2"]);
     unsub();
+  });
+});
+
+describe("agents without a tab", () => {
+  it("lists the live agents of the Space that no pane shows", () => {
+    const sp = store.activeSpace();
+    const here = { cwd: `${sp.cwd}/paper` };
+    const names = () => backgroundAgents(sp.id, store.state.terminals, store.state.views).map((t) => t.address);
+    tick([
+      agent("box3/t1", null, here), // has a pane
+      agent("box3/t2", "box3/t1", here), // in the pane of started agents
+      agent("box3/t3", null, here),
+      agent("box3/t4", null, { cwd: "/home/dev", foreground: { cwd: sp.cwd } }), // went to the folder after its start
+      agent("box3/t5", null, { ...here, state: "finished" }),
+      agent("box3/t6", null, { ...here, agent: "bash", status: undefined }),
+      agent("box3/t7", null, { cwd: "/srv/other" }),
+      agent("t8", null, here), // the same folder on another machine
+    ]);
+    expect(names()).toEqual(["box3/t3", "box3/t4"]);
+    store.closePane(view().id, parentPane); // the agent keeps running
+    expect(names()).toContain("box3/t1");
   });
 });

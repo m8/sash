@@ -29,7 +29,7 @@ import {
   type ViewModel,
   STAGED,
 } from "./store";
-import { HELPERS_PANE, helpersOf, isHelpersPane, registerHelpersPane } from "./panes/helpers";
+import { backgroundAgents, HELPERS_PANE, helpersOf, isHelpersPane, registerHelpersPane } from "./panes/helpers";
 import { getPanePlugin, registerLazyPane, subscribePanes, type PaneInstance } from "./panes/registry";
 import { registerTerminalPane } from "./panes/terminal";
 import { registerImagePane } from "./panes/image";
@@ -42,7 +42,7 @@ import { listWork, startedFrom } from "./ui/running_work";
 import { sandboxRemovedWith } from "./sandbox";
 import { animatePanes, followMotionSetting, paneRects, slideIn, type PaneFrames, type PaneRects } from "./ui/motion";
 import { attachTitleBarClicks } from "./ui/pane_fold";
-import { agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
+import { agentLabel, agentStage, isAgentPane, paneIcon, paneName, viewIcon, viewName, viewStage } from "./ui/view_label";
 import { noteViews, quietSince } from "./ui/quiet_tabs";
 import { createSidebar, formatShortAge } from "./ui/sidebar";
 import { createExplorer } from "./ui/explorer";
@@ -362,7 +362,7 @@ async function main() {
     }
   };
 
-  const openExistingAgent = (term: HcTerminal, dir?: "row" | "col") => {
+  const openExistingAgent = (term: HcTerminal, dir?: "row" | "col", forceNewView = false) => {
     const host = machineOf(term.address);
     const sp = store.matchSpaceForTerminal(term) ?? store.activeSpace();
     const isAgent = isAgentTerminal(term);
@@ -379,6 +379,7 @@ async function main() {
       isAgent,
       agent: shortAgent ?? null,
       dir,
+      forceNewView,
     });
   };
 
@@ -825,6 +826,35 @@ async function main() {
     viewPresetMenu = menu;
   };
 
+  // Agents of this Space that go on without a tab. Shown only when there are any.
+  const backgroundBtn = h("button", "icon-btn background-agents-btn", {
+    title: "Agents that run without a tab",
+    onclick: (e: MouseEvent) => {
+      e.stopPropagation();
+      closePresetMenu();
+      const rect = backgroundBtn.getBoundingClientRect();
+      const { el: menu, item } = createMenu(
+        closePresetMenu,
+        { left: Math.max(8, Math.min(rect.left, window.innerWidth - 370)), top: rect.bottom + 4 },
+        "background-agents-menu",
+      );
+      for (const t of backgroundAgents(store.activeSpace().id, store.state.terminals, store.state.views)) {
+        const label = escapeHtml(agentLabel(t));
+        const icon = `<span class="pane-ic agent ${agentStage([t], sidebar.isUnseen)}">${uiIcon("agent", 13)}</span>`;
+        item({ innerHTML: `${icon}<span class="ctx-label">${label}</span>`, title: `${agentLabel(t)}\n${t.address}` }, () => openExistingAgent(t, undefined, true), "ctx-row");
+      }
+      document.body.appendChild(menu);
+      viewPresetMenu = menu;
+    },
+  });
+  const syncBackgroundAgents = () => {
+    const n = backgroundAgents(store.activeSpace().id, store.state.terminals, store.state.views).length;
+    backgroundBtn.style.display = n ? "" : "none";
+    const html = `${uiIcon("agent", 14)}<span>${n}</span>`;
+    if (backgroundBtn.dataset.n !== String(n)) backgroundBtn.innerHTML = html;
+    backgroundBtn.dataset.n = String(n);
+  };
+
   const dragSpacer = h("div", "tabbar-drag-spacer");
   dragSpacer.setAttribute("data-tauri-drag-region", "");
 
@@ -889,7 +919,7 @@ async function main() {
     maxBtn,
     closeWinBtn,
   );
-  topbar.append(sidebarBtn, explorerBtn, viewsScroll, addViewBtn, dragSpacer, rightActions);
+  topbar.append(sidebarBtn, explorerBtn, viewsScroll, addViewBtn, backgroundBtn, dragSpacer, rightActions);
 
   const contentRow = h("div", "content-row");
 
@@ -2020,6 +2050,8 @@ async function main() {
       };
       viewsScroll.appendChild(el);
     }
+
+    syncBackgroundAgents();
 
     // Dispose mounted panes & view layers that no longer exist
     const liveViewIds = new Set(st.views.map((v) => v.id));

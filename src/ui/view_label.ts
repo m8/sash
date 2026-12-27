@@ -5,7 +5,7 @@ import { fileTypeIcon, uiIcon } from "./icons";
 import { cleanAgentTitle } from "./sidebar";
 
 // Names that Sash gives to a new View. Any other name comes from the user and is shown as it is.
-const AUTO_NAME = /^(Main|Shell|Claude|Antigravity|View \d+)$/;
+const AUTO_NAME = /^(Main|Shell|Claude|Antigravity|codex|View \d+)$/;
 
 const panesOf = (v: ViewModel): PaneModel[] => collectPaneIds(v.root).map((id) => v.panes[id]).filter(Boolean);
 
@@ -56,6 +56,13 @@ export function paneName(p: PaneModel, terminals: HcTerminal[], short = false): 
   }
   const cwd = t?.foreground?.cwd || t?.cwd || p.cwd;
   return cwd ? basename(cwd) : "";
+}
+
+/** An agent that has no pane, for a list: its name and its task. */
+export function agentLabel(t: HcTerminal): string {
+  const agent = agentShortName(t.agent);
+  const task = cleanAgentTitle(t.title || t.status_msg, agent);
+  return [AGENT_LABELS[agent] ?? agent, task || t.name || t.address].join(": ");
 }
 
 /** The icon on a View's tab, as SVG: a robot, a terminal, or the icon of the open file. */

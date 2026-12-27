@@ -34,6 +34,18 @@ export function paneAddresses(p: PaneModel, terminals: HcTerminal[], views: View
   return isHelpersPane(p) ? helpersOf(String(p.props.parent), terminals, views).map((t) => t.address) : [];
 }
 
+/** The live agents of a Space that no pane shows: their tab was closed or parked, or they were started outside Sash. */
+export function backgroundAgents(spaceId: string, terminals: HcTerminal[], views: ViewModel[]): HcTerminal[] {
+  const shown = new Set(views.flatMap((v) => Object.values(v.panes)).flatMap((p) => paneAddresses(p, terminals, views)));
+  return terminals.filter(
+    (t) =>
+      t.state === "live" &&
+      isAgentTerminal(t) &&
+      !shown.has(t.address) &&
+      store.matchSpaceForTerminal({ ...t, cwd: t.foreground?.cwd || t.cwd })?.id === spaceId,
+  );
+}
+
 /** Folding works only where panes are stacked, and not in a zoomed pane. */
 function isFolded(view: ViewModel, p: HelpersPane): boolean {
   const stacked = (n: LayoutNode | null): boolean =>
