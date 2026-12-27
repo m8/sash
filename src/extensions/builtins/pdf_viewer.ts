@@ -535,6 +535,7 @@ export function registerPdfPane() {
         if (!doc) {
           setStatus(machine ? `Copying ${path} from ${machine}…` : `Loading ${path}…`);
         }
+        let task: pdfjsLib.PDFDocumentLoadingTask | null = null;
         try {
           const [stamp, bytes] = await Promise.all([
             api.fileStat(path, machine).catch(() => ""),
@@ -543,20 +544,15 @@ export function registerPdfPane() {
           if (disposed || myLoadGen !== loadGen) return;
 
           openStep(path, "read");
-          const nextDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+          task = pdfjsLib.getDocument({ data: bytes });
+          const nextDoc = await task.promise;
           openStep(path, "parsed");
-          if (disposed || myLoadGen !== loadGen) {
-            nextDoc.destroy();
-            return;
-          }
+          if (disposed || myLoadGen !== loadGen) return;
           // Only update lastStamp once the new PDF parsed cleanly (so half-written pdflatex builds retry!)
           lastStamp = stamp;
 
           const firstPage = await nextDoc.getPage(1);
-          if (disposed || myLoadGen !== loadGen) {
-            nextDoc.destroy();
-            return;
-          }
+          if (disposed || myLoadGen !== loadGen) return;
           const firstVp = firstPage.getViewport({ scale: 1 });
           docGen++;
           for (const s of slots) {
@@ -566,6 +562,7 @@ export function registerPdfPane() {
           }
           if (doc) doc.destroy();
           doc = nextDoc;
+          task = null;
           pageTexts = new Array(doc.numPages);
 
           scroll.innerHTML = "";
@@ -615,6 +612,9 @@ export function registerPdfPane() {
           if (!disposed && myLoadGen === loadGen && !doc) {
             setStatus(`Could not open PDF: ${String(err)}`, true);
           }
+        } finally {
+          // Not shown, for example because LaTeX was still writing the file: its worker would stay for ever.
+          void task?.destroy().catch(() => {});
         }
       };
 

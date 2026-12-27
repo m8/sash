@@ -401,6 +401,28 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     bytesSpy.mockRestore();
   });
 
+  it("closes the worker of a PDF that could not be read, such as one that LaTeX is still writing", async () => {
+    vi.spyOn(api, "fileStat").mockResolvedValue("100:500");
+    vi.spyOn(api, "fileReadBytes").mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+    const destroy = vi.fn(async () => {});
+    const pdfjs = await import("pdfjs-dist");
+    vi.mocked(pdfjs.getDocument).mockImplementationOnce(
+      () => ({ promise: Promise.reject(new Error("Invalid PDF structure.")), destroy }) as never,
+    );
+    registerPdfPane();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const inst = getPanePlugin("pdf")!.mount(
+      host,
+      { id: "pdf3", type: "pdf", title: "paper.pdf", props: { path: "/tmp/paper.pdf", machine: null } },
+      { viewId: "v1", openPdf: vi.fn(), closeSelf: vi.fn() },
+    );
+    await vi.waitFor(() => expect(host.textContent).toContain("Could not open PDF"));
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    inst.dispose();
+    vi.restoreAllMocks();
+  });
+
   it("keeps the drawn PDF pages in normal memory, so that a pane that moves does not turn white and plots keep their scale", async () => {
     vi.spyOn(api, "fileStat").mockResolvedValue("100:500");
     vi.spyOn(api, "fileReadBytes").mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
