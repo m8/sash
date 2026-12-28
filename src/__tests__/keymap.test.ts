@@ -227,4 +227,40 @@ describe("Ctrl+Tab", () => {
     release();
     cleanup();
   });
+
+  it("steps through the tabs of a pane that has several, and leaves the Views alone", () => {
+    const sp = store.addSpace("cedar", null, "/home/dev/cedar");
+    store.selectSpace(sp.id);
+    store.createView(sp.id);
+    const cleanup = installShortcuts(actions());
+    for (const f of ["a.ts", "b.ts", "c.pdf"]) store.openDoc({ kind: "editor", title: f, path: `/home/dev/${f}`, machine: null });
+    const v = store.activeView()!;
+    const shown = () => {
+      const p = v.panes[v.activePaneId!];
+      return p.type === "docs" && p.docs.find((d) => d.id === p.activeDocId)?.title;
+    };
+    const tab = (shiftKey = false) => press({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey });
+    const release = () => window.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft", key: "Control", ctrlKey: true }));
+    const seen = [shown()];
+    for (const step of [tab, tab, tab, () => tab(true), release, tab, release, tab]) {
+      step();
+      seen.push(shown());
+    }
+    // Held: c, b, a, round to c, back to a. Then one press goes to the one before, and back.
+    expect(seen).toEqual(["c.pdf", "b.ts", "a.ts", "c.pdf", "a.ts", "a.ts", "c.pdf", "c.pdf", "a.ts"]);
+    expect(store.activeView()).toBe(v);
+    release();
+
+    // A file on show in a pane that nobody clicked counts as seen: from a new file, one press goes back to it.
+    store.openTerminalPane({ title: "shell", address: "t1", machine: null, cwd: null, isAgent: false });
+    const docs = Object.values(v.panes).find((p) => p.type === "docs")!;
+    if (docs.type === "docs") docs.docs.push({ id: "new", kind: "editor", title: "d.ts", path: "/home/dev/d.ts", machine: null });
+    cleanup();
+    const again = installShortcuts(actions()); // as after a restart
+    store.selectDoc(v.id, docs.id, "new");
+    tab();
+    expect(shown()).toBe("a.ts");
+    release();
+    again();
+  });
 });

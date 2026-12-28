@@ -9,6 +9,7 @@ import { promptDialog } from "./dialogs";
 import { escapeHtml } from "./html";
 import { h, isEditorBody, isTextField } from "./dom";
 import { openModal } from "./modal";
+import { createRecentTabs } from "./recent_tabs";
 import { createTmuxKeys, focusNextPane, TMUX_KEYS, tmuxPrefixLabel } from "./tmux_keys";
 import { chordLabel, chordOf, commandForEvent, isRecordingKeys, keysOf, KEY_COMMANDS, normalizeChord } from "./keymap";
 
@@ -317,7 +318,7 @@ export function installShortcuts(actions: ShortcutActions) {
     } else if (cmd.startsWith("view.select:")) {
       store.selectViewByIndex(Number(cmd.split(":")[1]));
     } else if (cmd === "view.last" || cmd === "view.last_back") {
-      store.stepRecentView(cmd === "view.last" ? 1 : -1);
+      recentTabs.step(cmd === "view.last" ? 1 : -1);
     } else if (cmd === "view.next") {
       store.stepView(1);
     } else if (cmd === "view.prev") {
@@ -401,6 +402,7 @@ export function installShortcuts(actions: ShortcutActions) {
   };
 
   const tmuxKeys = createTmuxKeys(run);
+  const recentTabs = createRecentTabs();
   const onKeydown = (e: KeyboardEvent) => {
       if (isRecordingKeys()) return; // Settings, Keys is waiting for a new key
       if (tmuxKeys.onKey(e)) {
@@ -444,15 +446,15 @@ export function installShortcuts(actions: ShortcutActions) {
       e.stopPropagation();
 
       run(cmd);
-      if (!e.ctrlKey && !e.altKey && !e.metaKey) store.endRecentViews(); // a key without a modifier: nothing to hold
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) recentTabs.end(); // a key without a modifier: nothing to hold
   };
   // Ctrl+Tab goes on while Ctrl is held, as Alt+Tab does between windows.
   const onKeyup = (e: KeyboardEvent) => {
     // On Linux the event of a released modifier can still count it as held.
     const held = (e.ctrlKey && e.key !== "Control") || (e.altKey && e.key !== "Alt") || (e.metaKey && e.key !== "Meta");
-    if (!held) store.endRecentViews();
+    if (!held) recentTabs.end();
   };
-  const onBlur = () => store.endRecentViews();
+  const onBlur = () => recentTabs.end();
   window.addEventListener("keydown", onKeydown, { capture: true });
   window.addEventListener("keyup", onKeyup, { capture: true });
   window.addEventListener("blur", onBlur);
@@ -461,5 +463,6 @@ export function installShortcuts(actions: ShortcutActions) {
     window.removeEventListener("blur", onBlur);
     window.removeEventListener("keydown", onKeydown, { capture: true });
     tmuxKeys.dispose();
+    recentTabs.dispose();
   };
 }
