@@ -196,71 +196,70 @@ describe("Next Agent", () => {
 });
 
 describe("Ctrl+Tab", () => {
-  it("steps through the Views of the Space, last used first, until Ctrl is released", () => {
-    const cleanup = installShortcuts(actions());
-    const other = store.addSpace("birch", null, "/home/dev/birch");
-    const sp = store.addSpace("atlas", null, "/home/dev/atlas");
-    store.selectSpace(other.id);
-    store.selectSpace(sp.id);
-    const a = store.activeView()!.id;
-    const [b, c] = [store.createView(sp.id).id, store.createView(sp.id).id]; // used last: c, b, a
-    const tab = (shiftKey = false) => press({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey });
-    const release = () => window.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft", key: "Control", ctrlKey: true }));
-    const now = () => store.state.activeViewId;
-
-    tab();
-    expect(now()).toBe(b);
-    tab();
-    expect(now()).toBe(a); // goes on to an older one
-    tab(true);
-    expect(now()).toBe(b);
-    tab();
-    release(); // chosen: a
-    tab();
-    expect(now()).toBe(c); // back to the one before
-    release();
-    tab();
-    expect(now()).toBe(a);
-    tab();
-    tab();
-    expect(now()).toBe(c); // round again, never into the other Space
-    release();
-    cleanup();
-  });
-
-  it("steps through the tabs of a pane that has several, and leaves the Views alone", () => {
-    const sp = store.addSpace("cedar", null, "/home/dev/cedar");
-    store.selectSpace(sp.id);
-    store.createView(sp.id);
-    const cleanup = installShortcuts(actions());
-    for (const f of ["a.ts", "b.ts", "c.pdf"]) store.openDoc({ kind: "editor", title: f, path: `/home/dev/${f}`, machine: null });
+  const tab = (shiftKey = false) => press({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey });
+  // WebKitGTK still counts the released key as held.
+  const release = () => window.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft", key: "Control", ctrlKey: true }));
+  const open = (f: string) => store.openDoc({ kind: "editor", title: f, path: `/home/dev/${f}`, machine: null });
+  const rows = () => [...document.querySelectorAll(".recent-row")].map((r) => r.textContent);
+  const shown = () => {
     const v = store.activeView()!;
-    const shown = () => {
-      const p = v.panes[v.activePaneId!];
-      return p.type === "docs" && p.docs.find((d) => d.id === p.activeDocId)?.title;
-    };
-    const tab = (shiftKey = false) => press({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey });
-    const release = () => window.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft", key: "Control", ctrlKey: true }));
-    const seen = [shown()];
-    for (const step of [tab, tab, tab, () => tab(true), release, tab, release, tab]) {
-      step();
-      seen.push(shown());
-    }
-    // Held: c, b, a, round to c, back to a. Then one press goes to the one before, and back.
-    expect(seen).toEqual(["c.pdf", "b.ts", "a.ts", "c.pdf", "a.ts", "a.ts", "c.pdf", "c.pdf", "a.ts"]);
-    expect(store.activeView()).toBe(v);
+    const p = Object.values(v.panes).find((x) => x.type === "docs");
+    const sp = store.state.spaces.find((x) => x.id === v.spaceId)!.name;
+    return `${sp}/${p?.type === "docs" ? p.docs.find((d) => d.id === p.activeDocId)?.title : ""}`;
+  };
+
+  it("goes back to the place used before: a file of the pane, or another Space", () => {
+    vi.useFakeTimers();
+    store.state.views = [];
+    store.state.mruViews = [];
+    const notes = store.addSpace("notes", null, "/home/dev/notes");
+    store.selectSpace(notes.id);
+    open("n.ts");
+    notes.memory = true; // not in the sidebar, so not in the list
+    const birch = store.addSpace("birch", null, "/home/dev/birch");
+    store.selectSpace(birch.id);
+    open("x.ts");
+    const atlas = store.addSpace("atlas", null, "/home/dev/atlas");
+    store.selectSpace(atlas.id);
+    open("a.ts");
+    open("b.ts");
+    store.openTerminalPane({ title: "shell", address: "t1", machine: null, cwd: null, isAgent: false });
+    const cleanup = installShortcuts(actions());
+
+    tab(); // nothing was used since the start: first the other file here
+    release();
+    expect(shown()).toBe("atlas/a.ts");
+    tab();
+    release();
+    expect(shown()).toBe("atlas/b.ts"); // one press goes back
+
+    store.selectSpace(birch.id);
+    tab();
+    release();
+    expect(shown()).toBe("atlas/b.ts"); // back to the other Space
+    tab();
+    release();
+    expect(shown()).toBe("birch/x.ts");
+    tab();
     release();
 
-    // A file on show in a pane that nobody clicked counts as seen: from a new file, one press goes back to it.
-    store.openTerminalPane({ title: "shell", address: "t1", machine: null, cwd: null, isAgent: false });
-    const docs = Object.values(v.panes).find((p) => p.type === "docs")!;
-    if (docs.type === "docs") docs.docs.push({ id: "new", kind: "editor", title: "d.ts", path: "/home/dev/d.ts", machine: null });
-    cleanup();
-    const again = installShortcuts(actions()); // as after a restart
-    store.selectDoc(v.id, docs.id, "new");
+    // Held: the list. The terminal beside the file is on the screen already, so it is not in it.
     tab();
-    expect(shown()).toBe("a.ts");
+    expect(rows()).toEqual([]);
+    vi.advanceTimersByTime(200);
+    expect(rows()).toEqual(["b.tsatlas", "x.tsbirch", "a.tsatlas"]);
+    expect(shown()).toBe("atlas/b.ts"); // nothing changes until the key is released
+    tab();
+    expect(document.querySelector(".recent-row.active")?.textContent).toBe("a.tsatlas");
+    tab(true);
+    press({ code: "Escape", key: "Escape", ctrlKey: true });
     release();
-    again();
+    expect(shown()).toBe("atlas/b.ts"); // Escape stays
+    expect(rows()).toEqual([]);
+    tab(true);
+    release();
+    expect(shown()).toBe("atlas/a.ts"); // backwards: the last one of the list
+    cleanup();
+    vi.useRealTimers();
   });
 });

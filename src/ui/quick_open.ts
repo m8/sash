@@ -1,3 +1,4 @@
+import { endRecent, stepRecent } from "./recent_tabs";
 import { agentShortName, api, isAgentTerminal, machineOf, type HcTerminal, type SearchHit } from "../api";
 import { extensions } from "../extensions/sdk";
 import { settings } from "../settings";
@@ -476,7 +477,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
       : []),
     cmd("view.new", "View: New View", "plus", actions.onNewView, keyLabel("view.new")),
     cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
-    cmd("view.last", "View: Switch to Last View", "sidebarExplorer", () => { store.stepRecentView(1); store.endRecentViews(); }, keyLabel("view.last")),
+    cmd("view.last", "View: Go to Last Place", "sidebarExplorer", () => { stepRecent(1); endRecent(); }, keyLabel("view.last")),
 
     cmd("term.tab", "Terminal: New Tab in This Pane", "plus", actions.onNewTab),
     cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), keyLabel("pane.split:right")),

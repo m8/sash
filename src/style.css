@@ -2642,6 +2642,59 @@ body .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > 
   margin: 4px 6px;
 }
 
+/* The list of Ctrl+Tab */
+.recent-list {
+  position: fixed;
+  top: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 80vw);
+  max-height: 60vh;
+  overflow: hidden;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, calc(0.55 * var(--shade)));
+  z-index: 300;
+}
+
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.recent-row.active {
+  background: var(--selected);
+  color: var(--bright);
+}
+
+.recent-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+}
+
+.recent-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-space {
+  color: var(--dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .ctx-row {
   display: flex;
   align-items: center;
