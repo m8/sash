@@ -29,6 +29,7 @@ export interface QuickOpenActions {
   onEditSpace: (space: SpaceModel) => void;
   onOpenWorktrees?: (space: SpaceModel) => void;
   onNewView: () => void;
+  onNewPane: () => void;
   onCloseView: () => void;
   onClosePane: () => void;
   onUndoClose: () => void;
@@ -475,6 +476,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
           ),
         ]
       : []),
+    cmd("pane.new", "Pane: New Pane", "plus", actions.onNewPane, keyLabel("pane.new")),
     cmd("view.new", "View: New View", "plus", actions.onNewView, keyLabel("view.new")),
     cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
     cmd("view.last", "View: Go to Last Place", "sidebarExplorer", () => { stepRecent(1); endRecent(); }, keyLabel("view.last")),

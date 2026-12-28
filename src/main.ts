@@ -776,7 +776,7 @@ async function main() {
 
   const addViewBtn = h("button", "icon-btn add-view-btn", {
     innerHTML: uiIcon("plus", 14),
-    title: "New View with a shell (Ctrl+Shift+T) · Right-click for an agent or an empty View",
+    title: "New View with a shell · Right-click for an agent or an empty View",
     onclick: () => void openNewTerminal(store.activeSpace(), { newView: true }),
   });
 
@@ -2439,6 +2439,7 @@ async function main() {
   const paneActions = {
     onNewSpace: () => openNewSpaceDialog(store.activeSpace().machine),
     onNewView: () => void openNewTerminal(store.activeSpace(), { newView: true }),
+    onNewPane: () => void openNewTerminal(store.activeSpace()),
     onCloseView: () => {
       const v = store.activeView();
       if (v) closeViewSmart(v.id);

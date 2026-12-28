@@ -27,7 +27,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "space.prev", name: "Previous Space", group: "Spaces", keys: ["ctrl+shift+pageup"] },
   ...digits("space.select", "alt", "Spaces", "Go to Space"),
 
-  { id: "view.new", name: "New View", group: "Views", keys: ["ctrl+shift+t"] },
+  { id: "view.new", name: "New View", group: "Views", keys: [] },
   { id: "view.close", name: "Close View", group: "Views", keys: ["ctrl+shift+w"] },
   { id: "view.rename", name: "Rename View", group: "Views", keys: ["f2"] },
   { id: "view.last", name: "Last Place (hold for the list)", group: "Views", keys: ["ctrl+tab"] },
@@ -36,6 +36,7 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "view.prev", name: "Previous View", group: "Views", keys: ["ctrl+pageup", "alt+["] },
   ...digits("view.select", "ctrl", "Views", "Go to View"),
 
+  { id: "pane.new", name: "New Pane", group: "Panes", keys: ["ctrl+shift+t"] },
   { id: "pane.split:right", name: "Split Right", group: "Panes", keys: ["ctrl+shift+o"] },
   { id: "pane.split:down", name: "Split Down", group: "Panes", keys: ["ctrl+shift+e"] },
   { id: "pane.close", name: "Close Pane", group: "Panes", keys: ["ctrl+shift+x"] },

@@ -456,7 +456,7 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     const onSplitPane = vi.fn();
     const cleanup = installShortcuts({
       onNewSpace: vi.fn(),
-      onNewView: vi.fn(),
+      onNewView: vi.fn(), onNewPane: vi.fn(),
       onCloseView: vi.fn(),
       onUndoClose: vi.fn(),
       onClosePane,
@@ -549,7 +549,7 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
       onOpenShortcutsHelp: vi.fn(),
       onNewSpace: vi.fn(),
       onEditSpace: vi.fn(),
-      onNewView: vi.fn(),
+      onNewView: vi.fn(), onNewPane: vi.fn(),
       onCloseView: vi.fn(),
       onUndoClose: vi.fn(),
       onClosePane: vi.fn(),
