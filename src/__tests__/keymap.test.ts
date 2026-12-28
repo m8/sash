@@ -259,6 +259,21 @@ describe("Ctrl+Tab", () => {
     tab(true);
     release();
     expect(shown()).toBe("atlas/a.ts"); // backwards: the last one of the list
+
+    const key = (k: string) => press({ code: k, key: k, ctrlKey: true });
+    tab();
+    const second = () => document.querySelector(".recent-row.active")?.textContent;
+    vi.advanceTimersByTime(200);
+    expect(second()).toBe("b.tsatlas");
+    key("ArrowDown");
+    expect(second()).toBe("x.tsbirch");
+    key("ArrowUp");
+    key("ArrowDown");
+    key("Enter");
+    expect(shown()).toBe("birch/x.ts");
+    expect(rows()).toEqual([]);
+    release();
+    expect(shown()).toBe("birch/x.ts");
     cleanup();
     vi.useRealTimers();
   });

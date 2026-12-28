@@ -405,10 +405,12 @@ export function installShortcuts(actions: ShortcutActions) {
   const stopRecent = trackRecent();
   const onKeydown = (e: KeyboardEvent) => {
       if (isRecordingKeys()) return; // Settings, Keys is waiting for a new key
-      if (e.key === "Escape" && recentIsOpen()) {
+      if (recentIsOpen() && ["Escape", "Enter", "ArrowDown", "ArrowUp"].includes(e.key)) {
         e.preventDefault();
         e.stopPropagation();
-        return endRecent(false);
+        if (e.key.startsWith("Arrow")) stepRecent(e.key === "ArrowDown" ? 1 : -1);
+        else endRecent(e.key === "Enter");
+        return;
       }
       if (tmuxKeys.onKey(e)) {
         e.preventDefault();
