@@ -1725,11 +1725,27 @@ class Store {
     this.emit();
   }
 
-  toggleLastView() {
-    const live = new Set(this.state.views.map((v) => v.id));
-    this.state.mruViews = this.state.mruViews.filter((id) => live.has(id));
-    const target = this.state.mruViews.find((id) => id !== this.state.activeViewId);
-    if (target) this.selectView(target);
+  /** Ctrl+Tab: the Views of this Space, the one used last first. The order stays until `endRecentViews`. */
+  private recentCycle: string[] | null = null;
+
+  stepRecentView(delta: number) {
+    const here = this.viewsInSpace(this.state.activeSpaceId).map((v) => v.id);
+    const now = this.state.activeViewId;
+    if (!now) return;
+    if (!this.recentCycle?.includes(now)) this.recentCycle = [...new Set([now, ...this.state.mruViews, ...here])];
+    this.recentCycle = this.recentCycle.filter((id) => here.includes(id));
+    const n = this.recentCycle.length;
+    if (n < 2) return;
+    this.state.activeViewId = this.recentCycle[(this.recentCycle.indexOf(now) + delta + n) % n];
+    this.emit();
+  }
+
+  /** The key was released: the View in front is now the one used last. */
+  endRecentViews() {
+    if (!this.recentCycle) return;
+    this.recentCycle = null;
+    if (this.state.activeViewId) this.touchMru(this.state.activeViewId);
+    this.emit();
   }
 
   stepView(delta: number) {

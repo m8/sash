@@ -476,7 +476,7 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
       : []),
     cmd("view.new", "View: New View", "plus", actions.onNewView, keyLabel("view.new")),
     cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
-    cmd("view.last", "View: Switch to Last View (MRU)", "sidebarExplorer", () => store.toggleLastView(), keyLabel("view.last")),
+    cmd("view.last", "View: Switch to Last View", "sidebarExplorer", () => { store.stepRecentView(1); store.endRecentViews(); }, keyLabel("view.last")),
 
     cmd("term.tab", "Terminal: New Tab in This Pane", "plus", actions.onNewTab),
     cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), keyLabel("pane.split:right")),

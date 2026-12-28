@@ -316,8 +316,8 @@ export function installShortcuts(actions: ShortcutActions) {
       });
     } else if (cmd.startsWith("view.select:")) {
       store.selectViewByIndex(Number(cmd.split(":")[1]));
-    } else if (cmd === "view.last") {
-      store.toggleLastView();
+    } else if (cmd === "view.last" || cmd === "view.last_back") {
+      store.stepRecentView(cmd === "view.last" ? 1 : -1);
     } else if (cmd === "view.next") {
       store.stepView(1);
     } else if (cmd === "view.prev") {
@@ -444,9 +444,21 @@ export function installShortcuts(actions: ShortcutActions) {
       e.stopPropagation();
 
       run(cmd);
+      if (!e.ctrlKey && !e.altKey && !e.metaKey) store.endRecentViews(); // a key without a modifier: nothing to hold
   };
+  // Ctrl+Tab goes on while Ctrl is held, as Alt+Tab does between windows.
+  const onKeyup = (e: KeyboardEvent) => {
+    // On Linux the event of a released modifier can still count it as held.
+    const held = (e.ctrlKey && e.key !== "Control") || (e.altKey && e.key !== "Alt") || (e.metaKey && e.key !== "Meta");
+    if (!held) store.endRecentViews();
+  };
+  const onBlur = () => store.endRecentViews();
   window.addEventListener("keydown", onKeydown, { capture: true });
+  window.addEventListener("keyup", onKeyup, { capture: true });
+  window.addEventListener("blur", onBlur);
   return () => {
+    window.removeEventListener("keyup", onKeyup, { capture: true });
+    window.removeEventListener("blur", onBlur);
     window.removeEventListener("keydown", onKeydown, { capture: true });
     tmuxKeys.dispose();
   };

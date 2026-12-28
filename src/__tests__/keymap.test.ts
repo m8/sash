@@ -26,6 +26,7 @@ import {
   setOverrides,
 } from "../ui/keymap";
 import type { HcTerminal } from "../api";
+import { store } from "../store";
 import { installShortcuts, nextAgent } from "../ui/shortcuts";
 import { toggleSettingsModal } from "../ui/settings_modal";
 
@@ -191,5 +192,39 @@ describe("Next Agent", () => {
   it("stays silent without agents and starts anywhere", () => {
     expect(nextAgent([], null, () => false, new Map())).toBeUndefined();
     expect(nextAgent([agent("a", "idle")], null, () => false, new Map())?.address).toBe("a");
+  });
+});
+
+describe("Ctrl+Tab", () => {
+  it("steps through the Views of the Space, last used first, until Ctrl is released", () => {
+    const cleanup = installShortcuts(actions());
+    const other = store.addSpace("birch", null, "/home/dev/birch");
+    const sp = store.addSpace("atlas", null, "/home/dev/atlas");
+    store.selectSpace(other.id);
+    store.selectSpace(sp.id);
+    const a = store.activeView()!.id;
+    const [b, c] = [store.createView(sp.id).id, store.createView(sp.id).id]; // used last: c, b, a
+    const tab = (shiftKey = false) => press({ code: "Tab", key: "Tab", ctrlKey: true, shiftKey });
+    const release = () => window.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft", key: "Control", ctrlKey: true }));
+    const now = () => store.state.activeViewId;
+
+    tab();
+    expect(now()).toBe(b);
+    tab();
+    expect(now()).toBe(a); // goes on to an older one
+    tab(true);
+    expect(now()).toBe(b);
+    tab();
+    release(); // chosen: a
+    tab();
+    expect(now()).toBe(c); // back to the one before
+    release();
+    tab();
+    expect(now()).toBe(a);
+    tab();
+    tab();
+    expect(now()).toBe(c); // round again, never into the other Space
+    release();
+    cleanup();
   });
 });

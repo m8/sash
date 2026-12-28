@@ -30,9 +30,10 @@ export const KEY_COMMANDS: KeyCommand[] = [
   { id: "view.new", name: "New View", group: "Views", keys: ["ctrl+shift+t"] },
   { id: "view.close", name: "Close View", group: "Views", keys: ["ctrl+shift+w"] },
   { id: "view.rename", name: "Rename View", group: "Views", keys: ["f2"] },
-  { id: "view.last", name: "Last View", group: "Views", keys: ["ctrl+tab"] },
+  { id: "view.last", name: "Recent Views (hold and repeat)", group: "Views", keys: ["ctrl+tab"] },
+  { id: "view.last_back", name: "Recent Views, backwards", group: "Views", keys: ["ctrl+shift+tab"] },
   { id: "view.next", name: "Next View", group: "Views", keys: ["ctrl+pagedown", "alt+]"] },
-  { id: "view.prev", name: "Previous View", group: "Views", keys: ["ctrl+pageup", "ctrl+shift+tab", "alt+["] },
+  { id: "view.prev", name: "Previous View", group: "Views", keys: ["ctrl+pageup", "alt+["] },
   ...digits("view.select", "ctrl", "Views", "Go to View"),
 
   { id: "pane.split:right", name: "Split Right", group: "Panes", keys: ["ctrl+shift+o"] },
