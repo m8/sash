@@ -29,7 +29,6 @@ export interface QuickOpenActions {
   onEditSpace: (space: SpaceModel) => void;
   onOpenWorktrees?: (space: SpaceModel) => void;
   onNewView: () => void;
-  onNewPane: () => void;
   onCloseView: () => void;
   onClosePane: () => void;
   onUndoClose: () => void;
@@ -476,12 +475,11 @@ export function buildCommands(actions: QuickOpenActions): PaletteItem[] {
           ),
         ]
       : []),
-    cmd("pane.new", "Pane: New Pane", "plus", actions.onNewPane, keyLabel("pane.new")),
     cmd("view.new", "View: New View", "plus", actions.onNewView, keyLabel("view.new")),
     cmd("view.close", "View: Close Active View", "close", actions.onCloseView, keyLabel("view.close")),
     cmd("view.last", "View: Go to Last Place", "sidebarExplorer", () => { stepRecent(1); endRecent(); }, keyLabel("view.last")),
 
-    cmd("term.tab", "Terminal: New Tab in This Pane", "plus", actions.onNewTab),
+    cmd("term.tab", "Terminal: New Tab in This Pane", "plus", actions.onNewTab, keyLabel("pane.tab")),
     cmd("term.split_right", "Terminal: New Split Right", "splitRight", () => actions.onSplitPane("row"), keyLabel("pane.split:right")),
     cmd("term.split_down", "Terminal: New Split Down", "splitDown", () => actions.onSplitPane("col"), keyLabel("pane.split:down")),
     cmd("agent.agy", "Agent: Launch Antigravity", "agent", () => actions.onLaunchAgent("agy", "Antigravity")),

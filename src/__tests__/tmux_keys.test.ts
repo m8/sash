@@ -36,7 +36,7 @@ const prefix = (more: KeyboardEventInit = {}) => press({ code: "KeyB", key: "b",
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 const actions = () => ({
-  onNewSpace: vi.fn(), onNewView: vi.fn(), onNewPane: vi.fn(), onCloseView: vi.fn(), onUndoClose: vi.fn(), onClosePane: vi.fn(),
+  onNewSpace: vi.fn(), onNewView: vi.fn(), onNewTab: vi.fn(), onCloseView: vi.fn(), onUndoClose: vi.fn(), onClosePane: vi.fn(),
   onSplitPane: vi.fn(), onOpenAgent: vi.fn(), isUnseen: () => false, onOpenSettings: vi.fn(), onQuickOpen: vi.fn(),
 });
 

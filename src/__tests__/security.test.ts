@@ -116,7 +116,7 @@ describe("XSS & HTML sanitization hardening", () => {
       onOpenShortcutsHelp: vi.fn(),
       onNewSpace: vi.fn(),
       onEditSpace: vi.fn(),
-      onNewView: vi.fn(), onNewPane: vi.fn(),
+      onNewView: vi.fn(),
       onCloseView: vi.fn(),
       onUndoClose: vi.fn(),
       onClosePane: vi.fn(),

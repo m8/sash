@@ -38,7 +38,7 @@ const press = (init: KeyboardEventInit, target: EventTarget = document.body) => 
 
 const actions = () => ({
   onNewSpace: vi.fn(),
-  onNewView: vi.fn(), onNewPane: vi.fn(),
+  onNewView: vi.fn(),
   onCloseView: vi.fn(),
   onUndoClose: vi.fn(),
   onClosePane: vi.fn(),
@@ -81,21 +81,21 @@ describe("key map", () => {
   });
 
   it("keys.json replaces the keys of the commands it names and skips what it does not know", () => {
-    const o = parseKeysJson(JSON.stringify({ "pane.close": ["Ctrl+Shift+Q"], "pane.new": [], "no.such": ["f1"], "pane.zoom": "alt+z", "space.new": 7 }));
-    expect(o).toEqual({ "pane.close": ["ctrl+shift+q"], "pane.new": [], "pane.zoom": ["alt+z"] });
+    const o = parseKeysJson(JSON.stringify({ "pane.close": ["Ctrl+Shift+Q"], "pane.tab": [], "no.such": ["f1"], "pane.zoom": "alt+z", "space.new": 7 }));
+    expect(o).toEqual({ "pane.close": ["ctrl+shift+q"], "pane.tab": [], "pane.zoom": ["alt+z"] });
     setOverrides(o);
     expect(commandForChord("ctrl+shift+q")).toBe("pane.close");
     expect(commandForChord("ctrl+shift+x")).toBeNull();
     expect(commandForChord("ctrl+shift+t")).toBeNull();
     expect(keyLabel("pane.close")).toBe("Ctrl+Shift+Q");
-    expect(keyLabel("pane.new")).toBe("");
+    expect(keyLabel("pane.tab")).toBe("");
   });
 
-  it("Ctrl+Shift+T opens a pane in the open View, not a new View", () => {
+  it("Ctrl+Shift+T opens a terminal in the pane in use, not a new View", () => {
     const a = actions();
     const cleanup = installShortcuts(a);
     press({ code: "KeyT", key: "T", ctrlKey: true, shiftKey: true });
-    expect(a.onNewPane).toHaveBeenCalledOnce();
+    expect(a.onNewTab).toHaveBeenCalledOnce();
     expect(a.onNewView).not.toHaveBeenCalled();
     cleanup();
   });

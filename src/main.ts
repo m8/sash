@@ -1527,7 +1527,7 @@ async function main() {
     };
     const actions = h("div", "pane-actions");
     actions.append(
-      button("icon-btn pane-act", uiIcon("plus", 13), "New terminal tab", () => newTab(pane.id)),
+      button("icon-btn pane-act", uiIcon("plus", 13), `New terminal tab (${keyLabel("pane.tab")})`, () => newTab(pane.id)),
       ...(canFold(pane) ? [button("icon-btn pane-act pane-fold-btn", uiIcon("minus", 13), "Fold to the title bar", fold)] : []),
       button("icon-btn pane-act", uiIcon("splitRight", 13), "Split right", split("row")),
       button("icon-btn pane-act", uiIcon("splitDown", 13), "Split down", split("col")),
@@ -2439,7 +2439,6 @@ async function main() {
   const paneActions = {
     onNewSpace: () => openNewSpaceDialog(store.activeSpace().machine),
     onNewView: () => void openNewTerminal(store.activeSpace(), { newView: true }),
-    onNewPane: () => void openNewTerminal(store.activeSpace()),
     onCloseView: () => {
       const v = store.activeView();
       if (v) closeViewSmart(v.id);

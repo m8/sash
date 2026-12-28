@@ -18,8 +18,8 @@ export type Direction = "left" | "right" | "up" | "down";
 export interface ShortcutActions {
   onNewSpace: () => void;
   onNewView: () => void;
-  /** A shell in the open View, where there is the most room. */
-  onNewPane: () => void;
+  /** A shell as a tab of the pane in use. */
+  onNewTab: () => void;
   onCloseView: () => void;
   onClosePane: () => void;
   onUndoClose: () => void;
@@ -353,8 +353,8 @@ export function installShortcuts(actions: ShortcutActions) {
       if (!view || !view.activePaneId) return;
       const neighbor = findNeighborPane(dir);
       if (neighbor) store.swapPanes(view.id, view.activePaneId, neighbor);
-    } else if (cmd === "pane.new") {
-      actions.onNewPane();
+    } else if (cmd === "pane.tab") {
+      actions.onNewTab();
     } else if (cmd === "pane.split:right") {
       actions.onSplitPane("row");
     } else if (cmd === "pane.split:down") {
