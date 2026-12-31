@@ -75,6 +75,7 @@ npm ci --no-audit --no-fund
 npm run build
 
 mkdir -p "$BIN"
+rm -f "$BIN/sash"
 cat > "$BIN/sash" <<EOF
 #!/bin/sh
 if [ "\${1:-}" = "--sandbox" ]; then
@@ -85,7 +86,7 @@ if [ "\$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null 
    [ ! -u "$SRC/node_modules/electron/dist/chrome-sandbox" ]; then
   extra="--no-sandbox"
 fi
-exec "$SRC/node_modules/.bin/electron" "$SRC" \$extra "\$@"
+exec "$SRC/node_modules/electron/dist/electron" "$SRC" \$extra "\$@"
 EOF
 chmod +x "$BIN/sash"
 
