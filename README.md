@@ -17,7 +17,7 @@ sudo apt install ./sash.deb
 
 `apt` also installs the system libraries that Sash needs. To remove Sash, run `sudo apt remove sash`. On the first start Sash offers to install Herdr's core (`hc`) if it is missing.
 
-On another Linux with glibc 2.39 or newer, take the AppImage. It is one file that needs no installation. It is about 83 MB, because it brings its own copy of WebKitGTK:
+On another Linux with glibc 2.39 or newer, take the AppImage. It is one file that needs no installation:
 
 ```bash
 wget -O Sash.AppImage https://github.com/m8/sash/releases/latest/download/sash_x86_64.AppImage &&
@@ -34,7 +34,7 @@ If something is missing, the script prints one command that installs it and stop
 
 ## Why Sash
 
-Simplicity is the main feature. Herdr keeps agents running. VS Code shows files and diffs. Sash joins the two in one 9 MB binary and leaves the rest out.
+Simplicity is the main feature. Herdr keeps agents running. VS Code shows files and diffs. Sash joins the two in an Electron shell over a small Rust backend and leaves the rest out.
 
 | From Herdr | From VS Code | Left out |
 |---|---|---|
@@ -140,17 +140,19 @@ From their public pages and releases, December 2026.
 
 | | |
 |---|---|
-| System | Linux with WebKitGTK 4.1. Other systems are not tested. |
-| To build | Node 20+, Rust 1.92+ (through rustup), a C compiler, and the development packages of WebKitGTK 4.1, GTK 3 and librsvg. `install.sh` prints the command for Debian, Fedora and Arch. |
+| System | Linux (Wayland or X11). Other systems are not tested. |
+| To build | Node 20+, Rust 1.85+ (through rustup), and a C compiler. `install.sh` prints the command for Debian, Fedora and Arch. |
 | At run time | `hc` on `PATH` (Sash can install it). Optional: `bwrap` for “Only this folder”. |
 
 ## Development
 
 ```bash
 npm install
+npm run typecheck       # TypeScript checks (frontend + Electron)
 npm run test:all        # frontend and Rust tests
-npm run tauri dev       # hot reload
-npm run tauri build     # release binary
+npm run dev             # hot reload (Vite + Electron)
+npm run build           # production frontend, Electron bundle, and Rust backend
+npm run package         # .deb and .AppImage packages
 ```
 
 Press `Alt+,` in the app for the shortcuts. Change any of them in Settings, Keys; they are saved in `~/.config/sash/keys.json`. Notes for contributors are in [AGENTS.md](AGENTS.md).

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { rootLoadMessage } from "../ui/explorer";
 
-// Tauri's drag-region script already toggles maximize on a double-click.
+// Chromium's `-webkit-app-region: drag` already toggles maximize on a double-click.
 // A second dblclick -> toggleMaximize handler cancels it (window never maximizes).
 describe("window chrome", () => {
   it("does not toggle maximize from a dblclick handler on drag regions", () => {

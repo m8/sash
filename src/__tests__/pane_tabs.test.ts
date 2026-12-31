@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import { selectTab, tabsOf } from "../panes/pane_tabs";
 import { collectLeafIds, collectLeaves, collectPaneIds, store, visiblePanes } from "../store";
 import { smartNavigate } from "../ui/shortcuts";

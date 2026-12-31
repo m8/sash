@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 let stat: () => unknown = () => "1:1";
 const reads = vi.fn(async (): Promise<unknown> => btoa("picture"));
-vi.mock("@tauri-apps/api/core", () => ({
+installMockBridge({
   invoke: async (cmd: string) => (cmd === "file_stat" ? stat() : cmd.startsWith("file_read") ? reads() : {}),
-  Channel: class {},
-}));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+});
 import { api } from "../api";
 import { syncWithDisk } from "../panes/disk_sync";
 import { registerImagePane } from "../panes/image";

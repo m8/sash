@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+import { installMockBridge } from "./mock_bridge";
+installMockBridge({ invoke: async () => ([]) });
 import { store } from "../store";
 import { recordRecentFile, toggleQuickOpen } from "../ui/quick_open";
 

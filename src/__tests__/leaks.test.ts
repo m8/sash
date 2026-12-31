@@ -1,22 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLeakTracker } from "./leak_tracker";
+import { installMockBridge } from "./mock_bridge";
 
-// Mock Tauri IPC + event APIs before importing app modules
+// Mock desktop IPC + event bridge before importing app modules
 const invokeMock = vi.fn(async (..._args: unknown[]) => ({}));
-const eventListeners = new Map<string, (ev: { payload: unknown }) => void>();
-const listenMock = vi.fn(async (event: string, cb: (ev: { payload: unknown }) => void) => {
-  eventListeners.set(event, cb);
-  return () => {
-    eventListeners.delete(event);
-  };
-});
+const eventListeners = new Map<string, (payload: unknown) => void>();
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (...args: unknown[]) => invokeMock(...args),
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: (event: string, cb: (ev: { payload: unknown }) => void) => listenMock(event, cb),
-}));
+installMockBridge({
+  invoke: (cmd, args) => invokeMock(cmd, args),
+  onEvent: (event, cb) => {
+    eventListeners.set(event, cb);
+    return () => {
+      eventListeners.delete(event);
+    };
+  },
+});
 
 // Lightweight xterm mock so terminal pane lifecycle & rAF cancellation can be verified in happy-dom
 const termInstances: Array<{ disposed: boolean; opened: boolean; term?: { rows: number } }> = [];
@@ -303,10 +301,10 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
     );
     await new Promise((r) => setTimeout(r, 35));
     store.setHcData([other], []);
-    eventListeners.get("pty-exit")?.({ payload: "t-gone" });
+    eventListeners.get("pty-exit")?.("t-gone");
     expect(closeSelf).not.toHaveBeenCalled();
     store.setHcData([other], [{ name: "devbox", state: "connected" }]); // now it is known to have ended
-    eventListeners.get("pty-exit")?.({ payload: "t-gone" });
+    eventListeners.get("pty-exit")?.("t-gone");
     expect(closeSelf).toHaveBeenCalledTimes(1);
     inst.dispose();
   });
@@ -346,7 +344,7 @@ describe("Resource, listener, timer & lifecycle leak prevention", () => {
       [{ address: "devbox/42", name: "agent", state: "live", cwd: "/work", agent: "agy", status: "working" }],
       [{ name: "devbox", state: "disconnected" }],
     );
-    eventListeners.get("pty-exit")?.({ payload: "t-remote" });
+    eventListeners.get("pty-exit")?.("t-remote");
     expect(closeSelf).not.toHaveBeenCalled();
 
     // Host comes back online -> terminal immediately auto-reconnects (ptyOpen #2)!

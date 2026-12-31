@@ -1,6 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcTerminal } from "../api";
 import type { LayoutNode, PaneModel, ViewModel } from "../store";
 import { uiIcon } from "../ui/icons";

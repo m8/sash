@@ -28,7 +28,6 @@ pub(crate) fn hc_rpc_batch(hc_bin: &str, requests: &[Value]) -> Result<Vec<Value
     Ok(responses)
 }
 
-#[tauri::command]
 pub(crate) async fn hc_herdr_spaces() -> Result<Value, String> {
     blocking(|| {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -196,7 +195,6 @@ pub(crate) async fn hc_herdr_spaces() -> Result<Value, String> {
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_herdr_sync_space(
     action: String,
     machine: Option<String>,

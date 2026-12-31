@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import conf from "../../src-tauri/tauri.conf.json";
+import { PROD_CSP } from "../../electron/csp";
 import { api } from "../api";
 import { settings } from "../settings";
 import { toggleSettingsModal } from "../ui/settings_modal";
@@ -33,7 +33,7 @@ describe("update check", () => {
     await dailyUpdateCheck(tell);
     expect(fetch).toHaveBeenCalledTimes(1);
     // The app may only talk to the address that the content security policy names.
-    expect(conf.app.security.csp).toContain(` ${fetch.mock.calls[0][0]};`);
+    expect(PROD_CSP).toContain(` ${fetch.mock.calls[0][0]};`);
     localStorage.setItem("sash.updates.v1", JSON.stringify({ ...updateState(), checkedAt: 1 }));
     await dailyUpdateCheck(tell);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -64,7 +64,7 @@ describe("update check", () => {
 
   it("the command fits how Sash was installed", () => {
     expect(updateCommand("/usr/bin/sash")).toContain("sudo apt install /tmp/sash.deb");
-    expect(updateCommand("/home/dev/it's/sash/src-tauri/target/release/sash")).toBe(
+    expect(updateCommand("/home/dev/it's/sash/src-backend/target/release/sash-backend")).toBe(
       `cd '/home/dev/it'\\''s/sash' && git pull && ./install.sh`,
     );
   });

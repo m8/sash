@@ -20,8 +20,8 @@ const invokeMock = vi.fn(async (cmd: string, args: Record<string, unknown> = {})
   }
   return [];
 });
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: Record<string, unknown>) => invokeMock(c, a), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+import { installMockBridge } from "./mock_bridge";
+installMockBridge({ invoke: (c, a) => invokeMock(c, a) });
 import { trackDoc } from "../panes/unsaved";
 import { store } from "../store";
 import { createExplorer } from "../ui/explorer";

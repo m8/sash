@@ -216,7 +216,7 @@ export function mountDiagnosticsTab(container: HTMLElement): () => void {
       <div class="perf-card">
         <div class="perf-card-lbl">Process Memory (RSS)</div>
         <div class="perf-card-val">${fmtMb(totalMem)}</div>
-        <div class="perf-card-sub">Rust ${fmtMb(latestOs.rss_kb)} · WebKit (${latestOs.webkit_procs}) ${fmtMb(latestOs.webkit_rss_kb)}</div>
+        <div class="perf-card-sub">Rust ${fmtMb(latestOs.rss_kb)} · Electron (${latestOs.webkit_procs}) ${fmtMb(latestOs.webkit_rss_kb)}</div>
       </div>
       <div class="perf-card">
         <div class="perf-card-lbl">System & DOM Resources</div>

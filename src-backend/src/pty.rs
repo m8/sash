@@ -20,7 +20,6 @@ pub(crate) fn pty_coalesce_window(now_ms: u64, last_input_ms: u64) -> Duration {
 pub(crate) enum PtyEmitMsg {
     Data {
         id: String,
-        channel: Option<Channel<InvokeResponseBody>>,
         bytes: Vec<u8>,
     },
     Exit {
@@ -34,20 +33,22 @@ pub(crate) fn run_pty_coalescer_loop<FD, FE>(
     mut on_data: FD,
     mut on_exit: FE,
 ) where
-    FD: FnMut(String, Option<Channel<InvokeResponseBody>>, Vec<u8>),
+    FD: FnMut(String, Vec<u8>),
     FE: FnMut(String),
 {
-    let mut pending: HashMap<String, (Option<Channel<InvokeResponseBody>>, Vec<u8>)> =
-        HashMap::new();
+    let mut pending: HashMap<String, Vec<u8>> = HashMap::new();
     let mut exits: Vec<String> = Vec::new();
+    let mut last_flush = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .unwrap_or_else(Instant::now);
 
-    let flush_all = |pending: &mut HashMap<String, (Option<Channel<InvokeResponseBody>>, Vec<u8>)>,
+    let flush_all = |pending: &mut HashMap<String, Vec<u8>>,
                      exits: &mut Vec<String>,
                      on_data: &mut FD,
                      on_exit: &mut FE| {
-        for (id, (ch, buf)) in pending.drain() {
+        for (id, buf) in pending.drain() {
             if !buf.is_empty() {
-                on_data(id, ch, buf);
+                on_data(id, buf);
             }
         }
         for id in exits.drain(..) {
@@ -56,14 +57,11 @@ pub(crate) fn run_pty_coalescer_loop<FD, FE>(
     };
 
     // Adds one message. True when the data must go out now: enough bytes, or the terminal ended.
-    let collect = |msg: PtyEmitMsg, pending: &mut HashMap<_, (_, Vec<u8>)>, exits: &mut Vec<_>| match msg {
-        PtyEmitMsg::Data { id, channel, bytes } => {
-            let entry = pending.entry(id).or_insert_with(|| (channel.clone(), Vec::new()));
-            if entry.0.is_none() && channel.is_some() {
-                entry.0 = channel;
-            }
-            entry.1.extend_from_slice(&bytes);
-            entry.1.len() >= PTY_FLUSH_BYTES
+    let collect = |msg: PtyEmitMsg, pending: &mut HashMap<String, Vec<u8>>, exits: &mut Vec<String>| match msg {
+        PtyEmitMsg::Data { id, bytes } => {
+            let entry = pending.entry(id).or_default();
+            entry.extend_from_slice(&bytes);
+            entry.len() >= PTY_FLUSH_BYTES
         }
         PtyEmitMsg::Exit { id } => {
             exits.push(id);
@@ -72,57 +70,61 @@ pub(crate) fn run_pty_coalescer_loop<FD, FE>(
     };
 
     while let Ok(first) = rx.recv() {
-        let deadline = Instant::now() + window_fn();
         let mut should_flush_now = collect(first, &mut pending, &mut exits);
-
+        // Drain any already-queued chunks immediately before deciding whether to pace.
         while !should_flush_now {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            if rem.is_zero() {
-                break;
-            }
-            match rx.recv_timeout(rem) {
+            match rx.try_recv() {
                 Ok(msg) => should_flush_now = collect(msg, &mut pending, &mut exits),
-                Err(mpsc::RecvTimeoutError::Timeout) => break,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    flush_all(&mut pending, &mut exits, &mut on_data, &mut on_exit);
-                    return;
+                Err(_) => break,
+            }
+        }
+
+        // Leading-edge flush: when idle since the previous frame, deliver immediately (0ms echo latency).
+        // During active streaming bursts, coalesce up to the remaining frame window (~60 FPS).
+        let window = window_fn();
+        let since_last = last_flush.elapsed();
+        if !should_flush_now && since_last < window {
+            let deadline = last_flush + window;
+            while !should_flush_now {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match rx.recv_timeout(rem) {
+                    Ok(msg) => should_flush_now = collect(msg, &mut pending, &mut exits),
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        flush_all(&mut pending, &mut exits, &mut on_data, &mut on_exit);
+                        return;
+                    }
                 }
             }
         }
         flush_all(&mut pending, &mut exits, &mut on_data, &mut on_exit);
+        last_flush = Instant::now();
     }
 }
 
 pub(crate) static PTY_COALESCER: OnceLock<mpsc::SyncSender<PtyEmitMsg>> = OnceLock::new();
 
-// Single shared coalescer thread across all PTYs with adaptive pacing:
-// 8ms interactive window right after keystrokes, 33ms (~30fps) during continuous agent/spinner output,
-// delivering raw binary frames over Tauri v2 Channels (zero base64/JSON/atob overhead).
-pub(crate) fn get_pty_coalescer(app: &AppHandle) -> &'static mpsc::SyncSender<PtyEmitMsg> {
+// Single shared coalescer thread across all PTYs with leading-edge + adaptive pacing:
+// immediate delivery when idle, 4ms interactive window right after keystrokes, 16ms (~60fps)
+// during continuous agent/spinner output, delivering raw binary frames over stdio.
+pub(crate) fn get_pty_coalescer(events: &EventSink) -> &'static mpsc::SyncSender<PtyEmitMsg> {
     PTY_COALESCER.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<PtyEmitMsg>(512);
-        let app_handle = app.clone();
+        let ev = events.clone();
         std::thread::Builder::new()
             .name("pty-coalescer".into())
             .spawn(move || {
                 run_pty_coalescer_loop(
                     rx,
                     || pty_coalesce_window(now_epoch_ms(), LAST_PTY_INPUT_MS.load(Ordering::Relaxed)),
-                    |id, ch, buf| {
-                        if let Some(channel) = ch {
-                            let _ = channel.send(InvokeResponseBody::Raw(buf));
-                        } else {
-                            let _ = app_handle.emit(
-                                "pty-data",
-                                PtyDataPayload {
-                                    id,
-                                    data_b64: B64.encode(&buf),
-                                },
-                            );
-                        }
+                    |id, buf| {
+                        ev.send_pty_data(&id, buf);
                     },
                     |id| {
-                        let _ = app_handle.emit("pty-exit", id);
+                        ev.emit("pty-exit", id);
                     },
                 );
             })
@@ -148,6 +150,7 @@ pub(crate) struct PtySession {
     pub(crate) backend: PtyBackend,
 }
 
+#[derive(Clone)]
 pub(crate) struct PtyManager(pub(crate) Arc<Mutex<HashMap<String, PtySession>>>);
 
 pub(crate) fn reap_pty_session(sess: PtySession) {
@@ -166,26 +169,32 @@ pub(crate) fn reap_pty_session(sess: PtySession) {
     }
 }
 
-#[derive(Clone, Serialize)]
-pub(crate) struct PtyDataPayload {
-    pub(crate) id: String,
-    pub(crate) data_b64: String,
+pub(crate) fn reap_pty_session_sync(sess: PtySession) {
+    match sess.backend {
+        PtyBackend::HcStream { conn, channel } => {
+            conn.detach(channel);
+        }
+        PtyBackend::LocalPty { child, .. } => {
+            if let Ok(mut ch) = child.lock() {
+                let _ = ch.kill();
+                let _ = ch.wait();
+            }
+        }
+    }
 }
 
-#[tauri::command]
 pub(crate) async fn pty_open(
     id: String,
     address: Option<String>,
     cwd: Option<String>,
     cols: u16,
     rows: u16,
-    on_data: Channel<InvokeResponseBody>,
-    app: AppHandle,
-    mgr: State<'_, PtyManager>,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    mgr: &PtyManager,
+    hc_client: &HcClient,
 ) -> Result<(), String> {
     let map_arc = mgr.0.clone();
-    let client = hc_client.inner().clone();
+    let client = hc_client.clone();
     blocking(move || {
         // Close & reap any prior session with the same id before opening (outside the map lock!).
         let old = map_arc.lock().ok().and_then(|mut map| map.remove(&id));
@@ -198,15 +207,14 @@ pub(crate) async fn pty_open(
         if let Some(addr) = address.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             validate_non_flag(addr, "terminal address")?;
             let hc_bin = find_hc();
-            let coalescer = get_pty_coalescer(&app).clone();
+            let coalescer = get_pty_coalescer(&events).clone();
             match client.attach_terminal(
                 &hc_bin,
-                &app,
+                &events,
                 addr,
                 cols.max(10),
                 rows.max(4),
                 id.clone(),
-                on_data.clone(),
                 coalescer,
             ) {
                 Ok((conn, channel)) => {
@@ -307,8 +315,7 @@ pub(crate) async fn pty_open(
 
         let emit_id = id.clone();
         let cleanup_map = map_arc.clone();
-        let coalescer = get_pty_coalescer(&app).clone();
-        let data_channel = Some(on_data);
+        let coalescer = get_pty_coalescer(&events).clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16384];
             loop {
@@ -317,7 +324,6 @@ pub(crate) async fn pty_open(
                     Ok(n) => {
                         let _ = coalescer.send(PtyEmitMsg::Data {
                             id: emit_id.clone(),
-                            channel: data_channel.clone(),
                             bytes: buf[..n].to_vec(),
                         });
                     }
@@ -346,57 +352,47 @@ pub(crate) async fn pty_open(
     }).await
 }
 
-#[tauri::command]
-pub(crate) async fn pty_write(id: String, data_b64: String, mgr: State<'_, PtyManager>) -> Result<(), String> {
-    LAST_PTY_INPUT_MS.store(now_epoch_ms(), Ordering::Relaxed);
-    let bytes = B64.decode(data_b64).map_err(|e| e.to_string())?;
+pub(crate) fn pty_write_sync(id: &str, bytes: &[u8], mgr: &PtyManager) -> Result<(), String> {
     enum Target {
         Local(Arc<Mutex<Box<dyn Write + Send>>>),
         Stream(Arc<HcConn>, u32),
     }
     let target = {
         let map = mgr.0.lock().map_err(|e| e.to_string())?;
-        map.get(&id).map(|s| match &s.backend {
+        map.get(id).map(|s| match &s.backend {
             PtyBackend::LocalPty { writer, .. } => Target::Local(writer.clone()),
             PtyBackend::HcStream { conn, channel } => Target::Stream(conn.clone(), *channel),
         })
     };
     if let Some(t) = target {
-        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-            match t {
-                Target::Stream(conn, ch) => conn.send_frame(ch, KIND_DATA, &bytes),
-                Target::Local(w_arc) => {
-                    let mut w = w_arc.lock().map_err(|e| e.to_string())?;
-                    w.write_all(&bytes)
-                        .map_err(|e| format!("pty write failed: {e}"))?;
-                    let _ = w.flush();
-                    Ok(())
-                }
+        match t {
+            Target::Stream(conn, ch) => conn.send_frame(ch, KIND_DATA, bytes)?,
+            Target::Local(w_arc) => {
+                let mut w = w_arc.lock().map_err(|e| e.to_string())?;
+                w.write_all(bytes)
+                    .map_err(|e| format!("pty write failed: {e}"))?;
+                let _ = w.flush();
             }
-        })
-        .await
-        .map_err(|e| e.to_string())??;
+        }
     }
     Ok(())
 }
 
-#[tauri::command]
-pub(crate) async fn pty_resize(id: String, cols: u16, rows: u16, mgr: State<'_, PtyManager>) -> Result<(), String> {
+pub(crate) fn pty_resize_sync(id: &str, cols: u16, rows: u16, mgr: &PtyManager) {
     enum Target {
         Local(Arc<Mutex<Box<dyn MasterPty + Send>>>),
         Stream(Arc<HcConn>, u32),
     }
-    let target = {
-        let map = mgr.0.lock().map_err(|e| e.to_string())?;
-        map.get(&id).map(|s| match &s.backend {
+    let target = mgr.0.lock().ok().and_then(|map| {
+        map.get(id).map(|s| match &s.backend {
             PtyBackend::LocalPty { master, .. } => Target::Local(master.clone()),
             PtyBackend::HcStream { conn, channel } => Target::Stream(conn.clone(), *channel),
         })
-    };
+    });
     if let Some(t) = target {
         let cols = cols.max(10);
         let rows = rows.max(4);
-        tauri::async_runtime::spawn_blocking(move || match t {
+        match t {
             Target::Stream(conn, ch) => {
                 let _ = conn.send_frame(ch, KIND_RESIZE, &encode_resize(cols, rows));
             }
@@ -410,15 +406,28 @@ pub(crate) async fn pty_resize(id: String, cols: u16, rows: u16, mgr: State<'_, 
                     });
                 }
             }
-        })
+        }
+    }
+}
+
+pub(crate) async fn pty_write(id: String, data_b64: String, mgr: &PtyManager) -> Result<(), String> {
+    LAST_PTY_INPUT_MS.store(now_epoch_ms(), Ordering::Relaxed);
+    let bytes = B64.decode(data_b64).map_err(|e| e.to_string())?;
+    let mgr = mgr.clone();
+    tokio::task::spawn_blocking(move || pty_write_sync(&id, &bytes, &mgr))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(crate) async fn pty_resize(id: String, cols: u16, rows: u16, mgr: &PtyManager) -> Result<(), String> {
+    let mgr = mgr.clone();
+    tokio::task::spawn_blocking(move || pty_resize_sync(&id, cols, rows, &mgr))
         .await
         .map_err(|e| e.to_string())?;
-    }
     Ok(())
 }
 
-#[tauri::command]
-pub(crate) async fn pty_close(id: String, mgr: State<'_, PtyManager>) -> Result<(), String> {
+pub(crate) async fn pty_close(id: String, mgr: &PtyManager) -> Result<(), String> {
     let removed = {
         let mut map = mgr.0.lock().map_err(|e| e.to_string())?;
         map.remove(&id)

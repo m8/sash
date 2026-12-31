@@ -15,9 +15,9 @@ export default defineConfig({
   // Shown in Settings, Sash (src/updates.ts).
   define: {
     __SASH_BUILD__: JSON.stringify({
-      version: JSON.parse(readFileSync(new URL("./src-tauri/tauri.conf.json", import.meta.url), "utf8")).version,
+      version: JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version,
       commit: git("rev-parse", "--short", "HEAD"),
-      changed: git("status", "--porcelain", "--", "src", "src-tauri") !== "",
+      changed: git("status", "--porcelain", "--", "src", "electron", "src-backend") !== "",
       time: new Date().toISOString(),
     }),
   },
@@ -33,33 +33,6 @@ export default defineConfig({
       { find: /^monaco-editor\/esm\/vs\//, replacement: "monaco-editor/" },
     ],
   },
-  plugins: [
-    {
-      name: "webkit-fresh-css",
-      transformIndexHtml(html, ctx) {
-        if (ctx.server) {
-          return html.replace(
-            'href="/src/style.css"',
-            `href="/src/style.css?direct&v=${Date.now()}"`,
-          );
-        }
-        return html;
-      },
-      configureServer(server) {
-        server.watcher.on("change", (file) => {
-          if (file.endsWith(".css")) {
-            server.ws.send({ type: "full-reload" });
-          }
-        });
-      },
-      handleHotUpdate({ file, server }) {
-        if (file.endsWith(".css")) {
-          server.ws.send({ type: "full-reload" });
-          return [];
-        }
-      },
-    },
-  ],
   server: {
     port: 1420,
     strictPort: true,
@@ -67,7 +40,7 @@ export default defineConfig({
       "Cache-Control": "no-store",
     },
     watch: {
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-backend/**", "**/dist-electron/**"],
     },
   },
   optimizeDeps: {

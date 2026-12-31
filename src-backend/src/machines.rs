@@ -28,11 +28,11 @@ pub(crate) fn resolve_hc_ssh_target(machine: &str) -> Option<String> {
     extract_ssh_target_from_machines(&val, machine)
 }
 
-pub(crate) fn resolve_hc_ssh_target_via_client(app: &AppHandle, client: &HcClient, machine: &str) -> Option<String> {
+pub(crate) fn resolve_hc_ssh_target_via_client(events: &EventSink, client: &HcClient, machine: &str) -> Option<String> {
     let hc = find_hc();
     if let Ok(val) = client.rpc(
         &hc,
-        Some(app),
+        Some(events),
         "machine.list",
         serde_json::json!({}),
         Duration::from_secs(5),
@@ -44,7 +44,6 @@ pub(crate) fn resolve_hc_ssh_target_via_client(app: &AppHandle, client: &HcClien
     resolve_hc_ssh_target(machine)
 }
 
-#[tauri::command]
 pub(crate) async fn hc_machine_add(
     target: String,
     name: Option<String>,
@@ -78,7 +77,6 @@ pub(crate) async fn hc_machine_add(
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_machine_remove(name: String) -> Result<String, String> {
     validate_non_flag(&name, "machine name")?;
     blocking(move || {
@@ -86,7 +84,6 @@ pub(crate) async fn hc_machine_remove(name: String) -> Result<String, String> {
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_machine_rename(old_name: String, new_name: String) -> Result<String, String> {
     validate_non_flag(&old_name, "machine name")?;
     validate_non_flag(&new_name, "machine name")?;
@@ -104,7 +101,6 @@ pub(crate) async fn hc_machine_rename(old_name: String, new_name: String) -> Res
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_machine_update(name: String) -> Result<String, String> {
     validate_non_flag(&name, "machine name")?;
     blocking(move || {
@@ -198,25 +194,23 @@ pub(crate) fn open_url_external(url: &str) -> Result<(), String> {
         .map_err(|e| format!("failed to open browser: {e}"))
 }
 
-#[tauri::command]
 pub(crate) async fn open_external_url(url: String) -> Result<(), String> {
     blocking(move || open_url_external(&url)).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_machine_reconnect(
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    hc_client: &HcClient,
     machine: String,
     auto_open: bool,
     manual: bool,
 ) -> Result<Value, String> {
     validate_non_flag(&machine, "machine name")?;
-    let client = hc_client.inner().clone();
+    let client = hc_client.clone();
     blocking(move || {
-        let Some(target) = resolve_hc_ssh_target_via_client(&app, &client, &machine) else {
+        let Some(target) = resolve_hc_ssh_target_via_client(&events, &client, &machine) else {
             if manual {
-                dial_machine(&client, &app, &machine);
+                dial_machine(&client, &events, &machine);
                 return Ok(serde_json::json!({ "status": "dialed" }));
             }
             return Ok(serde_json::json!({ "status": "skipped" }));
@@ -311,12 +305,12 @@ pub(crate) async fn hc_machine_reconnect(
         let finish = |connected: bool, detail: Option<String>| {
             clear_auth_probe(&machine, connected);
             if connected || manual {
-                dial_machine(&client, &app, &machine);
+                dial_machine(&client, &events, &machine);
             }
             if !connected {
                 return serde_json::json!({ "status": "unreachable", "detail": detail });
             }
-            let _ = app.emit("machine-auth-done", serde_json::json!({ "machine": machine, "ok": true }));
+            events.emit("machine-auth-done", serde_json::json!({ "machine": machine, "ok": true }));
             serde_json::json!({ "status": "connected" })
         };
 
@@ -357,7 +351,7 @@ pub(crate) async fn hc_machine_reconnect(
                             }
                         };
 
-                        let _ = app.emit(
+                        events.emit(
                             "machine-auth-url",
                             serde_json::json!({
                                 "machine": machine,
@@ -367,7 +361,7 @@ pub(crate) async fn hc_machine_reconnect(
                         );
 
                         // Keep the probing ssh process alive so Tailscale's browser check stays bound to this session.
-                        let app_bg = app.clone();
+                        let events_bg = events.clone();
                         let client_bg = client.clone();
                         let machine_bg = machine.clone();
                         std::thread::Builder::new()
@@ -398,10 +392,10 @@ pub(crate) async fn hc_machine_reconnect(
                                     }
                                 }
                                 if succeeded {
-                                    dial_machine(&client_bg, &app_bg, &machine_bg);
+                                    dial_machine(&client_bg, &events_bg, &machine_bg);
                                 }
                                 clear_auth_probe(&machine_bg, succeeded);
-                                let _ = app_bg.emit(
+                                events_bg.emit(
                                     "machine-auth-done",
                                     serde_json::json!({
                                         "machine": machine_bg,
@@ -598,7 +592,6 @@ pub(crate) fn parse_ssh_config_text(
     }
 }
 
-#[tauri::command]
 pub(crate) async fn ssh_config_hosts() -> Result<Vec<SshConfigHost>, String> {
     blocking(|| {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());

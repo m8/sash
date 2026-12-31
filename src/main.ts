@@ -1,6 +1,6 @@
 import { openStarted } from "./open_timer";
 import { dailyUpdateCheck } from "./updates";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isDesktopApp } from "./sash_bridge";
 import {
   agentShortName,
   api,
@@ -121,7 +121,7 @@ async function main() {
   // The log also goes to ~/.config/sash/sash.log, so that a problem can be looked up after it passed.
   let logTimer = 0;
   logger.subscribe(() => {
-    if (logTimer || !("__TAURI_INTERNALS__" in window)) return;
+    if (logTimer || !isDesktopApp()) return;
     logTimer = window.setTimeout(() => {
       logTimer = 0;
       api.workbenchSaveFile("sash.log", logger.formatText("info") + "\n").catch(() => {});
@@ -752,7 +752,7 @@ async function main() {
   const mainCol = h("main", "main");
 
   const topbar = h("header", "tabbar");
-  topbar.setAttribute("data-tauri-drag-region", "");
+  topbar.setAttribute("data-sash-drag-region", "");
 
   // Only while the sidebar is hidden: the open sidebar has the button in its own header.
   const sidebarBtn = h("button", "icon-btn", {
@@ -772,7 +772,7 @@ async function main() {
   };
 
   const viewsScroll = h("div", "tabs-scroll");
-  viewsScroll.setAttribute("data-tauri-drag-region", "");
+  viewsScroll.setAttribute("data-sash-drag-region", "");
 
   const addViewBtn = h("button", "icon-btn add-view-btn", {
     innerHTML: uiIcon("plus", 14),
@@ -856,7 +856,7 @@ async function main() {
   };
 
   const dragSpacer = h("div", "tabbar-drag-spacer");
-  dragSpacer.setAttribute("data-tauri-drag-region", "");
+  dragSpacer.setAttribute("data-sash-drag-region", "");
 
   const rightActions = h("div", "tabbar-actions");
 
@@ -880,36 +880,36 @@ async function main() {
   };
   extensions.subscribe(renderExtTopButtons);
 
-  const appWin = getCurrentWindow();
+  const appWin = window.sash?.window;
   const minBtn = h("button", "icon-btn win-btn", {
     innerHTML: uiIcon("winMin", 13),
     title: "Minimize",
-    onclick: () => appWin.minimize().catch(() => {}),
+    onclick: () => appWin?.minimize().catch(() => {}),
   });
 
   const maxBtn = h("button", "icon-btn win-btn", {
     innerHTML: uiIcon("winMax", 12),
     title: "Maximize / Restore",
-    onclick: () => appWin.toggleMaximize().catch(() => {}),
+    onclick: () => appWin?.toggleMaximize().catch(() => {}),
   });
 
   const closeWinBtn = h("button", "icon-btn win-btn win-close", {
     innerHTML: uiIcon("close", 13),
     title: "Close Sash",
-    onclick: () => appWin.close().catch(() => {}),
+    onclick: () => appWin?.close().catch(() => {}),
   });
-  if ("__TAURI_INTERNALS__" in window) {
+  if (appWin) {
     // Covers the button above and the window manager (Alt+F4).
-    appWin
-      .onCloseRequested(async (ev) => {
-        if (unsavedDocs().length === 0) return;
-        ev.preventDefault();
-        if (await guardUnsaved(null, () => {})) await appWin.destroy();
-      })
-      .catch(() => {});
+    appWin.onCloseRequested(async () => {
+      if (unsavedDocs().length === 0) {
+        await appWin.destroy();
+        return;
+      }
+      if (await guardUnsaved(null, () => {})) await appWin.destroy();
+    });
   }
 
-  // Double-click to maximize comes from Tauri's data-tauri-drag-region script (second mousedown).
+  // Double-click to maximize comes natively from Chromium's `-webkit-app-region: drag`.
   // Do not add a dblclick handler here: it toggles a second time and cancels the maximize.
 
   rightActions.append(

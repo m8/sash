@@ -43,7 +43,6 @@ pub(crate) fn validate_container(name: &str) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn docker_ps(machine: Option<String>) -> Result<Vec<Container>, String> {
     blocking(move || {
         run_at(&["docker", "ps", "--all", "--format", FORMAT], None, machine.as_deref()).map(|out| parse_containers(&out))
@@ -51,7 +50,6 @@ pub(crate) async fn docker_ps(machine: Option<String>) -> Result<Vec<Container>,
 }
 
 /// Docker deletes such a container, with its files, as soon as it stops ("docker run --rm").
-#[tauri::command]
 pub(crate) async fn docker_gone_after_stop(name: String, machine: Option<String>) -> Result<bool, String> {
     blocking(move || {
         validate_container(&name)?;
@@ -60,7 +58,6 @@ pub(crate) async fn docker_gone_after_stop(name: String, machine: Option<String>
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn docker_action(action: String, name: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || {
         validate_container(&name)?;

@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 
-// Mock Tauri IPC before importing store/api
+// Mock desktop IPC before importing store/api
 const invokeMock = vi.fn(async (..._args: unknown[]) => ({}));
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (...args: unknown[]) => invokeMock(...args),
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
-}));
+installMockBridge({
+  invoke: (cmd, args) => invokeMock(cmd, args),
+});
 
 import { api, type HerdrSpacesPayload } from "../api";
 import { collectLeafIds, columnWidths, layoutColumns, rankSpacesInGroup, store } from "../store";

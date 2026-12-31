@@ -6,16 +6,22 @@
   "repository": "github:m8/sash",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.cjs",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "dev": "node scripts/dev-electron.mjs",
+    "dev:vite": "vite",
+    "build:frontend": "tsc && vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:backend": "cd src-backend && cargo build --release",
+    "build": "npm run build:frontend && npm run build:electron && npm run build:backend",
+    "package": "npm run build && electron-builder --linux",
+    "package:dir": "npm run build && electron-builder --linux dir",
+    "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:rust": "cd src-tauri && cargo test",
-    "test:all": "vitest run && (cd src-tauri && cargo test)",
-    "tauri": "tauri"
+    "test:rust": "cd src-backend && cargo test",
+    "test:all": "vitest run && (cd src-backend && cargo test)"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.5.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/addon-webgl": "0.18.0",
@@ -25,10 +31,57 @@
     "pdfjs-dist": "^4.10.38"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.5.0",
+    "@types/node": "^22.15.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0",
     "happy-dom": "^21.0.4",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "io.sash.desktop",
+    "productName": "Sash",
+    "executableName": "sash",
+    "directories": {
+      "output": "dist-release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "src-backend/target/release/sash-backend",
+        "to": "sash-backend"
+      },
+      {
+        "from": "assets/icons/icon.png",
+        "to": "icon.png"
+      }
+    ],
+    "linux": {
+      "category": "Development",
+      "icon": "assets/icons/icon.png",
+      "executableName": "sash",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "sash",
+          "Comment": "Herdr with files, an editor and diffs"
+        }
+      },
+      "target": [
+        "deb",
+        "AppImage"
+      ]
+    },
+    "deb": {
+      "artifactName": "sash_${arch}.deb"
+    },
+    "appImage": {
+      "artifactName": "sash_x86_64.AppImage"
+    }
   }
 }

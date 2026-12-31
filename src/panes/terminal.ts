@@ -39,6 +39,101 @@ function ensurePtyListeners() {
  *  terminals that were hidden first give theirs back; each hidden one does so after 10 minutes. */
 export const MAX_WEBGL_CONTEXTS = 8;
 const WEBGL_KEEP_HIDDEN_MS = 600_000;
+
+export const MAX_OSC8_LINKS = 512;
+export const PRUNE_OSC8_LINKS_TO = 256;
+
+interface InternalBufferLine {
+  _extendedAttrs?: Record<number, { urlId?: number }>;
+}
+
+interface InternalBuffer {
+  lines: { length: number; get(i: number): InternalBufferLine | undefined };
+}
+
+interface InternalOscEntry {
+  id: number;
+  lines: Array<{ dispose(): void; isDisposed?: boolean }>;
+}
+
+interface InternalOscLinkService {
+  registerLink(data: { uri: string; id?: string }): number;
+  _bufferService?: {
+    buffer?: InternalBuffer;
+    buffers?: { normal?: InternalBuffer; alt?: InternalBuffer };
+  };
+  _dataByLinkId?: Map<number, InternalOscEntry>;
+}
+
+/**
+ * Work around @xterm/xterm 5.5.0's OSC 8 hyperlink Marker leak:
+ * Full-screen TUIs (Claude Code, Antigravity) repaint lines via CSI H / CSI K with fresh OSC 8 links
+ * without calling clearMarkers(), causing buffer.markers and _oscLinkService._dataByLinkId to grow
+ * without bound (~1.9 KB/marker, O(N^2) clearMarkers stalls, and multi-GB memory growth).
+ *
+ * When tracked links hit MAX_OSC8_LINKS, scan sparse _extendedAttrs across both buffers to keep
+ * every link still visible in the buffer, dispose dead Markers, and cap overflow FIFO.
+ */
+export function installOsc8MarkerGuard(term: Terminal): void {
+  const core = (term as unknown as { _core?: { _oscLinkService?: InternalOscLinkService } })._core;
+  const svc = core?._oscLinkService;
+  if (!svc || typeof svc.registerLink !== "function" || !(svc._dataByLinkId instanceof Map)) return;
+
+  const origRegister = svc.registerLink.bind(svc);
+  const collectLiveUrlIds = (): Set<number> | null => {
+    const bs = svc._bufferService;
+    if (!bs) return null;
+    const bufs: InternalBuffer[] = [];
+    if (bs.buffers?.normal) bufs.push(bs.buffers.normal);
+    if (bs.buffers?.alt && bs.buffers.alt !== bs.buffers.normal) bufs.push(bs.buffers.alt);
+    if (bufs.length === 0 && bs.buffer) bufs.push(bs.buffer);
+    if (bufs.length === 0) return null;
+
+    const live = new Set<number>();
+    let sawExtendedAttrsShape = false;
+    for (const buf of bufs) {
+      const len = buf.lines?.length ?? 0;
+      for (let i = 0; i < len; i++) {
+        const line = buf.lines.get(i);
+        const ext = line?._extendedAttrs;
+        if (!ext || typeof ext !== "object") continue;
+        sawExtendedAttrsShape = true;
+        for (const k in ext) {
+          const urlId = ext[k]?.urlId;
+          if (urlId && urlId > 0) live.add(urlId);
+        }
+      }
+    }
+    return sawExtendedAttrsShape ? live : null;
+  };
+
+  const disposeEntry = (entry: InternalOscEntry) => {
+    for (const m of [...entry.lines]) {
+      try {
+        m.dispose();
+      } catch {}
+    }
+  };
+
+  svc.registerLink = (data) => {
+    const map = svc._dataByLinkId!;
+    if (map.size >= MAX_OSC8_LINKS) {
+      const live = collectLiveUrlIds();
+      if (live) {
+        for (const [id, entry] of [...map.entries()]) {
+          if (!live.has(id)) disposeEntry(entry);
+        }
+      }
+      if (map.size >= MAX_OSC8_LINKS) {
+        for (const [, entry] of [...map.entries()]) {
+          if (map.size <= PRUNE_OSC8_LINKS_TO) break;
+          disposeEntry(entry);
+        }
+      }
+    }
+    return origRegister(data);
+  };
+}
 let webglCount = 0;
 const hiddenWebgl = new Map<HTMLElement, () => void>(); // hidden first comes first
 const trimHiddenWebgl = () => {
@@ -679,6 +774,7 @@ export function registerTerminalPane() {
       term.loadAddon(fit);
       term.loadAddon(new WebLinksAddon());
       term.open(termMount);
+      installOsc8MarkerGuard(term);
 
       // Use the GPU-accelerated WebGL2 renderer. A hidden terminal keeps its context for a while,
       // because a new one delays the first drawn frame by about 250 ms when its View comes back.

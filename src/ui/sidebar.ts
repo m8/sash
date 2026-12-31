@@ -378,7 +378,7 @@ export function createSidebar(cbs: SidebarCallbacks) {
 
   // --- Top header (40px, aligned with top View bar, draggable) ---
   const topHead = h("div", "rail-top-head");
-  topHead.setAttribute("data-tauri-drag-region", "");
+  topHead.setAttribute("data-sash-drag-region", "");
   const topTitle = h("span", "rail-title", { textContent: "Spaces" });
   const newSpaceBtn = h("button", "icon-btn section-add", {
     innerHTML: uiIcon("plus", 14),

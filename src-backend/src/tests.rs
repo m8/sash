@@ -1,5 +1,19 @@
 use super::*;
 
+fn test_rt() -> &'static tokio::runtime::Runtime {
+    static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test tokio runtime")
+    })
+}
+
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    test_rt().block_on(f)
+}
+
 #[test]
 fn branch_list_puts_local_first_and_adds_remote_only_once() {
     let out = " \trefs/heads/feature\n*\trefs/heads/main\n \trefs/remotes/origin/HEAD\n \trefs/remotes/origin/main\n \trefs/remotes/origin/fix/a\n \trefs/remotes/fork/fix/a\n";
@@ -56,7 +70,7 @@ fn original_and_commit_file_content_is_returned() {
     git_in(&dir, &["commit", "-qm", "x"]);
     std::fs::write(dir.join("a.txt"), "two\n").unwrap();
     let cwd = dir.to_string_lossy().into_owned();
-    let (orig, at, absent) = tauri::async_runtime::block_on(async {
+    let (orig, at, absent) = block_on(async {
         (
             repo_original_file(cwd.clone(), "a.txt".into(), None).await.unwrap(),
             repo_file_at(cwd.clone(), "HEAD".into(), "a.txt".into(), None).await.unwrap(),
@@ -84,7 +98,7 @@ fn git_actions_in_a_subfolder_space_hit_the_listed_file() {
     }
     let cwd = sub.to_string_lossy().into_owned();
     let root = dir.to_string_lossy().into_owned();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert_eq!(repo_status(cwd.clone(), None).await.unwrap().root, root);
         assert_eq!(repo_status(root.clone(), None).await.unwrap().root, "");
         assert_eq!(repo_discover(cwd.clone(), None).await.unwrap()[0].path, root);
@@ -102,7 +116,7 @@ fn rename_refuses_to_replace_an_existing_file() {
     std::fs::write(dir.join("x"), "X").unwrap();
     std::fs::write(dir.join("y"), "Y").unwrap();
     let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert!(fs_mv(p("x"), p("y"), None).await.unwrap_err().contains("already exists"));
         fs_mv(p("x"), p("z"), None).await.unwrap();
     });
@@ -146,9 +160,9 @@ fn many_folders_are_listed_in_one_command() {
     let args: Vec<&str> = std::iter::once(ls_flags(false)).chain(paths.iter().map(String::as_str)).collect();
     let out = run_shell_at("/", None, LIST_DIRS_SCRIPT, &args).unwrap();
     assert_eq!(parse_list_dirs(&out, 3), want);
-    let local = tauri::async_runtime::block_on(list_dirs(paths.to_vec(), 0, None, None)).unwrap();
+    let local = block_on(list_dirs(paths.to_vec(), 0, None, None)).unwrap();
     assert_eq!(local, want);
-    let limited = tauri::async_runtime::block_on(list_dirs(paths.to_vec(), 1, None, None)).unwrap();
+    let limited = block_on(list_dirs(paths.to_vec(), 1, None, None)).unwrap();
     assert_eq!(limited, vec![None, None, Some(vec![])]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -200,7 +214,7 @@ fn repo_status_reports_missing_folder() {
     std::fs::create_dir_all(&dir).unwrap();
     let present = dir.to_string_lossy().into_owned();
     let gone = dir.join("gone").to_string_lossy().into_owned();
-    let (a, b) = tauri::async_runtime::block_on(async {
+    let (a, b) = block_on(async {
         (repo_status(present, None).await.unwrap(), repo_status(gone, None).await.unwrap())
     });
     std::fs::remove_dir_all(&dir).ok();
@@ -413,7 +427,7 @@ fn pty_generation_guard_protects_reopened_session() {
 fn file_crud_and_delete_protection() {
     let dir = make_temp_dir("files");
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         // Refuses root, home and empty. Only the check runs here, never the delete itself.
         let home = std::env::var("HOME").unwrap();
         for p in ["/", "///", "~", "~/", "", "relative", "/home/..", home.as_str()] {
@@ -495,7 +509,7 @@ printf '1\nTWO\n3\n4\n5\n6\nSEVEN\n8\n' > p.tex
         &[],
     )
     .expect("init");
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let no = repo_commit_lines(cwd.clone(), "p.tex".into(), 4, 5, "m".into(), false, None).await;
         assert!(no.unwrap_err().contains("No change on these lines"));
         assert!(repo_commit_lines(cwd.clone(), "../x".into(), 1, 2, "m".into(), false, None).await.is_err());
@@ -536,7 +550,7 @@ printf 'untracked\n' > 'temp file.txt'
     )
     .expect("init git repo");
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         // 1. repo_status must return unquoted filename for untracked file
         let st = repo_status(cwd.clone(), None).await.expect("repo_status");
         assert!(!st.is_jj);
@@ -595,7 +609,7 @@ printf 'x\n' > src/main.c
         &[],
     )
     .expect("setup");
-    let (top, sub) = tauri::async_runtime::block_on(async {
+    let (top, sub) = block_on(async {
         (
             repo_status(cwd.clone(), None).await.expect("repo_status"),
             repo_status(format!("{cwd}/src"), None).await.expect("repo_status in src"),
@@ -616,7 +630,7 @@ fn file_delete_refuses_dot_paths() {
     std::fs::create_dir_all(inner.join("sub")).unwrap();
     std::fs::write(inner.join("keep.txt"), "x").unwrap();
     let base = inner.to_string_lossy().into_owned();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         for p in [format!("{base}/."), format!("{base}/sub/..")] {
             assert!(fs_rm(p.clone(), Some(true), None).await.is_err(), "{p} was accepted");
         }
@@ -644,7 +658,7 @@ done
         &[],
     )
     .expect("setup");
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let outer = format!("{cwd}/outer");
         repo_status(outer.clone(), None).await.expect("repo_status");
         repo_discover(cwd.clone(), None).await.expect("repo_discover");
@@ -692,7 +706,7 @@ printf 'dirty\n' >> code/subrepo/main.rs
     )
     .expect("init nested repos");
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let repos = repo_discover(cwd.clone(), None).await.expect("repo_discover");
         let rels: Vec<&str> = repos.iter().map(|r| r.rel.as_str()).collect();
         assert!(rels.contains(&"."), "missing root repo: {rels:?}");
@@ -745,7 +759,7 @@ fn search_files_finds_all_tokens_beyond_index_cap() {
     std::fs::write(dir.join("code/cxl_frag/controller/sim/sim.py"), b"x").unwrap();
     std::fs::write(dir.join("code/cxl_frag/controller/main.py"), b"x").unwrap();
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let hits = search_files(root.clone(), "Controller/SIM".into(), None, Some(20))
             .await
             .expect("search_files");
@@ -789,7 +803,7 @@ fn pty_coalescer_batches_spinner_chunks_preserves_bytes_and_orders_exit() {
         run_pty_coalescer_loop(
             rx,
             || Duration::from_millis(25),
-            |id, _ch, buf| {
+            |id, buf| {
                 events_bg.lock().unwrap().push(format!("data:{id}:{}", buf.len()));
                 frames_bg.lock().unwrap().push((id, buf));
             },
@@ -806,7 +820,6 @@ fn pty_coalescer_batches_spinner_chunks_preserves_bytes_and_orders_exit() {
         expected.extend_from_slice(&chunk);
         tx.send(PtyEmitMsg::Data {
             id: "pane1".into(),
-            channel: None,
             bytes: chunk,
         })
         .unwrap();
@@ -854,7 +867,7 @@ fn file_upload_copies_files_and_dirs_and_rejects_invalid_paths() {
     std::fs::write(&file_a, b"hello upload").unwrap();
     std::fs::write(sub_dir.join("kernel.cu"), b"__global__ void k() {}").unwrap();
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         // Empty list rejected
         assert!(file_upload(vec![], dst_root.to_string_lossy().into_owned(), false, None)
             .await
@@ -1002,7 +1015,7 @@ git commit -q -m 'init'
     )
     .expect("init repo");
 
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let added = repo_worktree_add(
             cwd.clone(),
             "feat/test".into(),
@@ -1233,7 +1246,7 @@ fn latex_index_reads_the_whole_paper_from_a_subfolder() {
     std::fs::write(dir.join("paper/b.bib"), "@book{two,\n title={B}}\n").unwrap();
     let from = dir.join("paper/my sections").to_string_lossy().into_owned();
     let check = || {
-        let got = tauri::async_runtime::block_on(latex_index(from.clone(), None)).unwrap();
+        let got = block_on(latex_index(from.clone(), None)).unwrap();
         let mut labels: Vec<_> = got.labels.iter().map(|(l, f)| format!("{l} {f}")).collect();
         labels.sort();
         (labels, got.bib)
@@ -1260,7 +1273,7 @@ fn discard_and_stage_take_a_name_with_brackets_literally() {
     if !in_test_home("discard_and_stage_take_a_name_with_brackets_literally") { return }
     let (dir, cwd) = git_dir("literal", "echo a > '[id].t'; echo a > i.t; git add .; git commit -qm x; echo b > '[id].t'; echo b > i.t; echo n > '[xy].n'; echo n > x.n; echo n > '*.n'\n");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         for (f, new) in [("[id].t", false), ("[xy].n", true), ("*.n", true)] {
             repo_discard(cwd.clone(), vec![f.into()], new, false, None, None).await.unwrap();
         }
@@ -1280,7 +1293,7 @@ fn discard_and_stage_take_a_name_with_brackets_literally() {
 #[test]
 fn commit_lines_after_a_change_that_stays_out() {
     let (dir, cwd) = git_dir("lines2", "seq 12 > f; git add f; git commit -qm x; { echo A; echo B; echo C; seq 10; echo NEW; echo 11; echo 12; } > f\n");
-    tauri::async_runtime::block_on(repo_commit_lines(cwd.clone(), "f".into(), 14, 14, "m".into(), false, None)).unwrap();
+    block_on(repo_commit_lines(cwd.clone(), "f".into(), 14, 14, "m".into(), false, None)).unwrap();
     let got = run_shell_at(&cwd, None, "cd -- \"$1\" && git show HEAD:f | tr '\\n' ' '", &[]).unwrap();
     assert_eq!(got.trim(), "1 2 3 4 5 6 7 8 9 10 NEW 11 12");
     let _ = std::fs::remove_dir_all(&dir);
@@ -1292,7 +1305,7 @@ fn switch_and_pull_keep_an_ignored_file() {
     let (dir, cwd) = git_dir("ignored", "mkdir r && cd r && git init -q -b main && git config user.email t@s && git config user.name T && echo .env > .gitignore && git add . && git commit -qm x && git clone -q . ../c && git switch -qc other && echo theirs > .env && git add -f .env && git commit -qm env && git switch -q main && echo mine > .env && cd ../c && echo mine > .env && cd ../r && mv .env ../keep && git merge -q other && cd .. && git -C c fetch -q\n");
     let c = format!("{cwd}/c");
     let env = || std::fs::read_to_string(dir.join("c/.env")).unwrap();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert!(repo_sync(c.clone(), "pull".into(), None).await.is_err());
         assert_eq!(env(), "mine\n");
         run_shell_at(&c, None, "cd -- \"$1\" && git branch -q other origin/other", &[]).unwrap();
@@ -1308,7 +1321,7 @@ fn switch_and_pull_keep_an_ignored_file() {
 #[test]
 fn stage_all_refuses_merge_conflicts() {
     let (dir, cwd) = git_dir("conflict", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true\n");
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert!(repo_stage(cwd.clone(), None, true, None).await.unwrap_err().contains("merge conflicts"));
         repo_stage(cwd.clone(), Some("f".into()), true, None).await.unwrap(); // the user's own choice
         assert!(repo_commit_lines(cwd.clone(), "f".into(), 1, 9, "m".into(), false, None).await.is_err());
@@ -1322,7 +1335,7 @@ fn worktree_remove_names_ignored_files_and_loose_commits() {
     if !in_test_home("worktree_remove_names_ignored_files_and_loose_commits") { return }
     let (dir, cwd) = git_dir("wtlost", "echo res > .gitignore; git add .; git commit -qm x; git worktree add -q --detach w; cd w; echo 1 > res; git commit -q --allow-empty -m loose\n");
     let w = format!("{cwd}/w");
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let err = repo_worktree_remove(cwd.clone(), w.clone(), false, None, None).await.unwrap_err();
         assert!(err.contains("1 ignored") && err.contains("no branch"), "{err}");
         assert!(dir.join("w/res").exists());
@@ -1348,7 +1361,7 @@ fn upload_reports_existing_files_and_never_empties_the_source() {
     std::fs::hard_link(src.join("hard"), dst.join("hard")).unwrap();
     let up = |names: &[&str], overwrite: bool| {
         let paths = names.iter().map(|n| src.join(n).to_string_lossy().into_owned()).collect();
-        tauri::async_runtime::block_on(file_upload(paths, dst.to_string_lossy().into_owned(), overwrite, None))
+        block_on(file_upload(paths, dst.to_string_lossy().into_owned(), overwrite, None))
     };
     let first = up(&["a", "soft", "hard"], false).unwrap();
     assert_eq!((first.uploaded.len(), first.existing), (0, vec!["a".to_string()]));
@@ -1428,7 +1441,7 @@ fn fs_rm_moves_to_the_trash_and_only_deletes_when_told() {
     std::fs::write(dir.join("f"), "outer").unwrap();
     std::os::unix::fs::symlink(dir.join("real/sub"), dir.join("link")).unwrap();
     let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         fs_rm(p("link/../f"), None, None).await.unwrap(); // real/f, as the system reads it, not the outer f
         assert!(dir.join("f").exists() && !dir.join("real/f").exists());
         fs_rm(p("link/"), None, None).await.unwrap(); // the link, not its target
@@ -1495,7 +1508,7 @@ fn discard_can_be_undone() {
     let discard = |p: &[&str], new: bool| {
         repo_discard(format!("{cwd}/d"), p.iter().map(|x| x.to_string()).collect(), new, false, None, None) // from a subfolder
     };
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         discard(&["new/", "[n].t"], true).await.unwrap();
         assert_eq!(trashed(), ["[n].t", "new"]);
         assert_eq!(read("n.t"), "n\n");
@@ -1527,7 +1540,7 @@ fn discard_can_be_undone() {
 fn discard_as_new_leaves_a_conflicted_file() {
     if !in_test_home("discard_as_new_leaves_a_conflicted_file") { return }
     let (dir, cwd) = git_dir("conflict2", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true\n");
-    let res = tauri::async_runtime::block_on(repo_discard(cwd, vec!["f".into()], true, false, None, None));
+    let res = block_on(repo_discard(cwd, vec!["f".into()], true, false, None, None));
     assert!(res.unwrap_err().contains("not a new file") && dir.join("f").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1539,7 +1552,7 @@ fn worktree_remove_sees_new_files_and_keeps_them_in_the_trash() {
     let (dir, cwd) = git_dir("wtnew", "git commit -q --allow-empty -m x; git config status.showUntrackedFiles no; git worktree add -q -b b w; echo n > w/new.txt; git worktree lock w\n");
     let w = format!("{cwd}/w");
     let remove = |force: bool| repo_worktree_remove(cwd.clone(), w.clone(), force, None, None);
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert!(remove(true).await.unwrap_err().contains("locked"));
         assert!(dir.join("w/new.txt").exists());
         run_shell_at(&cwd, None, "cd -- \"$1\" && git worktree unlock w && mkdir other", &[]).unwrap();
@@ -1590,7 +1603,7 @@ fn discard_leaves_everything_that_was_not_named() {
     if !in_test_home("discard_leaves_everything_that_was_not_named") { return }
     let (dir, cwd) = git_dir("named", "for f in a b c m; do echo 1 > $f; done; git add .; git commit -qm x; git switch -qc o; echo o > m; git commit -qam o; git switch -q main; echo n > m; git commit -qam n; git merge -q o || true; echo solved > m; git add m; echo mine > b; git rm -q --cached b; git update-index --assume-unchanged c; echo hidden > c; echo 2 > a\n");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
-    tauri::async_runtime::block_on(repo_discard(cwd, vec!["a".into()], false, false, None, None)).unwrap();
+    block_on(repo_discard(cwd, vec!["a".into()], false, false, None, None)).unwrap();
     assert_eq!(["a", "b", "c", "m"].map(read), ["1\n", "mine\n", "hidden\n", "solved\n"]);
     assert!(dir.join(".git/MERGE_HEAD").exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -1599,7 +1612,7 @@ fn discard_leaves_everything_that_was_not_named() {
 #[test]
 fn a_merge_conflict_is_not_listed_as_a_new_file() {
     let (dir, cwd) = git_dir("conflict3", "echo a > f; git add f; git commit -qm x; git switch -qc o; echo o > f; git commit -qam o; git switch -q main; echo m > f; git commit -qam m; git merge -q o || true; echo n > n\n");
-    let files = tauri::async_runtime::block_on(repo_status(cwd, None)).unwrap().files;
+    let files = block_on(repo_status(cwd, None)).unwrap().files;
     let got: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.status.as_str(), f.staged)).collect();
     assert_eq!(got, [("f", "!", false), ("n", "U", false)]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1616,7 +1629,7 @@ fn jj_discard_restores_the_workspace_that_was_listed() {
     let (dir, cwd) = git_dir("jj", "echo 1 > a; echo 1 > old; git add .; git commit -qm x; jj config set --user user.name T; jj config set --user user.email t@s; jj git init --colocate 2>&1; jj workspace add ws -r main --no-colocate 2>&1 || jj workspace add ws -r main 2>&1; echo outer > a; cd ws; echo inner > a; echo inner > 'all()'; mv old new\n");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
     let ws = format!("{cwd}/ws");
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         let status = repo_status(ws.clone(), None).await.unwrap();
         assert!(status.is_jj);
         let renamed = status.files.iter().find(|f| f.status == "R").expect("a rename").path.clone();
@@ -1633,7 +1646,7 @@ fn worktree_remove_keeps_what_git_does_not_show() {
     if !in_test_home("worktree_remove_keeps_what_git_does_not_show") { return }
     let (dir, cwd) = git_dir("wthid", "echo 1 > a; git add .; git commit -qm x; git worktree add -q -b b w; cd w; mkdir sub; git update-index --skip-worktree a; echo edit > a; cd ..; git worktree add -q --detach l; cd l; git commit -q --allow-empty -m loose; echo 2 > a; git stash -q\n");
     let remove = |p: &str| repo_worktree_remove(cwd.clone(), format!("{cwd}/{p}"), false, None, None);
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         assert!(remove("w/sub").await.unwrap_err().contains("only a folder inside"));
         assert!(remove("l").await.unwrap_err().contains("no branch")); // the stash alone does not keep it
         remove("w").await.unwrap();
@@ -1670,7 +1683,7 @@ fn copies_keep_links_permissions_and_other_files() {
     // A read-only folder: copied with its permissions, and nothing hidden stays behind.
     chmod("src/p", 0o555);
     let to = dir.join("down").to_string_lossy().into_owned();
-    let got = tauri::async_runtime::block_on(file_download(dir.join("src/p").to_string_lossy().into_owned(), None, Some(to)));
+    let got = block_on(file_download(dir.join("src/p").to_string_lossy().into_owned(), None, Some(to)));
     assert_eq!((got.is_ok(), read("down/p/x").as_str(), mode("down/p")), (true, "new", 0o555), "{got:?}");
     assert_eq!(std::fs::read_dir(dir.join("down")).unwrap().count(), 1);
     // On a machine.
@@ -1740,7 +1753,7 @@ fn pwd_gives_the_folder_without_links() {
     let dir = std::fs::canonicalize(make_temp_dir("pwd")).unwrap();
     std::fs::create_dir(dir.join("a b")).unwrap();
     std::os::unix::fs::symlink("a b", dir.join("link")).unwrap();
-    let out = tauri::async_runtime::block_on(fs_pwd(dir.join("link").to_string_lossy().into(), None)).unwrap();
+    let out = block_on(fs_pwd(dir.join("link").to_string_lossy().into(), None)).unwrap();
     assert_eq!(PathBuf::from(&out), dir.join("a b"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1816,7 +1829,7 @@ fn unstage_commit_and_discard_never_drop_the_only_copy() {
     if !in_test_home("unstage_commit_and_discard_never_drop_the_only_copy") { return }
     let (dir, cwd) = git_dir("only", "echo 1 > a; echo 1 > c; git add .; git commit -qm x; git switch -qc other; echo o > c; echo o > theirs; git add .; git commit -qm o; git switch -q -; echo m > c; git commit -qam m; echo new > n; git add n; rm n\n");
     let sh = |s: &str| run_shell_at(&cwd, None, &format!("cd -- \"$1\" && {s}"), &[]).unwrap();
-    tauri::async_runtime::block_on(async {
+    block_on(async {
         for path in [Some("n".to_string()), None] {
             assert!(repo_stage(cwd.clone(), path, false, None).await.unwrap_err().contains("only copy"));
         }
@@ -1852,7 +1865,52 @@ fn docker_containers_are_read_and_only_plain_names_reach_docker() {
     for bad in ["", "-f", "a b", "a;b", "a\n", "--all"] {
         assert!(validate_container(bad).is_err(), "{bad:?}");
     }
-    let run = |a: &str, n: &str| tauri::async_runtime::block_on(docker_action(a.into(), n.into(), None)).unwrap_err();
+    let run = |a: &str, n: &str| block_on(docker_action(a.into(), n.into(), None)).unwrap_err();
     assert_eq!(run("rm", "web-1"), "unknown Docker action");
     assert_eq!(run("stop", "--all"), "invalid container name");
+}
+
+#[test]
+fn rpc_framing_and_dispatch_roundtrip() {
+    let mut wire = Vec::new();
+    let payload = rpc::encode_pty_payload("pane_42", b"\x1b[32mhello\x1b[0m");
+    rpc::write_rpc_frame(&mut wire, 7, rpc::OUT_PTY_DATA, &payload).unwrap();
+    let mut cursor = std::io::Cursor::new(wire);
+    let (id, kind, decoded) = rpc::read_rpc_frame(&mut cursor).unwrap();
+    assert_eq!((id, kind), (7, rpc::OUT_PTY_DATA));
+    let (pane_id, raw) = rpc::decode_pty_payload(&decoded).unwrap();
+    assert_eq!(pane_id, "pane_42");
+    assert_eq!(raw, b"\x1b[32mhello\x1b[0m");
+
+    let mut resize_buf = Vec::new();
+    resize_buf.extend_from_slice(&120u16.to_le_bytes());
+    resize_buf.extend_from_slice(&40u16.to_le_bytes());
+    resize_buf.extend_from_slice(b"pane_9");
+    assert_eq!(
+        rpc::decode_pty_resize_payload(&resize_buf),
+        Some((120, 40, "pane_9".to_string()))
+    );
+
+    let state = rpc::AppState {
+        events: EventSink::noop(),
+        pty: PtyManager(Arc::new(Mutex::new(HashMap::new()))),
+        hc: HcClient::new(),
+        watch: Arc::new(BinaryWatchState {
+            exe_path: PathBuf::from("/usr/bin/sash"),
+            backend_path: PathBuf::from("/usr/lib/sash/sash-backend"),
+            initial_sig: String::new(),
+        }),
+    };
+    block_on(async {
+        let home = rpc::dispatch("get_home", Value::Null, &state).await.unwrap();
+        assert!(home.as_str().is_some_and(|s| !s.is_empty()));
+        let exe = rpc::dispatch("sash_exe_path", Value::Null, &state).await.unwrap();
+        assert_eq!(exe.as_str(), Some("/usr/bin/sash"));
+        let cmd = rpc::dispatch("hc_install_command", Value::Null, &state).await.unwrap();
+        assert_eq!(cmd.as_str(), Some(HC_INSTALL_CMD));
+        let stats = rpc::dispatch("sash_perf_stats", Value::Null, &state).await.unwrap();
+        assert_eq!(stats.get("active_ptys").and_then(Value::as_u64), Some(0));
+        let err = rpc::dispatch("does_not_exist", Value::Null, &state).await.unwrap_err();
+        assert!(err.contains("unknown command"));
+    });
 }

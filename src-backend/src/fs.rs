@@ -77,14 +77,98 @@ pub(crate) fn rm_by_command(path: &str, delete_forever: bool, machine: Option<&s
     Ok(trash.replacen('.', "~", 1))
 }
 
-/// The trash of the desktop. A rename, so the item moves whole or stays.
+#[cfg(target_os = "linux")]
+fn trash_percent_encode(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn trash_deletion_date() -> String {
+    // SAFETY: localtime_r initializes `tm` from the current epoch time.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        )
+    }
+}
+
+/// The trash of the desktop (FreeDesktop.org Trash spec). A rename, so the item moves whole or stays.
 #[cfg(target_os = "linux")]
 fn trash_local(item: &Checked) -> Result<(), String> {
-    use gtk::prelude::FileExt;
     // A test must never fill the user's own trash: see `in_test_home`.
     #[cfg(test)]
     assert!(in_temp(Path::new(&get_home())) && std::env::var("XDG_DATA_HOME").unwrap().starts_with(&get_home()), "this test needs in_test_home");
-    gtk::gio::File::for_path(item.path()).trash(None::<&gtk::gio::Cancellable>).map_err(|e| format!("{NO_TRASH}: {}", e.message()))
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(get_home()).join(".local/share"));
+    let trash = data_home.join("Trash");
+    let files = trash.join("files");
+    let info = trash.join("info");
+    std::fs::create_dir_all(&files).map_err(|e| format!("{NO_TRASH}: {e}"))?;
+    std::fs::create_dir_all(&info).map_err(|e| format!("{NO_TRASH}: {e}"))?;
+
+    let base = item
+        .path()
+        .file_name()
+        .ok_or_else(|| format!("{NO_TRASH}: missing file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let info_body = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        trash_percent_encode(item.path()),
+        trash_deletion_date()
+    );
+
+    for n in 1u64..100_000 {
+        let candidate = if n == 1 { base.clone() } else { format!("{base}.{n}") };
+        let info_path = info.join(format!("{candidate}.trashinfo"));
+        let files_path = files.join(&candidate);
+        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&info_path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{NO_TRASH}: {e}")),
+        };
+        if std::fs::symlink_metadata(&files_path).is_ok() {
+            let _ = std::fs::remove_file(&info_path);
+            continue;
+        }
+        if let Err(e) = f.write_all(info_body.as_bytes()).and_then(|_| f.flush()) {
+            let _ = std::fs::remove_file(&info_path);
+            return Err(format!("{NO_TRASH}: {e}"));
+        }
+        drop(f);
+        match mv(item.path(), &files_path, false) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&info_path);
+                continue;
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&info_path);
+                return Err(format!("{NO_TRASH}: {e}"));
+            }
+        }
+    }
+    Err(format!("{NO_TRASH}: too many trashed items named {base}"))
 }
 
 /// Deletes for good.
@@ -125,7 +209,6 @@ pub(crate) fn rm(paths: &[String], delete_forever: bool, machine: Option<&str>) 
     Ok(place)
 }
 
-#[tauri::command]
 pub(crate) async fn fs_rm(path: String, delete_forever: Option<bool>, machine: Option<String>) -> Result<String, String> {
     blocking(move || rm(&[path], delete_forever.unwrap_or(false), machine.as_deref())).await
 }
@@ -160,7 +243,6 @@ pub(crate) fn mv(src: &Path, dst: &Path, overwrite: bool) -> std::io::Result<()>
     std::fs::rename(src, dst)
 }
 
-#[tauri::command]
 pub(crate) async fn fs_mv(from: String, to: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || {
         if machine.as_deref().filter(|s| !s.is_empty()).is_none() {
@@ -386,7 +468,6 @@ pub(crate) fn unique_download_path(dir: &std::path::Path, raw_name: &str) -> Res
 
 // ---- write ----
 
-#[tauri::command]
 pub(crate) async fn fs_write(
     path: String,
     content: String,
@@ -400,7 +481,7 @@ pub(crate) async fn fs_write(
                     return client
                         .rpc(
                             &hc,
-                            GLOBAL_APP_HANDLE.get(),
+                            GLOBAL_EVENTS.get(),
                             "file.write",
                             serde_json::json!({
                                 "path": path,
@@ -488,19 +569,16 @@ pub(crate) fn atomic_write_file(path: &PathBuf, content: &[u8]) -> Result<(), St
 
 // ---- mkdir, touch, mktemp ----
 
-#[tauri::command]
 pub(crate) async fn fs_mkdir(path: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || run_at(&["mkdir", "-p", "--", &from_home(&path)], None, machine.as_deref()).map(|_| ())).await
 }
 
 /// The full path of a folder, without "~" and links. A terminal cannot start in "~/x".
-#[tauri::command]
 pub(crate) async fn fs_pwd(path: String, machine: Option<String>) -> Result<String, String> {
     blocking(move || run_in(&path, &["pwd", "-P"], None, machine.as_deref()).map(|out| out.trim_end_matches('\n').to_string())).await
 }
 
 /// Makes an empty file. A file that is there keeps its text.
-#[tauri::command]
 pub(crate) async fn fs_touch(path: String, machine: Option<String>) -> Result<(), String> {
     blocking(move || {
         let (p, on) = (from_home(&path), machine.as_deref());
@@ -521,7 +599,6 @@ pub(crate) fn create_temp_dir(machine: Option<&str>) -> Result<String, String> {
     Ok(path.to_string())
 }
 
-#[tauri::command]
 pub(crate) async fn fs_mktemp(machine: Option<String>) -> Result<String, String> {
     blocking(move || create_temp_dir(machine.as_deref())).await
 }

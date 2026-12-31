@@ -55,12 +55,8 @@ const invokeMock = vi.fn((cmd: string, args?: Record<string, unknown>) => {
   return Promise.resolve({});
 });
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
-}));
+import { installMockBridge } from "./mock_bridge";
+installMockBridge({ invoke: (cmd, args) => invokeMock(cmd, args) });
 
 import { settings } from "../settings";
 import { store } from "../store";

@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLeakTracker } from "./leak_tracker";
+import { installMockBridge } from "./mock_bridge";
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async () => ({ fetched_at_ms: Date.now(), providers: [] })),
-  Channel: class {},
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
-}));
+const invokeMock = vi.fn(async () => ({ fetched_at_ms: Date.now(), providers: [] }) as unknown);
+installMockBridge({ invoke: () => invokeMock() });
 
 import type { SubscriptionProvider } from "../api";
 import { computeQuotaInsights, createQuotaWidget, formatResetShort } from "../extensions/builtins/quota_widget";
@@ -163,8 +159,7 @@ describe("Subscription quota insights & widget", () => {
 
   it("shows the 5-hour and the weekly value in each row", async () => {
     vi.useFakeTimers();
-    const { invoke } = await import("@tauri-apps/api/core");
-    vi.mocked(invoke).mockResolvedValueOnce({
+    invokeMock.mockResolvedValueOnce({
       fetched_at_ms: Date.now(),
       providers: [
         {
@@ -198,14 +193,13 @@ describe("Subscription quota insights & widget", () => {
 
   it("keeps the Claude row when its request fails, with the last numbers if there are any", async () => {
     vi.useFakeTimers();
-    const { invoke } = await import("@tauri-apps/api/core");
     const claude = (status: string, buckets: unknown[], detail?: string) => ({
       fetched_at_ms: Date.now(),
       providers: [{ id: "claude", name: "Claude", plan: "Max 20x", status, detail, buckets }],
     });
     const failed = claude("unavailable", [], "HTTP 429");
     const good = claude("ok", [{ id: "w", group: "Claude Max 20x", window: "weekly", remaining_pct: 63 }]);
-    vi.mocked(invoke).mockResolvedValueOnce(failed).mockResolvedValueOnce(good).mockResolvedValueOnce(failed);
+    invokeMock.mockResolvedValueOnce(failed).mockResolvedValueOnce(good).mockResolvedValueOnce(failed);
     const w = createQuotaWidget();
     const row = () => w.el.querySelector(".quota-row")!.textContent!.replace(/\s+/g, " ").trim();
     await vi.advanceTimersByTimeAsync(900);

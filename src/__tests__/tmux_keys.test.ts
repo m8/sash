@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 
 let conf: string | null = null;
 let answer: (name: string) => void = () => {};
 let fail: (why: string) => void = () => {};
 const asked: string[] = [];
 const written: string[] = [];
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, string>) => {
+installMockBridge({
+  invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    const a = (args ?? {}) as Record<string, string>;
     if (cmd === "tmux_conf") return conf;
-    if (cmd === "pty_write") written.push(`${args.id}:${atob(args.data ?? args.dataB64 ?? args.b64 ?? "")}`);
+    if (cmd === "pty_write") written.push(`${a.id}:${atob(a.data ?? a.dataB64 ?? a.b64 ?? "")}`);
     if (cmd === "hc_foreground") {
-      asked.push(args.address);
+      asked.push(a.address);
       return new Promise((ok, no) => {
         answer = ok;
         fail = no;
@@ -18,9 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     }
     return null;
   }),
-  Channel: class {},
-}));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+});
 
 import { settings } from "../settings";
 import { store } from "../store";

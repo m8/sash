@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), Channel: class {} }));
+import { installMockBridge } from "./mock_bridge";
+installMockBridge({ invoke: async () => (null) });
 import { fileTypeIcon, setiIconOf } from "../ui/icons";
 import { SETI_GLYPHS } from "../ui/file_icons_seti";
 import { withDefaults } from "../settings";

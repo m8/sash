@@ -17,7 +17,7 @@ declare const __SASH_BUILD__: BuildInfo | undefined;
 export const BUILD: BuildInfo =
   typeof __SASH_BUILD__ === "undefined" ? { version: "0.0.0", commit: "", changed: false, time: "" } : __SASH_BUILD__!;
 
-/** The CSP in tauri.conf.json allows exactly this address. */
+/** The CSP in electron/csp.ts allows exactly this address. */
 const LATEST_URL = "https://api.github.com/repos/m8/sash/releases/latest";
 const DEB_URL = "https://github.com/m8/sash/releases/latest/download/sash_amd64.deb";
 const APPIMAGE_URL = "https://github.com/m8/sash/releases/latest/download/sash_x86_64.AppImage";
@@ -95,7 +95,7 @@ export async function dailyUpdateCheck(tell: (version: string) => void): Promise
 
 /** The command that updates this copy: a source checkout pulls and builds, a package is installed again. */
 export function updateCommand(exe: string): string {
-  const src = /^(\/.+)\/src-tauri\/target\/release\/sash$/.exec(exe)?.[1];
+  const src = /^(\/.+)\/src-(?:backend|tauri)\/target\/release\/sash(?:-backend)?$/.exec(exe)?.[1];
   if (src) return `cd '${src.replace(/'/g, `'\\''`)}' && git pull && ./install.sh`;
   if (/\.AppImage$/i.test(exe)) {
     // Beside the old file first: a download that stops halfway must not leave a broken Sash.

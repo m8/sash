@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 
 const { invoke, hooks } = vi.hoisted(() => ({
   invoke: vi.fn(async (_cmd: string, _args?: unknown) => ({})),
   hooks: {} as { osc: (data: string) => boolean; data: (data: string) => void },
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke, Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+installMockBridge({ invoke: (cmd, args) => invoke(cmd, args) });
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;

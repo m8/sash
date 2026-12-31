@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 import type { HcMachine, HcTerminal } from "../api";
 import { backgroundAgents, isHelpersPane, registerHelpersPane } from "../panes/helpers";
 import { createTabBar, tabsOf } from "../panes/pane_tabs";

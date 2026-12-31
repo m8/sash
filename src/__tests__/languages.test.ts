@@ -6,12 +6,6 @@ const registerSpy = vi.fn();
 const setConfigSpy = vi.fn((..._args: unknown[]) => ({ dispose: disposeConfigSpy }));
 const setTokensSpy = vi.fn((..._args: unknown[]) => ({ dispose: disposeTokensSpy }));
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async () => ({})),
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
-}));
 vi.mock("monaco-editor", () => ({
   languages: {
     register: (...args: unknown[]) => registerSpy(...args),

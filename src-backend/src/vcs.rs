@@ -64,7 +64,6 @@ pub(crate) fn unquote_git_path(s: &str) -> String {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn repo_status(cwd: String, machine: Option<String>) -> Result<RepoStatus, String> {
     blocking(move || {
         let script = r#"
@@ -191,7 +190,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_original_file(
     cwd: String,
     rel_path: String,
@@ -211,7 +209,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_file_at(
     cwd: String,
     rev: String,
@@ -233,7 +230,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_stage(
     cwd: String,
     path: Option<String>,
@@ -292,7 +288,6 @@ pub(crate) fn jj_names(path: &str) -> Vec<String> {
 
 /// Discards changes so that they can come back: edits go to `git stash`, new files (`untracked`) to the
 /// trash. `jj` is what the list came from; jj has its own undo.
-#[tauri::command]
 pub(crate) async fn repo_discard(
     cwd: String,
     paths: Vec<String>,
@@ -366,7 +361,6 @@ pub(crate) async fn repo_discard(
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_commit(
     cwd: String,
     message: String,
@@ -402,7 +396,6 @@ fi"#;
 
 /// Commits only the changes of one file that touch the lines `from`..`to` of its saved text, and
 /// pushes when asked. Everything else in the working copy stays uncommitted.
-#[tauri::command]
 pub(crate) async fn repo_commit_lines(
     cwd: String,
     name: String,
@@ -466,7 +459,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_sync(
     cwd: String,
     action: String,
@@ -506,7 +498,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_log(
     cwd: String,
     limit: u32,
@@ -542,7 +533,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_commit_files(
     cwd: String,
     rev: String,
@@ -608,7 +598,6 @@ pub(crate) fn parse_branch_refs(out: &str) -> Vec<RepoBranch> {
     branches
 }
 
-#[tauri::command]
 pub(crate) async fn repo_branches(cwd: String, machine: Option<String>) -> Result<Vec<RepoBranch>, String> {
     blocking(move || {
         let script = r#"
@@ -620,7 +609,6 @@ git for-each-ref --sort=-committerdate --format='%(HEAD)%09%(refname)' refs/head
 }
 
 /// Changes the branch with `git switch`, which refuses when it would overwrite uncommitted work or an ignored file.
-#[tauri::command]
 pub(crate) async fn repo_switch(
     cwd: String,
     branch: String,
@@ -652,7 +640,6 @@ pub(crate) struct DiscoveredRepo {
     pub(crate) is_jj: bool,
 }
 
-#[tauri::command]
 pub(crate) async fn repo_discover(
     cwd: String,
     machine: Option<String>,
@@ -776,7 +763,6 @@ pub(crate) fn derive_repo_name_from_common(common: &str) -> (String, String) {
     (main_path, repo_name)
 }
 
-#[tauri::command]
 pub(crate) async fn repo_worktrees(
     cwd: String,
     machine: Option<String>,
@@ -879,7 +865,6 @@ pub(crate) fn slugify_branch(branch: &str) -> String {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn repo_worktree_add(
     cwd: String,
     branch: String,
@@ -935,7 +920,6 @@ fi
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn repo_worktree_remove(
     cwd: String,
     worktree_path: String,

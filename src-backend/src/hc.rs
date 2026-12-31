@@ -14,30 +14,29 @@ pub(crate) fn find_hc() -> String {
 
 /// One request to hc over the open connection.
 pub(crate) async fn hc_rpc(
-    app: AppHandle,
+    events: EventSink,
     client: &HcClient,
     method: impl Into<String>,
     params: Value,
     secs: u64,
 ) -> Result<Value, String> {
     let (client, method) = (client.clone(), method.into());
-    blocking(move || client.rpc(&find_hc(), Some(&app), &method, params, Duration::from_secs(secs))).await
+    blocking(move || client.rpc(&find_hc(), Some(&events), &method, params, Duration::from_secs(secs))).await
 }
 
 /// Asks hc to connect to a machine. The result shows in the machine list, so errors are not reported here.
-pub(crate) fn dial_machine(client: &HcClient, app: &AppHandle, machine: &str) {
+pub(crate) fn dial_machine(client: &HcClient, events: &EventSink, machine: &str) {
     let params = serde_json::json!({ "machine": machine });
-    let _ = client.rpc(&find_hc(), Some(app), "machine.connect", params, Duration::from_secs(20));
+    let _ = client.rpc(&find_hc(), Some(events), "machine.connect", params, Duration::from_secs(20));
 }
 
-#[tauri::command]
-pub(crate) async fn hc_ls(app: AppHandle, hc_client: State<'_, HcClient>) -> Result<Value, String> {
-    let client = hc_client.inner().clone();
+pub(crate) async fn hc_ls(events: EventSink, hc_client: &HcClient) -> Result<Value, String> {
+    let client = hc_client.clone();
     blocking(move || {
         let hc = find_hc();
         if let Ok(val) = client.rpc(
             &hc,
-            Some(&app),
+            Some(&events),
             "terminal.list",
             serde_json::json!({}),
             Duration::from_secs(8),
@@ -49,14 +48,13 @@ pub(crate) async fn hc_ls(app: AppHandle, hc_client: State<'_, HcClient>) -> Res
     }).await
 }
 
-#[tauri::command]
-pub(crate) async fn hc_machines(app: AppHandle, hc_client: State<'_, HcClient>) -> Result<Value, String> {
-    let client = hc_client.inner().clone();
+pub(crate) async fn hc_machines(events: EventSink, hc_client: &HcClient) -> Result<Value, String> {
+    let client = hc_client.clone();
     blocking(move || {
         let hc = find_hc();
         if let Ok(val) = client.rpc(
             &hc,
-            Some(&app),
+            Some(&events),
             "machine.list",
             serde_json::json!({}),
             Duration::from_secs(8),
@@ -68,7 +66,6 @@ pub(crate) async fn hc_machines(app: AppHandle, hc_client: State<'_, HcClient>) 
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_new_terminal(
     machine: Option<String>,
     cwd: Option<String>,
@@ -101,73 +98,68 @@ pub(crate) async fn hc_terminal_action(
     action: &'static str,
     secs: u64,
     address: String,
-    app: AppHandle,
+    events: EventSink,
     client: &HcClient,
 ) -> Result<(), String> {
     validate_non_flag(&address, "terminal address")?;
     let params = serde_json::json!({ "terminal": address });
-    if hc_rpc(app, client, format!("terminal.{action}"), params, secs).await.is_ok() {
+    if hc_rpc(events, client, format!("terminal.{action}"), params, secs).await.is_ok() {
         return Ok(());
     }
     blocking(move || run_cmd(&find_hc(), &[action.into(), "--".into(), address]).map(|_| ())).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_kill(
     address: String,
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    hc_client: &HcClient,
 ) -> Result<(), String> {
-    hc_terminal_action("kill", 10, address, app, &hc_client).await
+    hc_terminal_action("kill", 10, address, events, hc_client).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_interrupt(
     address: String,
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    hc_client: &HcClient,
 ) -> Result<(), String> {
-    hc_terminal_action("interrupt", 8, address, app, &hc_client).await
+    hc_terminal_action("interrupt", 8, address, events, hc_client).await
 }
 
-fn terminal_get(app: &AppHandle, client: &HcClient, address: String) -> Result<Value, String> {
+fn terminal_get(events: &EventSink, client: &HcClient, address: String) -> Result<Value, String> {
     validate_non_flag(&address, "terminal address")?;
     let hc = find_hc();
     let params = serde_json::json!({ "terminal": address });
-    if let Ok(v) = client.rpc(&hc, Some(app), "terminal.get", params, Duration::from_secs(5)) {
+    if let Ok(v) = client.rpc(&hc, Some(events), "terminal.get", params, Duration::from_secs(5)) {
         return Ok(v);
     }
     let out = run_cmd(&hc, &["get".into(), "--json".into(), "--".into(), address])?;
     serde_json::from_str(&out).map_err(|e| format!("invalid hc get json: {e}"))
 }
 
-#[tauri::command]
-pub(crate) async fn hc_live_cwd(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
-    let client = hc_client.inner().clone();
+pub(crate) async fn hc_live_cwd(address: String, events: EventSink, hc_client: &HcClient) -> Result<String, String> {
+    let client = hc_client.clone();
     blocking(move || {
-        let val = terminal_get(&app, &client, address)?;
+        let val = terminal_get(&events, &client, address)?;
         let cwd = val.pointer("/foreground/cwd").or_else(|| val.get("cwd"));
         Ok(cwd.and_then(Value::as_str).unwrap_or("").to_string())
     }).await
 }
 
 /// The program that runs in front in a terminal now, such as "zsh" or "make".
-#[tauri::command]
-pub(crate) async fn hc_foreground(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
-    let client = hc_client.inner().clone();
+pub(crate) async fn hc_foreground(address: String, events: EventSink, hc_client: &HcClient) -> Result<String, String> {
+    let client = hc_client.clone();
     blocking(move || {
-        let val = terminal_get(&app, &client, address)?;
+        let val = terminal_get(&events, &client, address)?;
         Ok(val.pointer("/foreground/name").and_then(Value::as_str).unwrap_or("").to_string())
     }).await
 }
 
 /// What would end with this terminal: the program in front, or one that its shell started in the background or
 /// stopped. "" for an idle shell. An error when that is not known.
-#[tauri::command]
-pub(crate) async fn hc_busy(address: String, app: AppHandle, hc_client: State<'_, HcClient>) -> Result<String, String> {
-    let client = hc_client.inner().clone();
+pub(crate) async fn hc_busy(address: String, events: EventSink, hc_client: &HcClient) -> Result<String, String> {
+    let client = hc_client.clone();
     blocking(move || {
-        let val = terminal_get(&app, &client, address.clone())?;
+        let val = terminal_get(&events, &client, address.clone())?;
         if val.get("state").and_then(Value::as_str) != Some("live") {
             return Ok(String::new());
         }
@@ -209,7 +201,6 @@ pub(crate) struct HcInfo {
     pub(crate) config_toml: String,
 }
 
-#[tauri::command]
 pub(crate) async fn hc_info() -> Result<HcInfo, String> {
     blocking(|| {
         let hc_bin = find_hc();
@@ -242,12 +233,11 @@ pub(crate) async fn hc_info() -> Result<HcInfo, String> {
     }).await
 }
 
-#[tauri::command]
-pub(crate) async fn hc_server_action(action: String, hc_client: State<'_, HcClient>) -> Result<String, String> {
+pub(crate) async fn hc_server_action(action: String, hc_client: &HcClient) -> Result<String, String> {
     if !matches!(action.as_str(), "start" | "stop" | "restart") {
         return Err(format!("invalid server action: {action}"));
     }
-    let client = hc_client.inner().clone();
+    let client = hc_client.clone();
     blocking(move || {
         if action != "start" {
             client.reset();
@@ -257,7 +247,6 @@ pub(crate) async fn hc_server_action(action: String, hc_client: State<'_, HcClie
 }
 
 /// Whether hc can be run. Without it Sash cannot start a terminal, so the first screen offers to install it.
-#[tauri::command]
 pub(crate) async fn hc_installed() -> Result<bool, String> {
     blocking(|| Ok(run_cmd(&find_hc(), &["--version".into()]).is_ok())).await
 }
@@ -265,30 +254,26 @@ pub(crate) async fn hc_installed() -> Result<bool, String> {
 /// Herdr's own installer: it puts hc into ~/.local/bin and checks the download's sha256.
 pub(crate) const HC_INSTALL_CMD: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
 
-#[tauri::command]
 pub(crate) fn hc_install_command() -> &'static str {
     HC_INSTALL_CMD
 }
 
-#[tauri::command]
 pub(crate) async fn hc_install() -> Result<String, String> {
     blocking(|| run_cmd("sh", &["-c".into(), HC_INSTALL_CMD.into()])).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_update_cli() -> Result<String, String> {
     blocking(|| run_cmd(&find_hc(), &["update".into()])).await
 }
 
-#[tauri::command]
 pub(crate) async fn hc_terminal_keep(
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    hc_client: &HcClient,
     address: String,
     keep: bool,
 ) -> Result<Value, String> {
     validate_non_flag(&address, "terminal address")?;
-    hc_rpc(app, &hc_client, "terminal.keep", serde_json::json!({ "terminal": address, "keep": keep }), 8).await
+    hc_rpc(events, hc_client, "terminal.keep", serde_json::json!({ "terminal": address, "keep": keep }), 8).await
 }
 
 #[derive(Clone, Serialize)]
@@ -303,13 +288,12 @@ pub(crate) struct KnownAgent {
 pub(crate) static KNOWN_AGENTS_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<KnownAgent>)>>> =
     OnceLock::new();
 
-#[tauri::command]
 pub(crate) async fn known_agents(
-    app: AppHandle,
-    hc_client: State<'_, HcClient>,
+    events: EventSink,
+    hc_client: &HcClient,
     machine: Option<String>,
 ) -> Result<Vec<KnownAgent>, String> {
-    let client = hc_client.inner().clone();
+    let client = hc_client.clone();
     blocking(move || {
         let m_opt = machine
             .as_deref()
@@ -380,7 +364,7 @@ pub(crate) async fn known_agents(
         let mut out = base_agents.unwrap_or_default();
         if let Ok(tpl_val) = client.rpc(
             &find_hc(),
-            Some(&app),
+            Some(&events),
             "templates.list",
             serde_json::json!({}),
             Duration::from_secs(5),

@@ -9,7 +9,6 @@ pub(crate) struct SearchHit {
     pub(crate) text: String,
 }
 
-#[tauri::command]
 pub(crate) async fn find_files(
     cwd: String,
     machine: Option<String>,
@@ -68,7 +67,6 @@ export PATH="$HOME/.local/bin:$PATH"
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn search_files(
     cwd: String,
     query: String,
@@ -126,7 +124,6 @@ list | awk -v lim="$lim" 'BEGIN { n = split(tolower(ENVIRON["Q"]), t, " ") }
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn frequent_dirs(machine: Option<String>) -> Result<Vec<String>, String> {
     blocking(move || {
         let script = r#"
@@ -153,7 +150,6 @@ export PATH="$HOME/.local/bin:$PATH"
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn search_text(
     cwd: String,
     query: String,
@@ -198,7 +194,6 @@ pub(crate) struct LatexIndex {
 }
 
 /// What `\cite` and `\ref` can name in the paper that the folder `dir` belongs to, in one command.
-#[tauri::command]
 pub(crate) async fn latex_index(dir: String, machine: Option<String>) -> Result<LatexIndex, String> {
     blocking(move || {
         // The paper: the git repository, else the highest folder above that still has LaTeX files.

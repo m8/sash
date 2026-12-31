@@ -1,27 +1,28 @@
 # AGENTS.md — Sash
 
-Sash is Herdr with the parts of VS Code that are used every day: files, editor, diff, source control. It is a Tauri v2 app (Linux, WebKitGTK) with a plain TypeScript frontend. Terminals, remote machines and agent state come from herdr-core (`hc`).
+Sash is Herdr with the parts of VS Code that are used every day: files, editor, diff, source control. It is an Electron app (Chromium/V8 renderer, plain TypeScript frontend) backed by a headless native Rust sidecar (`sash-backend`). Terminals, remote machines and agent state come from herdr-core (`hc`).
 
-Simplicity is the main feature. Keep one binary of about 9 MB and a small core. Optional parts are extensions in `src/extensions/builtins/`. Do not turn Sash into a VS Code clone.
+Simplicity is the main feature. Keep the core small and fast. Optional parts are extensions in `src/extensions/builtins/`. Do not turn Sash into a VS Code clone.
 
 ## Where things are
 
-- `src/main.ts` app shell and pane mounting; `src/store.ts` all state; `src/api.ts` one wrapper per Tauri command; `src/settings.ts` settings.
+- `src/main.ts` app shell and pane mounting; `src/store.ts` all state; `src/api.ts` one wrapper per backend command; `src/sash_bridge.ts` typed `window.sash` preload bridge; `src/settings.ts` settings.
 - `src/panes/` terminal, editor and diff (Monaco, lazy), tab group, image, `helpers` (the agents that an agent started), `pane_tabs` (the one row of tabs of each pane: files, terminals, started agents); `src/ui/` sidebar, explorer, Ctrl+P, settings, shortcuts.
 - `src/extensions/sdk.ts` extension API; `builtins/` pdf, vim, quota, memory, tailscale, docker, quiet.
-- `src-tauri/src/`: `lib.rs` starts the app and lists every command; one file per topic: `shell` (running programs, argv checks), `fs` (`fs_rm`, `fs_mv`, `fs_write` and the rest that changes files), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (a Space that can change one folder, bubblewrap), `docker`, `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
+- `electron/`: thin native Electron shell — `main.ts` (frameless `BrowserWindow`, `sash://app/` protocol + CSP, OS clipboard, native file picker, window controls, IPC bridge), `preload.ts` (`contextBridge` exposing `window.sash`), `backend.ts` (framed binary stdio client to `sash-backend`), `csp.ts` (shared CSP).
+- `src-backend/src/`: headless Rust sidecar binary (`sash-backend`) — `lib.rs` startup, `rpc.rs` framed binary stdio RPC + PTY dispatcher, one file per topic: `shell` (running programs, argv checks), `fs` (`fs_rm`, `fs_mv`, `fs_write` and the rest that changes files), `guard` (Verus-verified delete guard), `pty`, `hc`, `files`, `vcs`, `search`, `clipboard`, `machines`, `sandbox` (a Space that can change one folder, bubblewrap), `docker`, `config`, `herdr`, `app`; `hc_client.rs` the persistent `hc connect` connection; Rust tests in `tests.rs`.
 
 Data flow: UI event → `store` mutation → `renderAll()`. Mounted terminals and editors are cached and moved, never rebuilt. A place in the layout (`LayoutLeaf`) holds one pane or several as tabs; `paneId` is the one in front.
 
 ## Workflow
 
 ```bash
-npx tsc --noEmit && npm run test:all && npm run tauri build
+npm run typecheck && npm run test:all && npm run build
 ```
 
 - Run all three before you finish. Add a regression test for every bug fix.
-- Build only with `npm run tauri build`; bare `cargo build` gives a blank window.
-- Commit each tested change on its own to `main`. Push only after the owner says yes to that push.
+- `npm run dev` runs Vite + Electron against `sash-backend`; `npm run package` builds `.deb` and `.AppImage`.
+- Commit each tested change on its own. Push only after the owner says yes to that push.
 
 ## Rules
 
@@ -37,27 +38,27 @@ npx tsc --noEmit && npm run test:all && npm run tauri build
 
 ## Security
 
+- Renderer runs with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and strict `PROD_CSP` (`electron/csp.ts`). Never expose Node `fs` or `child_process` to the renderer.
 - User data goes to `sh -c` only as positional `"$1"`, `"$2"`, never in the script text.
-- Writing, moving and deleting go through `fs.rs`; a test checks it. `fs_rm` moves to the trash; `delete_forever` only after its own question.
-- Every delete needs a `Checked` path from `guard.rs`, which Verus proves. After a change there, run `scripts/verus.sh`.
+- Writing, moving and deleting go through `src-backend/src/fs.rs`; a test checks it. `fs_rm` moves to the trash; `delete_forever` only after its own question.
+- Every delete needs a `Checked` path from `src-backend/src/guard.rs`, which Verus proves. After a change there, run `scripts/verus.sh`.
 - Prefer plain programs (`run_at`, `git`) to shell scripts.
 - Validate argv with `validate_non_flag`, `validate_rev`, `validate_repo_rel_path`.
 - Escape data with `escapeHtml` before `innerHTML`.
 - Automatic git calls use `-c core.fsmonitor=false`: a folder's git settings must not run code.
-- A new command: Rust function in `blocking(...)` in its topic file, entry in `generate_handler!` in `lib.rs`, wrapper in `api.ts`, Rust test.
+- A new command: Rust function in `blocking(...)` in its topic file, dispatch arm in `src-backend/src/rpc.rs`, wrapper in `src/api.ts`, Rust test.
 
 ## Pitfalls that cost time before
 
 - Keep `@xterm/addon-webgl` at 0.18 while xterm is 5.5.
-- WebKitGTK shows a stale WebGL frame after a resize; `terminal.ts` redraws three times (`redrawAfterResize`).
+- `@xterm/xterm` 5.5.0 leaks OSC 8 hyperlink `Marker`s on alt-screen `CSI H`/`CSI K` repaints; `installOsc8MarkerGuard` in `src/panes/terminal.ts` prunes dead markers and caps active links.
 - Mount xterm in the unpadded `.term-mount`, and keep `.term-host` and `.term-mount` absolutely positioned; otherwise fit is off by a row or the terminal is blank.
 - Moving a terminal in the DOM resets its scroll; `terminal.ts` snaps back unless the user scrolled.
 - A width change makes agent TUIs redraw everything; do not resize terminals without need.
-- WebKitGTK drops the picture and the scroll place of an element that moves in the page: use `willReadFrequently` for a canvas, and `ui/scroll_place.ts`.
 - `monaco-vim` must share Monaco through the aliases in `vite.config.ts`.
 - Do not import Monaco `languages/features/*` or workers; new grammars go to `panes/language_grammars.ts`.
 - A closed dialog or a rebuilt list leaves the keyboard nowhere: use `keepFocus` in `ui/focus.ts` (`openModal` does).
 - An agent changes files at any time: read the state again right before an action that depends on it, such as a commit.
-- `scrollIntoView` and `focus` need `preventScroll`, or WebKitGTK cuts off the title bar.
-- Tauri drag-drop exists only inside Tauri; guard it with `"__TAURI_INTERNALS__" in window`.
-- A touchpad pinch zooms the whole WebKitGTK page and pushes the window buttons out of view; `no_pinch_zoom` in `app.rs` switches that gesture off.
+- `scrollIntoView` and `focus` need `preventScroll`.
+- Desktop-only bridge APIs (`window.sash`) exist only inside Electron; guard with `isDesktopApp()` / `window.sash?.…`.
+- Touchpad pinch zoom is disabled via `win.webContents.setVisualZoomLevelLimits(1, 1)` in `electron/main.ts`.

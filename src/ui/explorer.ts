@@ -1979,9 +1979,7 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     if (el.classList.contains("collapsed") || !currentCwd) {
       return { inside: false, destDir: currentCwd, row: null };
     }
-    const dpr = window.devicePixelRatio || 1;
-    const x = pos.x / dpr;
-    const y = pos.y / dpr;
+    const { x, y } = pos;
     const rect = el.getBoundingClientRect();
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
       return { inside: false, destDir: currentCwd, row: null };
@@ -1998,42 +1996,59 @@ export function createExplorer(cbs: ExplorerCallbacks) {
     return { inside: true, destDir: currentCwd, row: null };
   };
 
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    void import("@tauri-apps/api/webview")
-      .then(({ getCurrentWebview }) =>
-        getCurrentWebview().onDragDropEvent((event) => {
-          const payload = event.payload;
-          if (payload.type === "leave") {
-            clearDropHighlight();
-            return;
-          }
-          if (payload.type === "enter" || payload.type === "over") {
-            const target = resolveDropTarget(payload.position);
-            if (!target.inside) {
-              clearDropHighlight();
-              return;
-            }
-            el.classList.add("drop-active");
-            if (dropHoverRow !== target.row) {
-              dropHoverRow?.classList.remove("drop-target");
-              dropHoverRow = target.row;
-              dropHoverRow?.classList.add("drop-target");
-            }
-            const destLabel = basename(target.destDir) || target.destDir;
-            dropBanner.textContent = `${currentMachine ? "Upload" : "Copy"} to ${destLabel}`;
-            dropBanner.style.display = "flex";
-            return;
-          }
-          if (payload.type === "drop") {
-            const target = resolveDropTarget(payload.position);
-            clearDropHighlight();
-            if (target.inside && payload.paths.length > 0) {
-              void uploadToDir(target.destDir, payload.paths);
-            }
-          }
-        }),
-      )
-      .catch(() => {});
+  if (typeof window !== "undefined" && window.sash?.getPathForFile) {
+    const getPath = window.sash.getPathForFile;
+    let dragDepth = 0;
+    const hasFiles = (ev: DragEvent) => Boolean(ev.dataTransfer?.types?.includes("Files"));
+    el.addEventListener("dragenter", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      dragDepth++;
+    });
+    el.addEventListener("dragover", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+      const target = resolveDropTarget({ x: ev.clientX, y: ev.clientY });
+      if (!target.inside) {
+        clearDropHighlight();
+        return;
+      }
+      el.classList.add("drop-active");
+      if (dropHoverRow !== target.row) {
+        dropHoverRow?.classList.remove("drop-target");
+        dropHoverRow = target.row;
+        dropHoverRow?.classList.add("drop-target");
+      }
+      const destLabel = basename(target.destDir) || target.destDir;
+      dropBanner.textContent = `${currentMachine ? "Upload" : "Copy"} to ${destLabel}`;
+      dropBanner.style.display = "flex";
+    });
+    el.addEventListener("dragleave", (ev) => {
+      if (!hasFiles(ev)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) clearDropHighlight();
+    });
+    el.addEventListener("drop", (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dragDepth = 0;
+      const target = resolveDropTarget({ x: ev.clientX, y: ev.clientY });
+      clearDropHighlight();
+      const files = ev.dataTransfer?.files;
+      if (!target.inside || !files || files.length === 0) return;
+      const paths: string[] = [];
+      for (const f of [...files]) {
+        try {
+          const p = getPath(f);
+          if (p) paths.push(p);
+        } catch {}
+      }
+      if (paths.length > 0) {
+        void uploadToDir(target.destDir, paths);
+      }
+    });
   }
 
   let seenStatus: RepoStatus | undefined;

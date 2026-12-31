@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 
 const saved: Record<string, string> = {};
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (cmd: string, args: { name?: string; content?: string }) => {
-    if (cmd === "workbench_save_file" && args.name) saved[args.name] = args.content ?? "";
-    if (cmd === "workbench_load_file") return saved[args.name ?? ""] ?? null;
+installMockBridge({
+  invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+    const a = (args ?? {}) as { name?: string; content?: string };
+    if (cmd === "workbench_save_file" && a.name) saved[a.name] = a.content ?? "";
+    if (cmd === "workbench_load_file") return saved[a.name ?? ""] ?? null;
     return {};
   }),
-  Channel: class {},
-}));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+});
 
 import {
   chordLabel,

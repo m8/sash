@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 
 const invokeMock = vi.fn(async (..._a: unknown[]): Promise<unknown> => ({}));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => invokeMock(...a), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+installMockBridge({ invoke: (...a: unknown[]) => invokeMock(...a) });
 vi.mock("monaco-editor/editor/editor.worker.js?worker", () => ({ default: class {} }));
 
 const mon = vi.hoisted(() => ({ text: "", readOnly: false, edits: 0, change: () => {} }));

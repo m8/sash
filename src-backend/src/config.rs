@@ -9,7 +9,6 @@ pub(crate) struct UserExtensionFile {
     pub(crate) code: String,
 }
 
-#[tauri::command]
 pub(crate) async fn list_user_extensions() -> Result<(String, Vec<UserExtensionFile>), String> {
     blocking(|| {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -90,7 +89,6 @@ pub(crate) fn workbench_config_path(name: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(&home).join(".config/sash").join(name))
 }
 
-#[tauri::command]
 pub(crate) async fn workbench_load_file(name: String) -> Result<Option<String>, String> {
     blocking(move || {
         let path = workbench_config_path(&name)?;
@@ -123,7 +121,6 @@ pub(crate) fn read_tmux_conf(home: &std::path::Path, xdg: Option<PathBuf>) -> Op
     Some(String::from_utf8_lossy(&raw).into_owned())
 }
 
-#[tauri::command]
 pub(crate) async fn tmux_conf() -> Result<Option<String>, String> {
     blocking(|| {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
@@ -144,7 +141,6 @@ pub(crate) fn keep_broken_json(path: &std::path::Path) {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn workbench_save_file(name: String, content: String) -> Result<(), String> {
     blocking(move || {
         let path = workbench_config_path(&name)?;

@@ -362,7 +362,6 @@ pub(crate) fn remove_sandbox(name: &str, machine: &str) -> Result<(), String> {
 
 /// True when bwrap is installed and the system lets it work. Bubblewrap is Linux only, so on macOS the
 /// switch "Only this folder" never shows.
-#[tauri::command]
 pub(crate) async fn sandbox_available() -> Result<bool, String> {
     if !cfg!(target_os = "linux") {
         return Ok(false);
@@ -374,16 +373,14 @@ pub(crate) async fn sandbox_available() -> Result<bool, String> {
     .await
 }
 
-#[tauri::command]
-pub(crate) async fn sandbox_create(path: String, watch: State<'_, BinaryWatchState>) -> Result<Sandbox, String> {
+pub(crate) async fn sandbox_create(path: String, watch: &BinaryWatchState) -> Result<Sandbox, String> {
     if !cfg!(target_os = "linux") {
         return Err("\"Only this folder\" needs bubblewrap, which exists only on Linux.".into());
     }
-    let exe = watch.exe_path.to_string_lossy().into_owned();
+    let exe = watch.backend_path.to_string_lossy().into_owned();
     blocking(move || create_sandbox(&path, &exe)).await
 }
 
-#[tauri::command]
 pub(crate) async fn sandbox_remove(name: String, machine: String) -> Result<(), String> {
     blocking(move || remove_sandbox(&name, &machine)).await
 }

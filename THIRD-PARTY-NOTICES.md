@@ -9,10 +9,10 @@ The Sash binary contains these projects. Each keeps its own licence; the full te
 | [xterm.js](https://github.com/xtermjs/xterm.js) and its fit, web-links and WebGL addons | Terminals | MIT |
 | [monaco-vim](https://github.com/brijeshb42/monaco-vim) | Vim mode | MIT |
 | [PDF.js](https://github.com/mozilla/pdf.js) | PDF viewer | Apache-2.0 |
-| [Tauri](https://github.com/tauri-apps/tauri) | Window, web view bridge | MIT or Apache-2.0 |
+| [Electron](https://github.com/electron/electron) | Desktop window, Chromium/V8 runtime, OS clipboard and dialogs | MIT |
+| [tokio](https://github.com/tokio-rs/tokio) | Async runtime for the Rust backend | MIT |
 | [portable-pty](https://github.com/wezterm/wezterm/tree/main/pty) | Local terminals | MIT |
 | [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json), [base64](https://github.com/marshallpierce/rust-base64) | Data formats | MIT or Apache-2.0 |
-| [gtk-rs](https://github.com/gtk-rs/gtk3-rs) (gtk, gdk, gdk-pixbuf) | Clipboard | MIT |
 
 ## Icons
 
@@ -77,5 +77,5 @@ SOFTWARE.
 
 ## Further crates
 
-The Rust crates above bring further crates with them; `cargo tree` in `src-tauri/` lists them.
+The Rust crates above bring further crates with them; `cargo tree` in `src-backend/` lists them.
 Sash is not affiliated with these projects.

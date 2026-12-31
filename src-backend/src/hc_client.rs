@@ -1,4 +1,4 @@
-use crate::{shell::program, PtyEmitMsg};
+use crate::{shell::program, EventSink, PtyEmitMsg};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -7,8 +7,6 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter};
 
 pub const KIND_DATA: u8 = 0;
 pub const KIND_CREDIT: u8 = 1;
@@ -83,12 +81,11 @@ pub fn encode_credit(bytes: u32) -> [u8; 4] {
 pub(crate) enum StreamSink {
     Terminal {
         pane_id: String,
-        channel: Channel<InvokeResponseBody>,
         coalescer: mpsc::SyncSender<PtyEmitMsg>,
         uncredited: u32,
     },
     Events {
-        app: AppHandle,
+        events: EventSink,
         uncredited: u32,
     },
 }
@@ -387,14 +384,13 @@ impl HcConn {
             if ch > 0 {
                 match kind {
                     KIND_DATA => {
-                        let mut send_term: Option<(String, Channel<InvokeResponseBody>, mpsc::SyncSender<PtyEmitMsg>, u32)> = None;
-                        let mut emit_app: Option<(AppHandle, u32)> = None;
+                        let mut send_term: Option<(String, mpsc::SyncSender<PtyEmitMsg>, u32)> = None;
+                        let mut emit_ev: Option<(EventSink, u32)> = None;
                         if let Ok(mut streams) = self.streams.lock() {
                             if let Some(sink) = streams.get_mut(&ch) {
                                 match sink {
                                     StreamSink::Terminal {
                                         pane_id,
-                                        channel,
                                         coalescer,
                                         uncredited,
                                     } => {
@@ -408,12 +404,11 @@ impl HcConn {
                                         };
                                         send_term = Some((
                                             pane_id.clone(),
-                                            channel.clone(),
                                             coalescer.clone(),
                                             credit,
                                         ));
                                     }
-                                    StreamSink::Events { app, uncredited } => {
+                                    StreamSink::Events { events, uncredited } => {
                                         *uncredited = uncredited.saturating_add(payload.len() as u32);
                                         let credit = if *uncredited >= EVENT_CREDIT_THRESHOLD {
                                             let c = *uncredited;
@@ -422,21 +417,20 @@ impl HcConn {
                                         } else {
                                             0
                                         };
-                                        emit_app = Some((app.clone(), credit));
+                                        emit_ev = Some((events.clone(), credit));
                                     }
                                 }
                             }
                         }
-                        if let Some((pane_id, chan, coalescer, credit)) = send_term {
+                        if let Some((pane_id, coalescer, credit)) = send_term {
                             let _ = coalescer.send(PtyEmitMsg::Data {
                                 id: pane_id,
-                                channel: Some(chan),
                                 bytes: payload,
                             });
                             if credit > 0 {
                                 let _ = self.send_frame(ch, KIND_CREDIT, &encode_credit(credit));
                             }
-                        } else if let Some((app, credit)) = emit_app {
+                        } else if let Some((events, credit)) = emit_ev {
                             let text = String::from_utf8_lossy(&payload);
                             let mut has_fact_event = false;
                             for raw_line in text.lines() {
@@ -455,7 +449,7 @@ impl HcConn {
                                 }
                             }
                             if has_fact_event {
-                                let _ = app.emit("hc-event", ());
+                                events.emit("hc-event", ());
                             }
                             if credit > 0 {
                                 let _ = self.send_frame(ch, KIND_CREDIT, &encode_credit(credit));
@@ -559,7 +553,7 @@ impl HcClient {
     pub fn get_or_connect(
         &self,
         hc_bin: &str,
-        app: Option<&AppHandle>,
+        events: Option<&EventSink>,
     ) -> Result<Arc<HcConn>, String> {
         if let Ok(guard) = self.conn.lock() {
             if let Some(ref existing) = *guard {
@@ -583,7 +577,7 @@ impl HcClient {
             *guard = Some(conn.clone());
         }
 
-        if let Some(app_handle) = app.cloned() {
+        if let Some(ev_sink) = events.cloned() {
             let conn_sub = conn.clone();
             std::thread::Builder::new()
                 .name("hc-events-subscribe".into())
@@ -592,7 +586,7 @@ impl HcClient {
                         "events.subscribe",
                         json!({}),
                         StreamSink::Events {
-                            app: app_handle,
+                            events: ev_sink,
                             uncredited: 0,
                         },
                         Duration::from_secs(10),
@@ -614,12 +608,12 @@ impl HcClient {
     pub fn rpc(
         &self,
         hc_bin: &str,
-        app: Option<&AppHandle>,
+        events: Option<&EventSink>,
         method: &str,
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let conn = self.get_or_connect(hc_bin, app)?;
+        let conn = self.get_or_connect(hc_bin, events)?;
         match conn.rpc(method, params.clone(), timeout) {
             Ok(v) => Ok(v),
             // A program that was sent may have run already: a second commit or move is worse than an error.
@@ -629,7 +623,7 @@ impl HcClient {
                     || e.contains("hc connect closed") =>
             {
                 self.reset();
-                let fresh = self.get_or_connect(hc_bin, app)?;
+                let fresh = self.get_or_connect(hc_bin, events)?;
                 fresh.rpc(method, params, timeout)
             }
             Err(e) => Err(e),
@@ -639,12 +633,11 @@ impl HcClient {
     pub(crate) fn attach_terminal(
         &self,
         hc_bin: &str,
-        app: &AppHandle,
+        events: &EventSink,
         address: &str,
         cols: u16,
         rows: u16,
         pane_id: String,
-        channel: Channel<InvokeResponseBody>,
         coalescer: mpsc::SyncSender<PtyEmitMsg>,
     ) -> Result<(Arc<HcConn>, u32), String> {
         let params = json!({
@@ -653,10 +646,9 @@ impl HcClient {
             "rows": rows,
             "history": 2000,
         });
-        let conn = self.get_or_connect(hc_bin, Some(app))?;
+        let conn = self.get_or_connect(hc_bin, Some(events))?;
         let sink = StreamSink::Terminal {
             pane_id: pane_id.clone(),
-            channel: channel.clone(),
             coalescer: coalescer.clone(),
             uncredited: 0,
         };
@@ -668,10 +660,9 @@ impl HcClient {
                     || e.contains("hc connect closed") =>
             {
                 self.reset();
-                let fresh = self.get_or_connect(hc_bin, Some(app))?;
+                let fresh = self.get_or_connect(hc_bin, Some(events))?;
                 let retry_sink = StreamSink::Terminal {
                     pane_id,
-                    channel,
                     coalescer,
                     uncredited: 0,
                 };
@@ -690,7 +681,7 @@ impl HcClient {
     pub fn machine_exec(
         &self,
         hc_bin: &str,
-        app: Option<&AppHandle>,
+        events: Option<&EventSink>,
         machine: &str,
         argv: Vec<String>,
         stdin_bytes: Option<&[u8]>,
@@ -709,7 +700,7 @@ impl HcClient {
         }
         let val = self.rpc(
             hc_bin,
-            app,
+            events,
             "machine.exec",
             params,
             timeout + Duration::from_secs(5),

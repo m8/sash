@@ -15,7 +15,6 @@ pub(crate) fn expand_local_path(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-#[tauri::command]
 pub(crate) async fn file_stat(path: String, machine: Option<String>) -> Result<String, String> {
     blocking(move || {
         if let Some(m) = machine.filter(|s| !s.is_empty()) {
@@ -23,7 +22,7 @@ pub(crate) async fn file_stat(path: String, machine: Option<String>) -> Result<S
             if let Some(client) = GLOBAL_HC_CLIENT.get() {
                 let bytes = client.machine_exec(
                     &hc,
-                    GLOBAL_APP_HANDLE.get(),
+                    GLOBAL_EVENTS.get(),
                     &m,
                     vec!["stat".into(), "-c".into(), "%Y:%s".into(), "--".into(), path],
                     None,
@@ -60,7 +59,6 @@ pub(crate) async fn file_stat(path: String, machine: Option<String>) -> Result<S
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn file_read_b64(path: String, machine: Option<String>) -> Result<String, String> {
     blocking(move || {
         const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -96,7 +94,6 @@ pub(crate) async fn file_read_b64(path: String, machine: Option<String>) -> Resu
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn list_dir(
     path: String,
     machine: Option<String>,
@@ -156,7 +153,6 @@ pub(crate) fn list_local_dir(path: &str, newest_first: bool) -> Result<Vec<Strin
 /// Lists up to 200 folders in one command. A remote command costs about 80 ms however small it is, so
 /// one command per folder is slow. An entry is None when the folder cannot be read, or when it has
 /// more than `limit` names (0 = no limit).
-#[tauri::command]
 pub(crate) async fn list_dirs(
     paths: Vec<String>,
     limit: u32,
@@ -217,7 +213,6 @@ pub(crate) fn whole_text(answer: &Value) -> Result<String, String> {
     }
 }
 
-#[tauri::command]
 pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Result<String, String> {
     blocking(move || {
         if let Some(m) = machine.filter(|s| !s.is_empty()) {
@@ -225,7 +220,7 @@ pub(crate) async fn file_read_text(path: String, machine: Option<String>) -> Res
             if let Some(client) = GLOBAL_HC_CLIENT.get() {
                 if let Ok(val) = client.rpc(
                     &hc,
-                    GLOBAL_APP_HANDLE.get(),
+                    GLOBAL_EVENTS.get(),
                     "file.read",
                     serde_json::json!({ "path": path, "on": m }),
                     Duration::from_secs(15),
@@ -247,7 +242,6 @@ pub(crate) fn scp_literal(path: &str) -> String {
     path.chars().flat_map(|c| "\\*?[]".contains(c).then_some('\\').into_iter().chain([c])).collect()
 }
 
-#[tauri::command]
 pub(crate) async fn file_download(
     path: String,
     machine: Option<String>,
@@ -345,7 +339,6 @@ pub(crate) async fn file_download(
     }).await
 }
 
-#[tauri::command]
 pub(crate) async fn pick_local_paths(directory: Option<bool>) -> Result<Vec<String>, String> {
     let pick_dir = directory.unwrap_or(false);
     blocking(move || {
@@ -457,7 +450,6 @@ pub(crate) struct UploadResult {
 }
 
 /// Copies local files and folders into a folder of this computer or of a machine.
-#[tauri::command]
 pub(crate) async fn file_upload(
     local_paths: Vec<String>,
     dest_dir: String,

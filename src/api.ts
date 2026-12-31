@@ -1,8 +1,50 @@
-import { Channel, invoke as rawInvoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getBridge, type UnlistenFn } from "./sash_bridge";
 import { logger } from "./log";
 
 const SLOW_IPC_WARN_MS = 600;
+
+function rawInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const bridge = getBridge();
+  if (!bridge?.invoke) {
+    return Promise.reject(new Error(`Desktop bridge unavailable (${cmd})`));
+  }
+  return bridge.invoke<T>(cmd, args);
+}
+
+function listen<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  const bridge = getBridge();
+  if (!bridge?.onEvent) return Promise.resolve(() => {});
+  return Promise.resolve(bridge.onEvent(event, (payload) => cb(payload as T)));
+}
+
+const ptyDirectReceivers = new Map<string, (bytes: Uint8Array) => void>();
+const ptyFallbackReceivers = new Set<(id: string, bytes: Uint8Array) => void>();
+let boundPtyBridge: unknown = null;
+
+function ensureBridgePtyListener() {
+  const bridge = getBridge();
+  if (!bridge?.onPtyData || boundPtyBridge === bridge) return;
+  boundPtyBridge = bridge;
+  bridge.onPtyData((id, bytes) => {
+    const direct = ptyDirectReceivers.get(id);
+    if (direct) {
+      direct(bytes);
+      return;
+    }
+    for (const fn of ptyFallbackReceivers) {
+      fn(id, bytes);
+    }
+  });
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
 
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const t0 = performance.now();
@@ -262,13 +304,9 @@ export type ClipboardPasteResult =
   | { kind: "image"; path: string; mime: string; bytes: number }
   | { kind: "empty" };
 
-/** Last unfinished input write per terminal. */
+/** Last unfinished fallback input write per terminal (when invoke fallback is used in tests). */
 const ptyTails = new Map<string, Promise<void>>();
 
-/**
- * Sends terminal input one write at a time. The backend runs every write in its own task, so two
- * writes in flight could reach the terminal in the wrong order.
- */
 function sendPtyInOrder(id: string, dataB64: string): Promise<void> {
   const send = () => invoke<void>("pty_write", { id, dataB64 });
   const prev = ptyTails.get(id);
@@ -374,15 +412,9 @@ export const api = {
       onData?: (bytes: Uint8Array) => void;
     },
   ) => {
-    let onDataChannel: Channel<ArrayBuffer | number[]> | null = null;
-    if (typeof Channel === "function") {
-      const cb = opts.onData;
-      onDataChannel = new Channel<ArrayBuffer | number[]>((raw) => {
-        if (!cb) return;
-        if (raw instanceof ArrayBuffer) cb(new Uint8Array(raw));
-        else if (ArrayBuffer.isView(raw)) cb(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength));
-        else if (Array.isArray(raw)) cb(new Uint8Array(raw));
-      });
+    ensureBridgePtyListener();
+    if (opts.onData) {
+      ptyDirectReceivers.set(id, opts.onData);
     }
     return invoke<void>("pty_open", {
       id,
@@ -390,35 +422,47 @@ export const api = {
       cwd: opts.cwd ?? null,
       cols: opts.cols,
       rows: opts.rows,
-      onData: onDataChannel,
     });
   },
   ptyWrite: (id: string, data: string) => {
     const bytes = new TextEncoder().encode(data);
-    let bin = "";
-    const CHUNK = 0x8000;
-    for (let i = 0; i < bytes.length; i += CHUNK) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    const bridge = getBridge();
+    if (bridge?.ptyWrite) {
+      bridge.ptyWrite(id, bytes);
+      return Promise.resolve();
     }
-    return sendPtyInOrder(id, btoa(bin));
+    return sendPtyInOrder(id, bytesToB64(bytes));
   },
-  ptyResize: (id: string, cols: number, rows: number) =>
-    invoke<void>("pty_resize", { id, cols, rows }),
+  ptyResize: (id: string, cols: number, rows: number) => {
+    const bridge = getBridge();
+    if (bridge?.ptyResize) {
+      bridge.ptyResize(id, cols, rows);
+      return Promise.resolve();
+    }
+    return invoke<void>("pty_resize", { id, cols, rows });
+  },
   ptyClose: (id: string) => {
     ptyTails.delete(id);
+    ptyDirectReceivers.delete(id);
     return invoke<void>("pty_close", { id });
   },
 
-  onPtyData: (cb: (ev: PtyDataEvent) => void): Promise<UnlistenFn> =>
-    listen<PtyDataEvent>("pty-data", (e) => cb(e.payload)),
-  onPtyExit: (cb: (id: string) => void): Promise<UnlistenFn> =>
-    listen<string>("pty-exit", (e) => cb(e.payload)),
-  onHcEvent: (cb: () => void): Promise<UnlistenFn> =>
-    listen<void>("hc-event", () => cb()),
+  onPtyData: (cb: (ev: PtyDataEvent) => void): Promise<UnlistenFn> => {
+    ensureBridgePtyListener();
+    const onBin = (id: string, bytes: Uint8Array) => cb({ id, data_b64: bytesToB64(bytes) });
+    ptyFallbackReceivers.add(onBin);
+    const unsubEv = listen<PtyDataEvent>("pty-data", cb);
+    return unsubEv.then((off) => () => {
+      ptyFallbackReceivers.delete(onBin);
+      off();
+    });
+  },
+  onPtyExit: (cb: (id: string) => void): Promise<UnlistenFn> => listen<string>("pty-exit", cb),
+  onHcEvent: (cb: () => void): Promise<UnlistenFn> => listen<void>("hc-event", () => cb()),
   onMachineAuthUrl: (cb: (ev: MachineAuthUrlEvent) => void): Promise<UnlistenFn> =>
-    listen<MachineAuthUrlEvent>("machine-auth-url", (e) => cb(e.payload)),
+    listen<MachineAuthUrlEvent>("machine-auth-url", cb),
   onMachineAuthDone: (cb: (ev: MachineAuthDoneEvent) => void): Promise<UnlistenFn> =>
-    listen<MachineAuthDoneEvent>("machine-auth-done", (e) => cb(e.payload)),
+    listen<MachineAuthDoneEvent>("machine-auth-done", cb),
 
   fileStat: (path: string, machine?: string | null) =>
     invoke<string>("file_stat", { path, machine: machine ?? null }),

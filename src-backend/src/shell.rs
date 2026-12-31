@@ -147,7 +147,7 @@ pub(crate) fn run_cmd(program: &str, args: &[String]) -> Result<String, String> 
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -206,7 +206,7 @@ pub(crate) fn run_in(dir: &str, argv: &[&str], input: Option<&[u8]>, machine: Op
     if let Some(m) = machine.filter(|m| !m.is_empty()) {
         let hc = find_hc();
         if let (".", None, Some(client)) = (dir.as_str(), input, GLOBAL_HC_CLIENT.get()) {
-            let out = client.machine_exec(&hc, GLOBAL_APP_HANDLE.get(), m, words(argv), None, timeout)?;
+            let out = client.machine_exec(&hc, GLOBAL_EVENTS.get(), m, words(argv), None, timeout)?;
             return Ok(String::from_utf8_lossy(&out).into_owned());
         }
         let mut args = words(&["exec", "--timeout", &timeout.as_secs().to_string(), "--on", m]);
@@ -281,7 +281,7 @@ pub(crate) fn run_shell_at_timeout(
             exec_argv.extend(extra_args.iter().map(|s| (*s).to_string()));
             let bytes = client.machine_exec(
                 &hc,
-                GLOBAL_APP_HANDLE.get(),
+                GLOBAL_EVENTS.get(),
                 m,
                 exec_argv,
                 None,
@@ -312,7 +312,6 @@ pub(crate) fn run_shell_at_timeout(
     }
 }
 
-#[tauri::command]
 pub(crate) fn get_home() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/".into())
 }

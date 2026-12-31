@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockBridge } from "./mock_bridge";
 const invokeMock = vi.fn(async (cmd: string): Promise<unknown> => (cmd === "find_files" ? ["tests/test_a.py", "tests/test_b.py"] : []));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string) => invokeMock(cmd), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+installMockBridge({ invoke: (cmd) => invokeMock(cmd) });
 import { confirmDialog } from "../ui/dialogs";
 import { fileErrorText, errorText } from "../ui/error_text";
 import { focusPaneAfterClicks, setPaneFocus } from "../ui/focus";

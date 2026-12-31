@@ -1,31 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installLeakTracker } from "./leak_tracker";
+import { installMockBridge } from "./mock_bridge";
 type LeakTracker = ReturnType<typeof installLeakTracker>;
 
-// Track binary Channel deliveries, WebGL addon lifecycle, and xterm writes
-let lastChannelHandler: ((raw: ArrayBuffer | number[]) => void) | null = null;
+// Track binary PTY deliveries, WebGL addon lifecycle, and xterm writes
+let ptyDataSink: ((id: string, bytes: Uint8Array) => void) | null = null;
+let lastOpenedPtyId: string | null = null;
+let lastChannelHandler: ((raw: ArrayBuffer | Uint8Array | number[]) => void) | null = null;
 const mockInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
   if (cmd === "file_stat") return "100:100";
   if (cmd === "file_read_b64") return btoa("%PDF-1.4\n");
-  if (cmd === "pty_open" && args?.onData) {
-    const ch = args.onData as { onmessage?: (raw: ArrayBuffer | number[]) => void };
-    lastChannelHandler = ch.onmessage ?? null;
+  if (cmd === "pty_open" && typeof args?.id === "string") {
+    lastOpenedPtyId = args.id;
+    lastChannelHandler = (raw) => {
+      if (!ptyDataSink || !lastOpenedPtyId) return;
+      const bytes =
+        raw instanceof Uint8Array
+          ? raw
+          : raw instanceof ArrayBuffer
+            ? new Uint8Array(raw)
+            : new Uint8Array(raw);
+      ptyDataSink(lastOpenedPtyId, bytes);
+    };
   }
   return {};
 });
 
-vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args?: Record<string, unknown>) => mockInvoke(cmd, args),
-  Channel: class MockChannel<T = unknown> {
-    onmessage: (response: T) => void;
-    constructor(cb?: (response: T) => void) {
-      this.onmessage = cb ?? (() => {});
-    }
+installMockBridge({
+  invoke: (cmd, args) => mockInvoke(cmd, args),
+  onPtyData: (cb) => {
+    ptyDataSink = cb;
+    return () => {
+      if (ptyDataSink === cb) ptyDataSink = null;
+    };
   },
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
-}));
+});
 
 interface MockTermRecord {
   options: Record<string, unknown>;

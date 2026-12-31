@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})), Channel: class {} }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 const addons: Array<{ lose: () => void; disposed: boolean; released: boolean; lost: boolean; canvas?: HTMLCanvasElement }> = [];
 const redraws: number[] = [];

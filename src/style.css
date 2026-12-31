@@ -866,6 +866,22 @@ main.main {
   height: 100%;
 }
 
+[data-sash-drag-region] {
+  -webkit-app-region: drag;
+}
+
+[data-sash-drag-region] button,
+[data-sash-drag-region] input,
+[data-sash-drag-region] select,
+[data-sash-drag-region] textarea,
+[data-sash-drag-region] a,
+[data-sash-drag-region] .view-tab,
+[data-sash-drag-region] .tabbar-actions,
+[data-sash-drag-region] .scroll-map-host,
+[data-sash-drag-region] .ext-actions {
+  -webkit-app-region: no-drag;
+}
+
 .tabs-scroll::-webkit-scrollbar {
   display: none;
 }
